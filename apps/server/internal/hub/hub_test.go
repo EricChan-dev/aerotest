@@ -1,0 +1,456 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
+	"github.com/EricChan-dev/aerotest/packages/protocol"
+)
+
+func newTestStore(t *testing.T) *store.SQLiteStore {
+	t.Helper()
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "hub-test.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func noopCtrlSender(_ context.Context, _ protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+	return protocol.ControlAckPayload{OK: true}, nil
+}
+
+func sampleDevice(serial string) protocol.DeviceSnapshot {
+	return protocol.DeviceSnapshot{
+		Serial:         serial,
+		WorkspaceID:    protocol.DefaultWorkspaceID,
+		AgentID:        "agent-mac-1",
+		Brand:          "Qin",
+		Model:          "Qin 2 Pro",
+		AndroidVersion: "9",
+		SDKInt:         28,
+		ABI:            "arm64-v8a",
+		Width:          576,
+		Height:         1440,
+		Battery:        85,
+		State:          protocol.DeviceStateIdle,
+		LastOnlineAt:   time.Now().UnixMilli(),
+	}
+}
+
+func sampleAgent(id string) protocol.AgentInfo {
+	return protocol.AgentInfo{
+		ID:          id,
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		Name:        "Test Agent " + id,
+		Host:        "localhost",
+		OS:          "darwin",
+		Arch:        "arm64",
+		Version:     "0.1.0",
+		Embedded:    true,
+		LastSeenAt:  time.Now().UnixMilli(),
+	}
+}
+
+func TestHub_StartupHydratesDevicesOfflineAndPreservesAliases(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+
+	persisted := sampleDevice("Qin2Pro1911000823")
+	persisted.Alias = "兼容性回归专机"
+	persisted.State = protocol.DeviceStateBusy
+	persisted.Lease = &protocol.LeaseInfo{SessionID: "stale_ses", LeaseID: "stale_lease"}
+	if err := st.UpsertDevice(ctx, persisted); err != nil {
+		t.Fatalf("seed device: %v", err)
+	}
+
+	h, err := NewHub(ctx, Config{Store: st})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	devs := h.ListDevices(protocol.DefaultWorkspaceID)
+	if len(devs) != 1 {
+		t.Fatalf("len(ListDevices) = %d, want 1", len(devs))
+	}
+	if devs[0].State != protocol.DeviceStateOffline || devs[0].Lease != nil {
+		t.Fatalf("startup device must be OFFLINE with nil Lease, got state=%q lease=%+v", devs[0].State, devs[0].Lease)
+	}
+	if devs[0].Alias != "兼容性回归专机" {
+		t.Fatalf("startup device Alias = %q, want 兼容性回归专机", devs[0].Alias)
+	}
+
+	// AcquireLease on offline device must return ErrDeviceOffline
+	_, _, err = h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:        "Qin2Pro1911000823",
+		OwnerUserID:   "u1",
+		OwnerName:     "Alice",
+		QualityPreset: protocol.QualityHD,
+	})
+	if !errors.Is(err, ErrDeviceOffline) {
+		t.Fatalf("AcquireLease on offline device = %v, want ErrDeviceOffline", err)
+	}
+
+	// AcquireLease on unknown device must return ErrDeviceNotFound
+	_, _, err = h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      "missing-phone",
+		OwnerUserID: "u1",
+		OwnerName:   "Alice",
+	})
+	if !errors.Is(err, ErrDeviceNotFound) {
+		t.Fatalf("AcquireLease on missing device = %v, want ErrDeviceNotFound", err)
+	}
+}
+
+func TestHub_ConnGenReconnectProtectionAndEventPubSub(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+
+	var evictedMu sync.Mutex
+	var evictedIDs []string
+
+	h, err := NewHub(ctx, Config{
+		Store: st,
+		OnLeaseEvicted: func(ev EvictedLease) {
+			evictedMu.Lock()
+			evictedIDs = append(evictedIDs, ev.Session.SessionID)
+			evictedMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	eventsCh, unsub := h.SubscribeEvents()
+	defer unsub()
+
+	incoming := sampleDevice("Qin2Pro1911000823")
+	incoming.Alias = ""
+	if err := st.UpsertDevice(ctx, incoming); err != nil {
+		t.Fatalf("UpsertDevice: %v", err)
+	}
+	if err := st.UpdateDeviceAlias(ctx, protocol.DefaultWorkspaceID, incoming.Serial, "持久别名"); err != nil {
+		t.Fatalf("UpdateDeviceAlias: %v", err)
+	}
+	// Reload hub so persisted alias is in memory
+	h, err = NewHub(ctx, Config{
+		Store: st,
+		OnLeaseEvicted: func(ev EvictedLease) {
+			evictedMu.Lock()
+			evictedIDs = append(evictedIDs, ev.Session.SessionID)
+			evictedMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub reload: %v", err)
+	}
+	eventsCh, unsub = h.SubscribeEvents()
+	defer unsub()
+
+	// Connection #1 registers
+	gen1, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{incoming}, noopCtrlSender)
+	if err != nil || gen1 != 1 {
+		t.Fatalf("RegisterAgent #1: gen=%d, err=%v", gen1, err)
+	}
+
+	select {
+	case ev := <-eventsCh:
+		if ev.Type != EventDevicesSnapshot || len(ev.Devices) != 1 || ev.Devices[0].Alias != "持久别名" || ev.Devices[0].State != protocol.DeviceStateIdle {
+			t.Fatalf("unexpected register event: %+v", ev)
+		}
+		// Verify JSON contract keys match @aerotest/protocol HubEvent
+		rawJSON, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatalf("marshal HubEvent: %v", err)
+		}
+		if !strings.Contains(string(rawJSON), `"type":"devices.snapshot"`) || !strings.Contains(string(rawJSON), `"ts":`) {
+			t.Fatalf("HubEvent JSON contract mismatch: %s", string(rawJSON))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for devices.snapshot HubEvent")
+	}
+
+	// Connection #2 (instant reconnect before #1 onClose fires) registers -> gen2 = 2
+	gen2, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{incoming}, noopCtrlSender)
+	if err != nil || gen2 != 2 {
+		t.Fatalf("RegisterAgent #2: gen=%d, err=%v", gen2, err)
+	}
+	<-eventsCh // drain second snapshot
+
+	// Delayed UnregisterAgent for stale gen1 MUST be a no-op!
+	h.UnregisterAgent(ctx, "agent-mac-1", gen1)
+	devs := h.ListDevices(protocol.DefaultWorkspaceID)
+	if len(devs) != 1 || devs[0].State != protocol.DeviceStateIdle {
+		t.Fatalf("stale UnregisterAgent(gen1) wrongly offlined device: %+v", devs)
+	}
+
+	// Acquire a lease on gen2, then disconnect gen2 -> device goes OFFLINE and lease is evicted!
+	sess, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:        "Qin2Pro1911000823",
+		OwnerUserID:   "u1",
+		OwnerName:     "Alice",
+		QualityPreset: protocol.QualityHD,
+	})
+	if err != nil {
+		t.Fatalf("AcquireLease: %v", err)
+	}
+	<-eventsCh // drain lease device.updated
+
+	h.UnregisterAgent(ctx, "agent-mac-1", gen2)
+
+	select {
+	case ev := <-eventsCh:
+		if ev.Type != EventDeviceOffline || ev.Serial != "Qin2Pro1911000823" {
+			t.Fatalf("expected device.offline event, got %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for device.offline HubEvent")
+	}
+
+	evictedMu.Lock()
+	gotEvicted := append([]string(nil), evictedIDs...)
+	evictedMu.Unlock()
+	if len(gotEvicted) != 1 || gotEvicted[0] != sess.SessionID {
+		t.Fatalf("expected active session %q to be evicted on UnregisterAgent(gen2), got %v", sess.SessionID, gotEvicted)
+	}
+}
+
+func TestHub_ConcurrentCASLeaseContentionAndTakeover(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+
+	var evictedMu sync.Mutex
+	var evicted []EvictedLease
+
+	h, err := NewHub(ctx, Config{
+		Store: st,
+		OnLeaseEvicted: func(ev EvictedLease) {
+			evictedMu.Lock()
+			evicted = append(evicted, ev)
+			evictedMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	if _, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{sampleDevice("Qin2Pro1911000823")}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	// 1. 20 goroutines race to AcquireLease simultaneously
+	const contenders = 20
+	var (
+		wg          sync.WaitGroup
+		winCount    atomic.Int32
+		busyCount   atomic.Int32
+		winnerMu    sync.Mutex
+		winnerLease SessionRecord
+	)
+
+	startGate := make(chan struct{})
+	for i := 0; i < contenders; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-startGate
+			userID := fmt.Sprintf("user-%02d", idx)
+			userName := fmt.Sprintf("Tester-%02d", idx)
+			sess, sender, err := h.AcquireLease(ctx, AcquireLeaseReq{
+				Serial:        "Qin2Pro1911000823",
+				OwnerUserID:   userID,
+				OwnerName:     userName,
+				QualityPreset: protocol.QualityHD,
+			})
+			if err == nil {
+				if sender == nil {
+					t.Errorf("winner got nil ControlSender")
+				}
+				winCount.Add(1)
+				winnerMu.Lock()
+				winnerLease = sess
+				winnerMu.Unlock()
+				return
+			}
+			if errors.Is(err, ErrDeviceBusy) {
+				if !strings.Contains(err.Error(), "Tester-") {
+					t.Errorf("ErrDeviceBusy should mention current owner name, got %q", err.Error())
+				}
+				busyCount.Add(1)
+				// Loser tries releasing with bogus leaseID — MUST be a strict CAS no-op!
+				if released, _ := h.ReleaseLease("Qin2Pro1911000823", "wrong-lease-"+userID); released {
+					t.Errorf("non-owner wrongly released active lease!")
+				}
+				return
+			}
+			t.Errorf("unexpected AcquireLease error: %v", err)
+		}(i)
+	}
+	close(startGate)
+	wg.Wait()
+
+	if winCount.Load() != 1 || busyCount.Load() != contenders-1 {
+		t.Fatalf("CAS race results: wins=%d busy=%d, want 1 win and %d busy", winCount.Load(), busyCount.Load(), contenders-1)
+	}
+
+	// 2. Battery refresh UpsertDevice during active session MUST preserve BUSY lease!
+	batUpdate := sampleDevice("Qin2Pro1911000823")
+	batUpdate.Battery = 99
+	updatedSnap, err := h.UpsertDevice(ctx, "agent-mac-1", batUpdate)
+	if err != nil {
+		t.Fatalf("UpsertDevice during BUSY: %v", err)
+	}
+	if updatedSnap.State != protocol.DeviceStateBusy || updatedSnap.Lease == nil || updatedSnap.Lease.LeaseID != winnerLease.LeaseID || updatedSnap.Battery != 99 {
+		t.Fatalf("UpsertDevice clobbered BUSY lease or battery: %+v", updatedSnap)
+	}
+
+	// 3. Different non-admin user trying Takeover=true MUST be rejected with ErrDeviceBusy!
+	_, _, err = h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      "Qin2Pro1911000823",
+		OwnerUserID: "intruder-id",
+		OwnerName:   "Intruder",
+		OwnerRole:   "member",
+		Takeover:    true,
+	})
+	if !errors.Is(err, ErrDeviceBusy) {
+		t.Fatalf("unauthorized takeover should return ErrDeviceBusy, got %v", err)
+	}
+
+	// 4. Same owner with Takeover=true cleanly evicts old session and mints brand-new SessionID + LeaseID
+	takeoverSess, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:        "Qin2Pro1911000823",
+		OwnerUserID:   winnerLease.OwnerUserID,
+		OwnerName:     winnerLease.OwnerName,
+		QualityPreset: protocol.QualityOriginal,
+		Takeover:      true,
+	})
+	if err != nil {
+		t.Fatalf("same-owner Takeover error: %v", err)
+	}
+	if takeoverSess.SessionID == winnerLease.SessionID || takeoverSess.LeaseID == winnerLease.LeaseID {
+		t.Fatalf("takeover must mint fresh SessionID and LeaseID: old=%+v new=%+v", winnerLease, takeoverSess)
+	}
+
+	// Delayed ReleaseLease from old evicted tab using winnerLease.LeaseID MUST be a no-op!
+	if released, _ := h.ReleaseLease("Qin2Pro1911000823", winnerLease.LeaseID); released {
+		t.Fatal("stale LeaseID from pre-takeover session wrongly released new takeover lease!")
+	}
+
+	// 5. Admin forced Takeover=true evicts non-admin user and succeeds
+	adminSess, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:        "Qin2Pro1911000823",
+		OwnerUserID:   "admin-root",
+		OwnerName:     "Root Admin",
+		OwnerRole:     "admin",
+		QualityPreset: protocol.QualityFluent,
+		Takeover:      true,
+	})
+	if err != nil {
+		t.Fatalf("admin Takeover error: %v", err)
+	}
+
+	evictedMu.Lock()
+	evCount := len(evicted)
+	evictedMu.Unlock()
+	if evCount != 2 {
+		t.Fatalf("expected 2 evicted leases (same-user takeover + admin takeover), got %d", evCount)
+	}
+
+	// 6. Exact CAS ReleaseLease with matching adminSess.LeaseID transitions BUSY -> IDLE
+	released, relSess := h.ReleaseLease("Qin2Pro1911000823", adminSess.LeaseID)
+	if !released || relSess.SessionID != adminSess.SessionID {
+		t.Fatalf("ReleaseLease(matching) = (%v, %+v)", released, relSess)
+	}
+	devs := h.ListDevices(protocol.DefaultWorkspaceID)
+	if devs[0].State != protocol.DeviceStateIdle || devs[0].Lease != nil {
+		t.Fatalf("expected IDLE after CAS release, got %+v", devs[0])
+	}
+}
+
+func TestHub_WatchdogExpiresAbandonedLeasesOnly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st := newTestStore(t)
+	evictedCh := make(chan EvictedLease, 4)
+
+	h, err := NewHub(ctx, Config{
+		Store: st,
+		OnLeaseEvicted: func(ev EvictedLease) {
+			evictedCh <- ev
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	devActive := sampleDevice("DEV-ACTIVE")
+	devAbandoned := sampleDevice("DEV-ABANDONED")
+	if _, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{devActive, devAbandoned}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	sessActive, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      "DEV-ACTIVE",
+		OwnerUserID: "u1",
+		OwnerName:   "ActiveUser",
+	})
+	if err != nil {
+		t.Fatalf("AcquireLease(DEV-ACTIVE): %v", err)
+	}
+	sessAbandoned, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      "DEV-ABANDONED",
+		OwnerUserID: "u2",
+		OwnerName:   "GhostUser",
+	})
+	if err != nil {
+		t.Fatalf("AcquireLease(DEV-ABANDONED): %v", err)
+	}
+
+	// Keep touching sessActive every 20ms while watchdog runs with checkInterval=20ms, maxIdle=80ms
+	doneTouch := make(chan struct{})
+	defer close(doneTouch)
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-doneTouch:
+				return
+			case <-ticker.C:
+				h.TouchLease(sessActive.SessionID)
+			}
+		}
+	}()
+
+	go h.RunWatchdog(ctx, 20*time.Millisecond, 80*time.Millisecond)
+
+	select {
+	case ev := <-evictedCh:
+		if ev.Session.SessionID != sessAbandoned.SessionID {
+			t.Fatalf("watchdog evicted wrong session %q, want %q", ev.Session.SessionID, sessAbandoned.SessionID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for watchdog to expire abandoned lease")
+	}
+
+	// Confirm DEV-ABANDONED is IDLE and DEV-ACTIVE is still BUSY
+	snapAbandoned, ok := h.GetDevice(protocol.DefaultWorkspaceID, "DEV-ABANDONED")
+	if !ok || snapAbandoned.State != protocol.DeviceStateIdle || snapAbandoned.Lease != nil {
+		t.Fatalf("expected DEV-ABANDONED to be IDLE, got %+v", snapAbandoned)
+	}
+	snapActive, ok := h.GetDevice(protocol.DefaultWorkspaceID, "DEV-ACTIVE")
+	if !ok || snapActive.State != protocol.DeviceStateBusy || snapActive.Lease == nil || snapActive.Lease.SessionID != sessActive.SessionID {
+		t.Fatalf("expected DEV-ACTIVE to remain BUSY, got %+v", snapActive)
+	}
+}
