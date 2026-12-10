@@ -1,6 +1,6 @@
 # Binaries & Build Outputs
 bin/
-dist/
+/dist/
 *.exe
 *.dll
 *.so
@@ -14,6 +14,8 @@ node_modules/
 .pnpm-store/
 apps/web/dist/
 packages/protocol/ts/dist/
+apps/server/internal/webdist/dist/*
+!apps/server/internal/webdist/dist/.keep
 
 # Runtime Data & Local Cache
 .aerotest/

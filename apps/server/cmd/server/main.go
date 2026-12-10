@@ -19,6 +19,7 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/webdist"
 )
 
 func main() {
@@ -88,6 +89,8 @@ func runWithContext(ctx context.Context, cfg config.Config, logger *slog.Logger,
 	if err != nil {
 		return err
 	}
+	apiServer.SetWebFS(webdist.FS())
+	defer apiServer.Close()
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -179,6 +182,8 @@ func runWithContext(ctx context.Context, cfg config.Config, logger *slog.Logger,
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = httpSrv.Shutdown(shutdownCtx)
 	cancel()
+
+	_ = apiServer.Close()
 
 	bgWG.Wait()
 	logger.Info("aerotest-server shut down cleanly")

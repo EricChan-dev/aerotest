@@ -1,0 +1,44 @@
+services:
+  aerotest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aerotest/server:0.1.0
+    container_name: aerotest-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - aerotest_data:/data
+    environment:
+      # Non-loopback listen address automatically enforces Server Password/JWT + AgentToken auth mode.
+      AEROTEST_LISTEN: "0.0.0.0:8080"
+      AEROTEST_DATA_DIR: "/data"
+
+      # -----------------------------------------------------------------------
+      # Mode A (Cross-Platform macOS / Windows / Linux Host ADB or Remote Agents):
+      # Option A1 — Connect embedded Agent to host ADB server (`adb -a nodaemon server start` on host):
+      # AEROTEST_EMBED_AGENT: "true"
+      # AEROTEST_ADB_SERVER_ADDR: "host.docker.internal:5037"
+      #
+      # Option A2 — Pure Control-Plane Server receiving distributed `aerotest-agent` nodes over WebSocket:
+      # AEROTEST_EMBED_AGENT: "false"
+      # AEROTEST_AGENT_TOKEN: "replace-with-strong-shared-agent-secret"
+      # -----------------------------------------------------------------------
+      AEROTEST_EMBED_AGENT: "${AEROTEST_EMBED_AGENT:-true}"
+      AEROTEST_ADB_SERVER_ADDR: "${AEROTEST_ADB_SERVER_ADDR:-host.docker.internal:5037}"
+      AEROTEST_AGENT_TOKEN: "${AEROTEST_AGENT_TOKEN:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # -------------------------------------------------------------------------
+    # Mode B (Linux Bare-Metal USB Direct Passthrough):
+    # Uncomment `privileged` and `devices` below (and set AEROTEST_ADB_SERVER_ADDR="")
+    # on a Linux host so the built-in `adb` inside the container directly claims USB phones.
+    # -------------------------------------------------------------------------
+    # privileged: true
+    # devices:
+    #   - "/dev/bus/usb:/dev/bus/usb"
+
+volumes:
+  aerotest_data:

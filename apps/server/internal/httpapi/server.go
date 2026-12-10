@@ -62,6 +62,12 @@ type Server struct {
 
 	webMu sync.RWMutex
 	webFS fs.FS
+
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
+	wsMu           sync.Mutex
+	closing        bool
+	wsWG           sync.WaitGroup
 }
 
 // NewServer constructs and wires a new HTTP/WebSocket API Server.
@@ -93,6 +99,8 @@ func NewServer(cfg Config) (*Server, error) {
 		logger = slog.Default()
 	}
 
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+
 	s := &Server{
 		version:         ver,
 		auth:            cfg.Auth,
@@ -103,11 +111,61 @@ func NewServer(cfg Config) (*Server, error) {
 		logger:          logger,
 		apiMux:          http.NewServeMux(),
 		webFS:           cfg.WebFS,
+		shutdownCtx:     shutdownCtx,
+		shutdownCancel:  shutdownCancel,
 	}
 
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()
 	return s, nil
+}
+
+// Close cancels all active hijacked WebSocket handlers and background control goroutines,
+// waiting until every handler has exited so underlying stores can be closed safely.
+func (s *Server) Close() error {
+	s.wsMu.Lock()
+	if !s.closing {
+		s.closing = true
+		s.shutdownCancel()
+	}
+	s.wsMu.Unlock()
+
+	s.wsWG.Wait()
+	return nil
+}
+
+func (s *Server) enterWS(reqCtx context.Context) (context.Context, func(), bool) {
+	s.wsMu.Lock()
+	if s.closing {
+		s.wsMu.Unlock()
+		return nil, nil, false
+	}
+	s.wsWG.Add(1)
+	s.wsMu.Unlock()
+
+	wsCtx, wsCancel := context.WithCancel(reqCtx)
+	stopOnShutdown := context.AfterFunc(s.shutdownCtx, wsCancel)
+	cleanup := func() {
+		stopOnShutdown()
+		wsCancel()
+		s.wsWG.Done()
+	}
+	return wsCtx, cleanup, true
+}
+
+func (s *Server) spawnTracked(fn func()) {
+	s.wsMu.Lock()
+	if s.closing {
+		s.wsMu.Unlock()
+		return
+	}
+	s.wsWG.Add(1)
+	s.wsMu.Unlock()
+
+	go func() {
+		defer s.wsWG.Done()
+		fn()
+	}()
 }
 
 // SetWebFS mounts or replaces the static SPA filesystem (ready for M1-C `go:embed` web assets).
@@ -146,7 +204,8 @@ func (s *Server) registerRoutes() {
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+	cleanPath := path.Clean("/" + r.URL.Path)
+	if cleanPath == "/api" || strings.HasPrefix(cleanPath, "/api/") {
 		s.apiMux.ServeHTTP(w, r)
 		return
 	}
@@ -163,7 +222,9 @@ func (s *Server) handleLeaseEvicted(ev hub.EvictedLease) {
 		s.stopAgentSession(ev.SendControl, ev.Session.SessionID, ev.Reason)
 		return
 	}
-	go s.stopAgentSession(ev.SendControl, ev.Session.SessionID, ev.Reason)
+	s.spawnTracked(func() {
+		s.stopAgentSession(ev.SendControl, ev.Session.SessionID, ev.Reason)
+	})
 }
 
 func (s *Server) stopAgentSession(sendCtrl hub.ControlSender, sessionID, reason string) {
@@ -183,7 +244,7 @@ func (s *Server) stopAgentSession(sendCtrl hub.ControlSender, sessionID, reason 
 	if err != nil {
 		return
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), DefaultAgentStopTimeout)
+	stopCtx, cancel := context.WithTimeout(s.shutdownCtx, DefaultAgentStopTimeout)
 	defer cancel()
 	_, _ = sendCtrl(stopCtx, stopEnv)
 }
@@ -279,6 +340,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAuth(w, r); !ok {
+		return
+	}
 	http.SetCookie(w, s.auth.ClearSessionCookie(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -446,7 +510,9 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	if sendErr != nil || !ack.OK {
 		s.relay.CloseSession(sessRec.SessionID)
 		s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
-		go s.stopAgentSession(ctrlSender, sessRec.SessionID, "rollback_failed_start")
+		s.spawnTracked(func() {
+			s.stopAgentSession(ctrlSender, sessRec.SessionID, "rollback_failed_start")
+		})
 
 		errDetail := strings.TrimSpace(ack.Error)
 		if errDetail == "" && sendErr != nil {
@@ -461,6 +527,21 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+
+	curSess, active := s.hub.GetSession(sessRec.SessionID)
+	if !active || curSess.LeaseID != sessRec.LeaseID {
+		s.relay.CloseSession(sessRec.SessionID)
+		s.spawnTracked(func() {
+			s.stopAgentSession(ctrlSender, sessRec.SessionID, "lease_evicted_during_start")
+		})
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "session lease was evicted or device disconnected during startup",
+			"code":  "SESSION_EVICTED",
+		})
+		return
+	}
+
+	s.hub.TouchLease(sessRec.SessionID)
 
 	devSnap, _ := s.hub.GetDevice(principal.WorkspaceID, sessRec.Serial)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -529,6 +610,13 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	baseCtx, leaveWS, wsOK := s.enterWS(r.Context())
+	if !wsOK {
+		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
+		return
+	}
+	defer leaveWS()
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -539,7 +627,7 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	evCh, unsub := s.hub.SubscribeEvents()
 	defer unsub()
 
-	wsCtx, wsCancel := context.WithCancel(r.Context())
+	wsCtx, wsCancel := context.WithCancel(baseCtx)
 	defer wsCancel()
 
 	// Drain incoming frames so coder/websocket processes Pong frames and detects client closure promptly.
@@ -667,6 +755,13 @@ func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wsCtx, leaveWS, wsOK := s.enterWS(r.Context())
+	if !wsOK {
+		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
+		return
+	}
+	defer leaveWS()
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -683,16 +778,18 @@ func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
 	s.hub.SetViewerAttached(sessionID, true)
 	s.hub.TouchLease(sessionID)
 
-	_ = relaySess.AttachViewer(r.Context(), trackedPipe)
+	_ = relaySess.AttachViewer(wsCtx, trackedPipe)
 	_ = trackedPipe.Close()
 
-	// Automatically release the exclusive lease via CAS and stop Scrcpy on the Agent when the viewer WS disconnects
-	// so closing a browser tab frees the device in < 1s without risking unlocking any newer takeover lease.
-	released, _ := s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
-	if released {
-		s.relay.CloseSession(sessionID)
-		if ctrlSender, agOK := s.hub.AgentControlSender(sessRec.AgentID); agOK {
-			s.stopAgentSession(ctrlSender, sessionID, "viewer_ws_closed")
+	// Automatically release the exclusive lease via CAS and stop Scrcpy on the Agent ONLY when
+	// no active viewers remain (protects React 19 <StrictMode> brief double-mount and secondary admin observers).
+	if relaySess.ViewerCount() == 0 {
+		released, _ := s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
+		if released {
+			s.relay.CloseSession(sessionID)
+			if ctrlSender, agOK := s.hub.AgentControlSender(sessRec.AgentID); agOK {
+				s.stopAgentSession(ctrlSender, sessionID, "viewer_ws_closed")
+			}
 		}
 	}
 }
@@ -748,6 +845,10 @@ func (a *agentControlSession) sendControl(ctx context.Context, env protocol.Cont
 		a.pendingMu.Unlock()
 		err := errors.New("httpapi: agent control websocket closed")
 		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	case <-a.ctx.Done():
+		a.pendingMu.Unlock()
+		err := errors.New("httpapi: agent control websocket shutting down")
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
 	default:
 		a.pending[env.ReqID] = ackCh
 	}
@@ -784,6 +885,9 @@ func (a *agentControlSession) sendControl(ctx context.Context, env protocol.Cont
 	case <-a.doneCh:
 		err := errors.New("httpapi: agent control websocket disconnected while awaiting ack")
 		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	case <-a.ctx.Done():
+		err := errors.New("httpapi: agent control websocket shut down while awaiting ack")
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
 	case <-waitCtx.Done():
 		err := fmt.Errorf("httpapi: agent control ack timed out: %w", waitCtx.Err())
 		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
@@ -814,13 +918,20 @@ func (s *Server) handleAgentControlWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wsCtx, leaveWS, wsOK := s.enterWS(r.Context())
+	if !wsOK {
+		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
+		return
+	}
+	defer leaveWS()
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
 	conn.SetReadLimit(maxAgentControlWSBytes)
 
-	ac := newAgentControlSession(r.Context(), conn, s.agentAckTimeout)
+	ac := newAgentControlSession(wsCtx, conn, s.agentAckTimeout)
 
 	var (
 		registeredAgentID string
@@ -946,6 +1057,13 @@ func (s *Server) handleAgentStreamWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wsCtx, leaveWS, wsOK := s.enterWS(r.Context())
+	if !wsOK {
+		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
+		return
+	}
+	defer leaveWS()
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -953,7 +1071,7 @@ func (s *Server) handleAgentStreamWS(w http.ResponseWriter, r *http.Request) {
 	pipe := relay.NewWSStreamPipe(sessionID, conn, s.wsPingInterval)
 	defer pipe.Close()
 
-	_ = s.relay.ServeAgentStream(r.Context(), sessionID, pipe)
+	_ = s.relay.ServeAgentStream(wsCtx, sessionID, pipe)
 }
 
 // --- Static SPA Handler ---
@@ -1013,10 +1131,17 @@ func (s *Server) authenticateViewerWS(w http.ResponseWriter, r *http.Request) (a
 	hasTicket := r.URL != nil && strings.TrimSpace(r.URL.Query().Get("ticket")) != ""
 	_, hasBearer := bearerTokenFromHeader(r)
 
-	// Enforce same-origin / loopback Origin check BEFORE authenticating when relying purely on ambient cookies
-	// in server mode to prevent Cross-Site WebSocket Hijacking (CSWSH).
-	if s.auth.Mode() == auth.ModeServer && !hasTicket && !hasBearer {
-		if !isSameOrLoopbackOrigin(r) {
+	// Enforce strict same-origin / loopback Origin check BEFORE authenticating whenever relying on ambient
+	// browser credentials (no single-use ticket and no explicit Bearer token), regardless of auth mode,
+	// protecting both ModeServer CSWSH and ModeLocal reverse-proxy misconfigurations.
+	if !hasTicket && !hasBearer {
+		reqSecure := r != nil && r.TLS != nil
+		if !reqSecure && s.auth != nil {
+			if c := s.auth.ClearSessionCookie(r); c != nil && c.Secure {
+				reqSecure = true
+			}
+		}
+		if !isSameOrLoopbackOriginWithSecure(r, reqSecure) {
 			writeError(w, http.StatusForbidden, "cross-origin cookie websocket upgrade forbidden; use /api/v1/auth/ws-ticket")
 			return auth.Principal{}, false
 		}
@@ -1031,21 +1156,58 @@ func (s *Server) authenticateViewerWS(w http.ResponseWriter, r *http.Request) (a
 }
 
 func isSameOrLoopbackOrigin(r *http.Request) bool {
+	return isSameOrLoopbackOriginWithSecure(r, r != nil && r.TLS != nil)
+}
+
+func isSameOrLoopbackOriginWithSecure(r *http.Request, reqSecure bool) bool {
+	if r == nil {
+		return false
+	}
 	origins := r.Header["Origin"]
 	if len(origins) == 0 {
 		return true
 	}
-	reqHost := extractHostname(r.Host)
+
+	reqHost, reqPort, ok := splitHostAndOptionalPort(r.Host)
+	if !ok {
+		return false
+	}
+	if reqPort == "" {
+		if reqSecure {
+			reqPort = "443"
+		} else {
+			reqPort = "80"
+		}
+	}
+
 	for _, rawOrigin := range origins {
 		u, err := url.Parse(strings.TrimSpace(rawOrigin))
 		if err != nil || u.Host == "" {
 			return false
 		}
-		originHost := u.Hostname()
-		if strings.EqualFold(originHost, reqHost) {
+		scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+		var defaultOriginPort string
+		switch scheme {
+		case "http", "ws":
+			defaultOriginPort = "80"
+		case "https", "wss":
+			defaultOriginPort = "443"
+		default:
+			return false
+		}
+
+		originHost, originPort, hostOK := splitHostAndOptionalPort(u.Host)
+		if !hostOK {
+			return false
+		}
+		if originPort == "" {
+			originPort = defaultOriginPort
+		}
+
+		if isLoopbackHost(originHost) && isLoopbackHost(reqHost) {
 			continue
 		}
-		if isLoopbackHost(originHost) && isLoopbackHost(reqHost) {
+		if strings.EqualFold(originHost, reqHost) && originPort == reqPort {
 			continue
 		}
 		return false
@@ -1053,21 +1215,36 @@ func isSameOrLoopbackOrigin(r *http.Request) bool {
 	return true
 }
 
-func extractHostname(hostPort string) string {
+func splitHostAndOptionalPort(hostPort string) (string, string, bool) {
 	trimmed := strings.TrimSpace(hostPort)
-	if h, _, err := net.SplitHostPort(trimmed); err == nil {
-		return strings.Trim(h, "[]")
+	if trimmed == "" {
+		return "", "", false
 	}
-	return strings.Trim(trimmed, "[]")
+	if h, p, err := net.SplitHostPort(trimmed); err == nil {
+		h = strings.Trim(h, "[]")
+		if h == "" || p == "" {
+			return "", "", false
+		}
+		for i := 0; i < len(p); i++ {
+			if p[i] < '0' || p[i] > '9' {
+				return "", "", false
+			}
+		}
+		return h, p, true
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(trimmed, "["), "]")
+		return inner, "", inner != ""
+	}
+	if strings.Contains(trimmed, ":") {
+		return "", "", false
+	}
+	return trimmed, "", true
 }
 
 func isLoopbackHost(h string) bool {
 	h = strings.TrimSpace(h)
-	if strings.EqualFold(h, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	return strings.EqualFold(h, "localhost") || h == "127.0.0.1" || h == "::1"
 }
 
 func bearerTokenFromHeader(r *http.Request) (string, bool) {

@@ -452,7 +452,7 @@ func TestServer_LocalModeLoopbackAndStaticSPAFallback(t *testing.T) {
 		t.Fatalf("local GET /api/v1/devices status=%d body=%s", resp.StatusCode, raw)
 	}
 
-	// 5. Static asset + SPA route fallback + unknown /api/ 404 isolation
+	// 5. Static asset + SPA route fallback + unknown /api/ 404 isolation (including dot-segment paths)
 	resp, raw = doJSON(t, client, http.MethodGet, ts.URL+"/assets/app.js", "", nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "console.log('aerotest')") {
 		t.Fatalf("GET /assets/app.js status=%d body=%s", resp.StatusCode, raw)
@@ -465,6 +465,31 @@ func TestServer_LocalModeLoopbackAndStaticSPAFallback(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown API path status=%d, want 404", resp.StatusCode)
 	}
+	dotReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/x/../api/v1/does-not-exist", nil)
+	dotRec := httptest.NewRecorder()
+	srvHandler.ServeHTTP(dotRec, dotReq)
+	if strings.Contains(dotRec.Body.String(), "<title>AeroTest Studio</title>") {
+		t.Fatalf("dot-segment /x/../api/v1/... fell through to SPA index.html! status=%d body=%s", dotRec.Code, dotRec.Body.String())
+	}
+
+	// 6. ModeLocal WebSocket Origin hardening: cross-origin without ticket/bearer MUST return 403 Forbidden,
+	// while loopback cross-port Origin (e.g. Vite dev server http://localhost:5173) is permitted.
+	localEventsWSURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/events"
+	if _, badOrigResp, badOrigErr := websocket.Dial(ctx, localEventsWSURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.attacker.example"}},
+	}); badOrigErr == nil {
+		t.Fatal("expected ModeLocal cross-origin WS upgrade without ticket/bearer to fail")
+	} else if badOrigResp != nil && badOrigResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ModeLocal cross-origin WS status = %d, want 403", badOrigResp.StatusCode)
+	}
+
+	loopbackCrossPortConn, _, err := websocket.Dial(ctx, localEventsWSURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"http://localhost:5173"}},
+	})
+	if err != nil {
+		t.Fatalf("expected loopback cross-port WS upgrade to succeed: %v", err)
+	}
+	_ = loopbackCrossPortConn.CloseNow()
 }
 
 func TestServer_ServerModeAuthRemoteWSAgentLeaseConflictReplayAndTabCloseRelease(t *testing.T) {
@@ -563,7 +588,13 @@ func TestServer_ServerModeAuthRemoteWSAgentLeaseConflictReplayAndTabCloseRelease
 		t.Fatalf("second setup status = %d, want 409", resp.StatusCode)
 	}
 
-	// Verify login + logout cookie clearing
+	// Unauthenticated POST /api/v1/auth/logout MUST return 401 Unauthorized per spec §4.1!
+	resp, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/v1/auth/logout", "", nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated logout status = %d, want 401", resp.StatusCode)
+	}
+
+	// Verify login + authenticated logout cookie clearing
 	resp, raw = doJSON(t, client, http.MethodPost, ts.URL+"/api/v1/auth/login", "", map[string]string{
 		"username": "alice",
 		"password": "StrongPassword123!",
@@ -972,6 +1003,245 @@ func TestServer_ServerModeAuthRemoteWSAgentLeaseConflictReplayAndTabCloseRelease
 	}
 	if curDevs := decodeDevices(); curDevs[0].State != protocol.DeviceStateIdle || curDevs[0].Lease != nil {
 		t.Fatalf("device state after DELETE /sessions = %+v, want IDLE", curDevs[0])
+	}
+
+	// 13. Verify multi-viewer / React 19 <StrictMode> double-mount guard:
+	// closing the first viewer WS while a second viewer WS is attached MUST NOT prematurely release the lease!
+	resp, raw = doJSON(t, client, http.MethodPost, ts.URL+"/api/v1/sessions", aliceAuth.Token, map[string]any{
+		"serial":        "Qin2Pro1911000823",
+		"qualityPreset": "hd",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("fourth POST /sessions status=%d body=%s", resp.StatusCode, raw)
+	}
+	_ = json.Unmarshal(raw, &createdSess)
+
+	resp, raw = doJSON(t, client, http.MethodPost, ts.URL+"/api/v1/auth/ws-ticket", aliceAuth.Token, nil)
+	_ = json.Unmarshal(raw, &ticketResp)
+	v1Conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/sessions/"+createdSess.SessionID+"/stream?ticket="+ticketResp.Ticket, nil)
+	if err != nil {
+		t.Fatalf("viewer 1 dial failed: %v", err)
+	}
+
+	resp, raw = doJSON(t, client, http.MethodPost, ts.URL+"/api/v1/auth/ws-ticket", aliceAuth.Token, nil)
+	_ = json.Unmarshal(raw, &ticketResp)
+	v2Conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/sessions/"+createdSess.SessionID+"/stream?ticket="+ticketResp.Ticket, nil)
+	if err != nil {
+		t.Fatalf("viewer 2 dial failed: %v", err)
+	}
+
+	// Wait until RelaySession reports 2 active viewers
+	vDeadline := time.Now().Add(time.Second)
+	for {
+		if rs, ok := rMgr.GetSession(createdSess.SessionID); ok && rs.ViewerCount() == 2 {
+			break
+		}
+		if time.Now().After(vDeadline) {
+			t.Fatal("timed out waiting for RelaySession.ViewerCount() == 2")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Close viewer 1; viewer 2 must keep the session BUSY!
+	_ = v1Conn.Close(websocket.StatusNormalClosure, "strictmode unmount")
+	time.Sleep(80 * time.Millisecond)
+	if curDevs := decodeDevices(); len(curDevs) != 1 || curDevs[0].State != protocol.DeviceStateBusy {
+		t.Fatalf("closing first viewer killed active session while second viewer still attached! devs=%+v", curDevs)
+	}
+
+	// Closing viewer 2 (last viewer) releases lease back to IDLE!
+	_ = v2Conn.Close(websocket.StatusNormalClosure, "viewer 2 closed")
+	idleWait := time.Now().Add(time.Second)
+	for {
+		if curDevs := decodeDevices(); len(curDevs) == 1 && curDevs[0].State == protocol.DeviceStateIdle {
+			break
+		}
+		if time.Now().After(idleWait) {
+			t.Fatal("session did not release to IDLE after last viewer closed")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestServer_NonLoopbackOriginPortNormalizationAndGracefulClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const agentToken = "agt_close_test_secret"
+
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "close.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store:      st,
+		Mode:       auth.ModeServer,
+		AgentToken: agentToken,
+		BcryptCost: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPrincipal, err := authProv.SetupAdmin(ctx, "admin", "AdminPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminToken, err := authProv.IssueToken(adminPrincipal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMgr := relay.NewManager(relay.ManagerConfig{
+		OnActivity:     h.TouchLease,
+		OnViewerChange: func(id string, n int) { h.SetViewerAttached(id, n > 0) },
+	})
+
+	srvHandler, err := httpapi.NewServer(httpapi.Config{
+		Version:         "0.1.0",
+		Auth:            authProv,
+		Hub:             h,
+		Relay:           rMgr,
+		WSPingInterval:  100 * time.Millisecond,
+		AgentAckTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify non-loopback cross-port Origin rejection (192.168.1.50:3000 vs Host 192.168.1.50:8080 -> 403)
+	// and omitted default port :80 normalization (Origin http://lab.internal vs Host lab.internal:80 -> passes Origin gate, reaches auth).
+	crossPortReq := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:8080/api/v1/events", nil)
+	crossPortReq.Host = "192.168.1.50:8080"
+	crossPortReq.Header.Set("Origin", "http://192.168.1.50:3000")
+	crossPortReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminToken})
+	crossPortRec := httptest.NewRecorder()
+	srvHandler.ServeHTTP(crossPortRec, crossPortReq)
+	if crossPortRec.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback cross-port Origin status = %d, want 403", crossPortRec.Code)
+	}
+
+	defaultPortReq := httptest.NewRequest(http.MethodGet, "http://lab.internal/api/v1/events", nil)
+	defaultPortReq.Host = "lab.internal:80"
+	defaultPortReq.Header.Set("Origin", "http://lab.internal")
+	// Omit cookie so if it passes the Origin gate (not 403), AuthenticateWSRequest returns 401 Unauthorized.
+	defaultPortRec := httptest.NewRecorder()
+	srvHandler.ServeHTTP(defaultPortRec, defaultPortReq)
+	if defaultPortRec.Code != http.StatusUnauthorized {
+		t.Fatalf("same-origin omitted default port :80 status = %d, want 401 (passed Origin gate)", defaultPortRec.Code)
+	}
+
+	// 2. Boot live HTTP server with active hijacked WebSockets (/events, /agent/control, /agent/stream, /sessions/{id}/stream)
+	// and verify srvHandler.Close() drains every hijacked WS handler cleanly BEFORE st.Close()!
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srvHandler}
+	go func() { _ = httpSrv.Serve(ln) }()
+	baseURL := "http://" + ln.Addr().String()
+	wsBase := "ws://" + ln.Addr().String()
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// Connect /api/v1/events
+	_, raw := doJSON(t, client, http.MethodPost, baseURL+"/api/v1/auth/ws-ticket", adminToken, nil)
+	var tResp struct {
+		Ticket string `json:"ticket"`
+	}
+	_ = json.Unmarshal(raw, &tResp)
+	evConn, _, err := websocket.Dial(ctx, wsBase+"/api/v1/events?ticket="+tResp.Ticket, nil)
+	if err != nil {
+		t.Fatalf("dial /events: %v", err)
+	}
+	defer evConn.CloseNow()
+
+	// Connect distributed agent over /api/v1/agent/control + /api/v1/agent/stream/{id}
+	adbMock := newMockAgentADB()
+	adbMock.devices["Qin2Pro1911000823"] = "device"
+	adbMock.snapshots["Qin2Pro1911000823"] = protocol.DeviceSnapshot{
+		Serial: "Qin2Pro1911000823",
+		Brand:  "Qin",
+		Model:  "Qin 2 Pro",
+		Width:  576,
+		Height: 1440,
+	}
+	bridge := newTestWSAgentBridge(baseURL, agentToken)
+	defer bridge.Close()
+	agentRT, err := agentcore.NewRuntime(agentcore.Config{
+		AgentID:   "agent-close-test",
+		AgentName: "Close Test Node",
+		Bridge:    bridge,
+		ADB:       adbMock,
+		SessionStarter: func(ctx context.Context, params agentcore.SessionStartParams) (agentcore.ActiveSession, error) {
+			return startMockStreamSession(params), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentCtx, agentCancel := context.WithCancel(ctx)
+	defer agentCancel()
+	go func() { _ = agentRT.Run(agentCtx) }()
+
+	// Wait for device registration
+	waitDev := time.Now().Add(2 * time.Second)
+	for {
+		_, dRaw := doJSON(t, client, http.MethodGet, baseURL+"/api/v1/devices", adminToken, nil)
+		if strings.Contains(string(dRaw), "Qin2Pro1911000823") {
+			break
+		}
+		if time.Now().After(waitDev) {
+			t.Fatal("timed out waiting for device registration")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Start session and attach viewer stream WS
+	resp, sRaw := doJSON(t, client, http.MethodPost, baseURL+"/api/v1/sessions", adminToken, map[string]any{
+		"serial":        "Qin2Pro1911000823",
+		"qualityPreset": "hd",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /sessions status=%d body=%s", resp.StatusCode, sRaw)
+	}
+	var cSess struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(sRaw, &cSess)
+
+	_, raw = doJSON(t, client, http.MethodPost, baseURL+"/api/v1/auth/ws-ticket", adminToken, nil)
+	_ = json.Unmarshal(raw, &tResp)
+	viewerConn, _, err := websocket.Dial(ctx, wsBase+"/api/v1/sessions/"+cSess.SessionID+"/stream?ticket="+tResp.Ticket, nil)
+	if err != nil {
+		t.Fatalf("dial /stream: %v", err)
+	}
+	defer viewerConn.CloseNow()
+
+	// Now perform graceful shutdown in the exact order of cmd/server/main.go:
+	// httpSrv.Shutdown -> srvHandler.Close() -> rMgr.Close() -> st.Close()
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = httpSrv.Shutdown(shutCtx)
+	shutCancel()
+
+	closeDone := make(chan struct{})
+	go func() {
+		_ = srvHandler.Close()
+		close(closeDone)
+	}()
+
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("apiServer.Close() hung waiting for hijacked WebSockets to drain")
+	}
+
+	_ = rMgr.Close()
+	if err := st.Close(); err != nil {
+		t.Fatalf("st.Close() after apiServer.Close() failed: %v", err)
 	}
 }
 

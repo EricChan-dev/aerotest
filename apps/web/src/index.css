@@ -18,7 +18,7 @@
 .dark {
   --bg-canvas: #0B1120;
   --bg-surface: #141E30;
-  --bg-chrome: #111928;
+  --bg-chrome: rgba(17, 25, 40, 0.88);
   --border-subtle: #26354D;
   --brand-primary: #3B82F6;
   --status-online: #10B981;

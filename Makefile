@@ -1,4 +1,4 @@
-.PHONY: test test-go test-ts typecheck build build-agent build-server clean
+.PHONY: test test-go test-ts typecheck build build-web build-server build-agent clean
 
 test: test-go test-ts typecheck
 
@@ -11,15 +11,22 @@ test-ts:
 typecheck:
 	pnpm -r typecheck
 
-build: build-agent build-server
+build: build-server build-agent
+
+build-web:
+	pnpm --filter @aerotest/web build
+	mkdir -p apps/server/internal/webdist/dist
+	find apps/server/internal/webdist/dist -mindepth 1 ! -name '.keep' -exec rm -rf {} +
+	cp -R apps/web/dist/. apps/server/internal/webdist/dist/
+
+build-server: build-web
+	mkdir -p bin
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/aerotest-server ./apps/server/cmd/server
 
 build-agent:
 	mkdir -p bin
-	go build -ldflags="-s -w" -o bin/aerotest-agent ./apps/agent/cmd/agent
-
-build-server:
-	mkdir -p bin
-	go build -ldflags="-s -w" -o bin/aerotest-server ./apps/server/cmd/server
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/aerotest-agent ./apps/agent/cmd/agent
 
 clean:
 	rm -rf bin dist packages/protocol/ts/dist apps/web/dist
+	find apps/server/internal/webdist/dist -mindepth 1 ! -name '.keep' -exec rm -rf {} +

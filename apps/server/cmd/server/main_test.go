@@ -59,6 +59,19 @@ func TestRunWithContext_LifecycleAndGracefulShutdown(t *testing.T) {
 		t.Fatalf("unexpected health payload: %+v err=%v", health, err)
 	}
 
+	rootResp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatalf("GET / error: %v", err)
+	}
+	defer rootResp.Body.Close()
+	if rootResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rootResp.StatusCode)
+	}
+	rootHTML, _ := io.ReadAll(rootResp.Body)
+	if len(rootHTML) == 0 {
+		t.Fatal("expected non-empty embedded HTML from GET /")
+	}
+
 	cancel()
 	select {
 	case err := <-doneCh:

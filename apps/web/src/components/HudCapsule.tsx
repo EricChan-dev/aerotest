@@ -1,0 +1,176 @@
+import type { QualityPresetName } from "@aerotest/protocol";
+import {
+  Activity,
+  Cpu,
+  Gauge,
+  LogOut,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
+import React from "react";
+import type {
+  SessionConnectionState,
+  SessionHudStats,
+} from "../features/remote/sessionController";
+
+export interface HudCapsuleProps {
+  stats: SessionHudStats;
+  connectionState: SessionConnectionState;
+  panelOpen: boolean;
+  onSelectQuality: (preset: QualityPresetName) => void;
+  onTogglePanel: () => void;
+  onExit: () => void;
+}
+
+const QUALITY_OPTIONS: Array<{ value: QualityPresetName; label: string }> = [
+  { value: "fluent", label: "流畅 540p" },
+  { value: "hd", label: "高清 720p" },
+  { value: "original", label: "原画 1080p" },
+];
+
+export function formatBitrate(kbps: number): string {
+  if (!Number.isFinite(kbps) || kbps <= 0) {
+    return "0 kbps";
+  }
+  if (kbps >= 1000) {
+    return `${(kbps / 1000).toFixed(2)} Mbps`;
+  }
+  return `${Math.round(kbps)} kbps`;
+}
+
+export const HudCapsule: React.FC<HudCapsuleProps> = ({
+  stats,
+  connectionState,
+  panelOpen,
+  onSelectQuality,
+  onTogglePanel,
+  onExit,
+}) => {
+  const rtt = stats.rttMs;
+  let rttDotClass = "bg-slate-400";
+  let rttTextClass = "text-[var(--text-secondary)]";
+  if (rtt !== null) {
+    if (rtt < 35) {
+      rttDotClass = "bg-emerald-500";
+      rttTextClass = "text-emerald-600 dark:text-emerald-400";
+    } else if (rtt <= 90) {
+      rttDotClass = "bg-amber-500";
+      rttTextClass = "text-amber-600 dark:text-amber-400";
+    } else {
+      rttDotClass = "bg-rose-500";
+      rttTextClass = "text-rose-600 dark:text-rose-400";
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle bg-chrome/90 px-4 py-2 backdrop-blur-md">
+      {/* Left Telemetry Pill */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-3 rounded-full border border-subtle bg-surface px-3.5 py-1 text-xs shadow-sm">
+          {/* FPS */}
+          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+            <Activity className="h-3.5 w-3.5 text-blue-500" />
+            <span className="font-semibold text-[var(--text-primary)]">
+              {stats.fps}
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)]">FPS</span>
+          </div>
+
+          <span className="h-3.5 w-px bg-[var(--border-subtle)]" />
+
+          {/* Bitrate */}
+          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+            <Gauge className="h-3.5 w-3.5 text-indigo-500" />
+            <span className="font-semibold text-[var(--text-primary)]">
+              {formatBitrate(stats.kbps)}
+            </span>
+          </div>
+
+          <span className="h-3.5 w-px bg-[var(--border-subtle)]" />
+
+          {/* RTT */}
+          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+            <span className={`h-2 w-2 rounded-full ${rttDotClass}`} />
+            <span className={`font-semibold ${rttTextClass}`}>
+              {rtt !== null ? `${rtt < 10 ? rtt.toFixed(1) : Math.round(rtt)} ms` : "-- ms"}
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)]">RTT</span>
+          </div>
+        </div>
+
+        {/* Active Decoder Engine Badge */}
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
+            stats.engineName === "WebCodecs GPU"
+              ? "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+              : "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+          }`}
+          title={
+            stats.engineName === "WebCodecs GPU"
+              ? "浏览器硬件加速 WebCodecs H.264 零缓冲直解"
+              : "JMuxer MediaSource 低延迟兼容解码 (支持非 HTTPS 局域网)"
+          }
+        >
+          <Cpu className="h-3 w-3" />
+          {stats.engineName}
+        </span>
+
+        {connectionState === "connecting" && (
+          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            正在握手视频流...
+          </span>
+        )}
+      </div>
+
+      {/* Right Controls: Quality Preset + Panel Toggle + Exit */}
+      <div className="flex items-center gap-2">
+        <div
+          className="inline-flex items-center rounded-lg border border-subtle bg-canvas p-0.5"
+          role="group"
+          aria-label="画质档位切换"
+        >
+          {QUALITY_OPTIONS.map((opt) => {
+            const active = stats.qualityPreset === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onSelectQuality(opt.value)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  active
+                    ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onTogglePanel}
+          title={panelOpen ? "收起右侧效率面板" : "展开右侧效率面板"}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-[var(--text-primary)]"
+        >
+          {panelOpen ? (
+            <PanelRightClose className="h-3.5 w-3.5" />
+          ) : (
+            <PanelRightOpen className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden md:inline">控制面板</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onExit}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-600 hover:text-white dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>退出远控</span>
+        </button>
+      </div>
+    </div>
+  );
+};
