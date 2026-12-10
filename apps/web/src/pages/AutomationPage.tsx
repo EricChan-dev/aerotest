@@ -33,7 +33,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AIConfigModal } from "../components/AIConfigModal";
 import { formatDeviceDisplayName } from "../components/DeviceCard";
 import {
@@ -158,50 +158,100 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     Record<string, AIRunAnalysisResponse>
   >({});
 
-  const loadAll = useCallback(async (projFilter: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [projList, caseList, elList, runList] = await Promise.all([
-        listProjects(),
-        listTestCases(projFilter || undefined),
-        listElements(projFilter || undefined),
-        listTestRuns({ limit: 50 }),
-      ]);
-      setProjects(projList);
-      setCases(caseList);
-      setElements(elList);
-      setRuns(runList);
+  const prevWorkspaceIdRef = useRef(activeWorkspaceId);
+  const editingCaseIdRef = useRef<string | null>(null);
+  editingCaseIdRef.current = editingCaseId;
 
-      if (caseList.length > 0) {
-        setEditingCaseId((prev) => {
-          if (prev && caseList.some((c) => c.id === prev)) {
-            return prev;
-          }
-          return prev;
-        });
-      }
-      if (runList.length > 0) {
-        setSelectedRunDetail((prev) => {
-          if (!prev) {
-            return runList[0] ?? null;
-          }
-          const updated = runList.find((r) => r.id === prev.id);
-          return updated ?? prev;
-        });
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "加载自动化测试数据失败"
-      );
-    } finally {
-      setLoading(false);
-    }
+  const resetEditorToBlank = useCallback(() => {
+    setEditingCaseId(null);
+    setCaseName("新自动化用例");
+    setCaseDesc("");
+    setCasePlatform("android");
+    setCaseSteps([createDefaultStep(1)]);
+    setLastAiEngineBadge(null);
   }, []);
 
+  const loadAll = useCallback(
+    async (projFilter: string, isCancelled?: () => boolean) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [projList, caseList, elList, runList] = await Promise.all([
+          listProjects(),
+          listTestCases(projFilter || undefined),
+          listElements(projFilter || undefined),
+          listTestRuns({ limit: 50 }),
+        ]);
+        if (isCancelled?.()) {
+          return;
+        }
+        setProjects(projList);
+        setCases(caseList);
+        setElements(elList);
+        setRuns(runList);
+
+        if (
+          editingCaseIdRef.current &&
+          !caseList.some((c) => c.id === editingCaseIdRef.current)
+        ) {
+          resetEditorToBlank();
+        }
+        if (runList.length > 0) {
+          setSelectedRunDetail((prev) => {
+            if (!prev) {
+              return runList[0] ?? null;
+            }
+            const updated = runList.find((r) => r.id === prev.id);
+            return updated ?? runList[0] ?? null;
+          });
+        } else {
+          setSelectedRunDetail(null);
+        }
+      } catch (err) {
+        if (isCancelled?.()) {
+          return;
+        }
+        setError(
+          err instanceof Error ? err.message : "加载自动化测试数据失败"
+        );
+      } finally {
+        if (!isCancelled?.()) {
+          setLoading(false);
+        }
+      }
+    },
+    [resetEditorToBlank]
+  );
+
   useEffect(() => {
-    void loadAll(selectedProjectId);
-  }, [selectedProjectId, activeWorkspaceId, loadAll]);
+    let cancelled = false;
+    const workspaceChanged =
+      prevWorkspaceIdRef.current !== activeWorkspaceId;
+    let effectiveProjectId = selectedProjectId;
+
+    if (workspaceChanged) {
+      prevWorkspaceIdRef.current = activeWorkspaceId;
+      effectiveProjectId = "";
+      setSelectedProjectId("");
+      setProjects([]);
+      setCases([]);
+      setElements([]);
+      setRuns([]);
+      setSelectedRunDetail(null);
+      setAiRunAnalysisByRunId({});
+      setAnalyzingRunId(null);
+      setRunModalCase(null);
+      setPreviewImageSrc(null);
+      setNotice(null);
+      setError(null);
+      resetEditorToBlank();
+    }
+
+    void loadAll(effectiveProjectId, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProjectId, activeWorkspaceId, loadAll, resetEditorToBlank]);
 
   // Auto-select first existing case once loaded if editor is untouched
   const selectCaseIntoEditor = (tc: TestCase) => {
@@ -238,20 +288,31 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     if (!hasRunningRuns) {
       return;
     }
+    let cancelled = false;
     const timer = setInterval(() => {
       void listTestRuns({ limit: 50 })
         .then((nextRuns) => {
+          if (cancelled) {
+            return;
+          }
           setRuns(nextRuns);
           if (selectedRunDetail?.id) {
             void getTestRun(selectedRunDetail.id)
-              .then((detail) => setSelectedRunDetail(detail))
+              .then((detail) => {
+                if (!cancelled) {
+                  setSelectedRunDetail(detail);
+                }
+              })
               .catch(() => undefined);
           }
         })
         .catch(() => undefined);
     }, 1800);
-    return () => clearInterval(timer);
-  }, [hasRunningRuns, selectedRunDetail?.id]);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hasRunningRuns, selectedRunDetail?.id, activeWorkspaceId]);
 
   const handleSelectRun = async (run: TestRun) => {
     setSelectedRunDetail(run);

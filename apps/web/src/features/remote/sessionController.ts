@@ -141,6 +141,8 @@ export class RemoteSessionController {
   private webrtcVideoElement: HTMLVideoElement | null = null;
   private activeTransportMode: SessionTransportMode = "ws";
   private webrtcSwitchGen = 0;
+  private webrtcDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsNeedsKeyframe = false;
   private lastRtcFramesDecoded = 0;
   private lastRtcBytesReceived = 0;
 
@@ -362,7 +364,12 @@ export class RemoteSessionController {
     const gen = ++this.webrtcSwitchGen;
 
     if (mode === "ws") {
+      const wasWebRTC =
+        this.activeTransportMode === "webrtc" || this.pc !== null;
       this.teardownWebRTC();
+      if (wasWebRTC) {
+        this.wsNeedsKeyframe = true;
+      }
       this.activeTransportMode = "ws";
       this.emitStats();
       return true;
@@ -417,6 +424,17 @@ export class RemoteSessionController {
         }
       };
 
+      controlChannel.onclose = () => {
+        if (
+          this.disposed ||
+          this.pc !== pc ||
+          this.controlChannel !== controlChannel
+        ) {
+          return;
+        }
+        this.fallbackWebRTCToWs();
+      };
+
       pc.addTransceiver("video", { direction: "recvonly" });
 
       pc.ontrack = (ev: RTCTrackEvent) => {
@@ -447,13 +465,48 @@ export class RemoteSessionController {
         if (this.disposed || this.pc !== pc) {
           return;
         }
+        const iceState = pc.iceConnectionState;
+        const connState = pc.connectionState;
         if (
-          pc.iceConnectionState === "failed" ||
-          pc.connectionState === "failed"
+          iceState === "failed" ||
+          iceState === "closed" ||
+          connState === "failed" ||
+          connState === "closed"
         ) {
-          this.teardownWebRTC();
-          this.activeTransportMode = "ws";
-          this.emitStats();
+          this.fallbackWebRTCToWs();
+          return;
+        }
+
+        const isDisconnected =
+          iceState === "disconnected" || connState === "disconnected";
+        if (isDisconnected) {
+          if (this.webrtcDisconnectTimer === null) {
+            this.webrtcDisconnectTimer = setTimeout(() => {
+              this.webrtcDisconnectTimer = null;
+              if (this.disposed || this.pc !== pc) {
+                return;
+              }
+              if (
+                pc.iceConnectionState === "disconnected" ||
+                pc.iceConnectionState === "failed" ||
+                pc.iceConnectionState === "closed" ||
+                pc.connectionState === "disconnected" ||
+                pc.connectionState === "failed" ||
+                pc.connectionState === "closed"
+              ) {
+                this.fallbackWebRTCToWs();
+              }
+            }, 2500);
+          }
+          return;
+        }
+
+        if (
+          iceState === "connected" ||
+          iceState === "completed" ||
+          connState === "connected"
+        ) {
+          this.clearWebRTCDisconnectTimer();
         }
       };
       pc.oniceconnectionstatechange = fallbackToWsOnFailure;
@@ -503,6 +556,7 @@ export class RemoteSessionController {
       }
 
       this.activeTransportMode = "webrtc";
+      this.wsNeedsKeyframe = true;
       this.sendPing();
       this.emitStats();
       return true;
@@ -560,7 +614,30 @@ export class RemoteSessionController {
     });
   }
 
+  private clearWebRTCDisconnectTimer(): void {
+    if (this.webrtcDisconnectTimer !== null) {
+      clearTimeout(this.webrtcDisconnectTimer);
+      this.webrtcDisconnectTimer = null;
+    }
+  }
+
+  private fallbackWebRTCToWs(): void {
+    if (this.disposed) {
+      return;
+    }
+    const wasWebRTC =
+      this.activeTransportMode === "webrtc" || this.pc !== null;
+    this.webrtcSwitchGen++;
+    this.teardownWebRTC();
+    if (wasWebRTC) {
+      this.wsNeedsKeyframe = true;
+    }
+    this.activeTransportMode = "ws";
+    this.emitStats();
+  }
+
   private teardownWebRTC(): void {
+    this.clearWebRTCDisconnectTimer();
     if (this.controlChannel) {
       const dc = this.controlChannel;
       this.controlChannel = null;
@@ -738,15 +815,27 @@ export class RemoteSessionController {
     source: SessionTransportMode = "ws"
   ): void {
     if (this.activeTransportMode === "webrtc" && source === "ws") {
+      if (bytes.byteLength >= 2 && bytes[1] === FrameType.VideoConfig) {
+        try {
+          const decodedCfg = decodeFrame(bytes);
+          if (decodedCfg.header.type === FrameType.VideoConfig) {
+            this.decoder.onConfig(decodedCfg.payload);
+            this.wsNeedsKeyframe = true;
+          }
+        } catch {
+          // Ignore malformed WS VideoConfig frame
+        }
+        return;
+      }
       if (this.controlChannel?.readyState === "open") {
         return;
       }
-      // Before DataChannel reaches open state, ignore duplicate WS H.264 chunks while still allowing initial SCREEN_META
+      // Before DataChannel reaches open state, ignore duplicate WS video chunks while still allowing initial SCREEN_META
       if (
         bytes.byteLength >= 2 &&
-        (bytes[1] === FrameType.VideoConfig ||
-          bytes[1] === FrameType.VideoKeyframe ||
-          bytes[1] === FrameType.VideoPFrame)
+        (bytes[1] === FrameType.VideoKeyframe ||
+          bytes[1] === FrameType.VideoPFrame ||
+          bytes[1] === FrameType.VideoJpeg)
       ) {
         return;
       }
@@ -780,12 +869,18 @@ export class RemoteSessionController {
       }
 
       case FrameType.VideoKeyframe: {
+        if (source === "ws") {
+          this.wsNeedsKeyframe = false;
+        }
         this.framesInWindow++;
         this.decoder.onVideoChunk(true, header.timestampUs, payload);
         break;
       }
 
       case FrameType.VideoPFrame: {
+        if (source === "ws" && this.wsNeedsKeyframe) {
+          break;
+        }
         this.framesInWindow++;
         this.decoder.onVideoChunk(false, header.timestampUs, payload);
         break;

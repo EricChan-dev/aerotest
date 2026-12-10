@@ -1096,4 +1096,364 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
       container.querySelector('[data-testid="borrow-approval-toast"]')
     ).not.toBeNull();
   });
+
+  it("does NOT re-trigger /api/v1/ai/diagnose-logs when logs prop updates 5 times while AILogDiagnosisModal is open", async () => {
+    let diagnoseCalls = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/v1/ai/diagnose-logs") && init?.method === "POST") {
+        diagnoseCalls += 1;
+        return new Response(
+          JSON.stringify({
+            summary: `AI 锁定快照诊断结论 #${diagnoseCalls}`,
+            rootCause: "MediaCodec configure failed with 0xffffec77",
+            severity: "critical",
+            category: "MEDIACODEC_ERROR",
+            recommendations: ["降级分辨率至 720p 并开启软编码回退"],
+            engineUsed: "heuristic_log",
+            analyzedAt: Date.now(),
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <AILogDiagnosisModal
+          open={true}
+          onClose={() => {}}
+          source="logcat"
+          deviceModel="Qin 2 Pro"
+          logs="E/MediaCodec: configure failed with err 0xffffec77"
+        />
+      );
+    });
+    await flushUi();
+
+    expect(diagnoseCalls).toBe(1);
+    expect(container.textContent).toContain("AI 锁定快照诊断结论 #1");
+
+    // Simulate 5 live incoming Logcat / Sidecar prop updates while modal stays open
+    for (let i = 1; i <= 5; i++) {
+      await act(async () => {
+        root?.render(
+          <AILogDiagnosisModal
+            open={true}
+            onClose={() => {}}
+            source="logcat"
+            deviceModel="Qin 2 Pro"
+            logs={`E/MediaCodec: configure failed\nI/LiveStream: heartbeat tick ${i}`}
+          />
+        );
+      });
+      await flushUi();
+    }
+
+    // Must NOT re-trigger API and MUST preserve displayed diagnosis result & textarea draft
+    expect(diagnoseCalls).toBe(1);
+    expect(
+      container.querySelector('[data-testid="ai-log-diagnosis-result"]')
+        ?.textContent
+    ).toContain("AI 锁定快照诊断结论 #1");
+    const textarea = container.querySelector(
+      'textarea[aria-label="待诊断日志文本"]'
+    ) as HTMLTextAreaElement;
+    expect(textarea.value).toBe(
+      "E/MediaCodec: configure failed with err 0xffffec77"
+    );
+
+    // Closing and reopening (false -> true) triggers a fresh diagnosis on the new snapshot
+    await act(async () => {
+      root?.render(
+        <AILogDiagnosisModal
+          open={false}
+          onClose={() => {}}
+          source="logcat"
+          deviceModel="Qin 2 Pro"
+          logs="new snapshot"
+        />
+      );
+    });
+    await flushUi();
+
+    await act(async () => {
+      root?.render(
+        <AILogDiagnosisModal
+          open={true}
+          onClose={() => {}}
+          source="logcat"
+          deviceModel="Qin 2 Pro"
+          logs="E/AndroidRuntime: ANR in com.demo.app"
+        />
+      );
+    });
+    await flushUi();
+
+    expect(diagnoseCalls).toBe(2);
+    expect(container.textContent).toContain("AI 锁定快照诊断结论 #2");
+  });
+
+  it("recovers from stale localStorage 403 workspace lockout and isolates AutomationPage tenant state on workspace switch", async () => {
+    const requestedWorkspaces: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const hdrs = new Headers(init?.headers);
+      const wsHdr = hdrs.get(WORKSPACE_HEADER_NAME) || "default";
+
+      if (url.endsWith("/api/v1/ee/workspaces")) {
+        requestedWorkspaces.push(wsHdr);
+        if (wsHdr === "ws_revoked") {
+          return new Response(
+            JSON.stringify({
+              error: "workspace access revoked",
+              code: "FORBIDDEN",
+            }),
+            { status: 403 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            workspaces: [
+              {
+                id: "default",
+                name: "默认工作区",
+                plan: "enterprise",
+                maxConcurrentRuns: 50,
+                monthlyAiCredits: 50000,
+                usedAiCredits: 0,
+                usedDeviceMinutes: 0,
+                createdAt: Date.now(),
+              },
+              {
+                id: "ws_tenant_b",
+                name: "租户 B 隔离空间",
+                plan: "cloud_pro",
+                maxConcurrentRuns: 10,
+                monthlyAiCredits: 5000,
+                usedAiCredits: 0,
+                usedDeviceMinutes: 0,
+                createdAt: Date.now(),
+              },
+            ],
+            activeWorkspaceId: "default",
+            role: "super_admin",
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.endsWith("/api/v1/auth/mode")) {
+        return new Response(
+          JSON.stringify({
+            mode: "loopback",
+            authenticated: true,
+            user: {
+              id: "u_admin",
+              name: "admin_lead",
+              role: "super_admin",
+              workspaceId: "default",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.endsWith("/api/v1/devices")) {
+        return new Response(JSON.stringify({ devices: [] }), { status: 200 });
+      }
+
+      if (url.includes("/api/v1/projects")) {
+        return new Response(
+          JSON.stringify({
+            projects:
+              wsHdr === "default"
+                ? [{ id: "proj_a", name: "租户A核心项目", createdAt: 1 }]
+                : [],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.includes("/api/v1/test-cases")) {
+        return new Response(
+          JSON.stringify({
+            testCases:
+              wsHdr === "default"
+                ? [
+                    {
+                      id: "tc_tenant_a",
+                      workspaceId: "default",
+                      projectId: "proj_a",
+                      name: "租户A专属机密用例",
+                      platform: "android",
+                      steps: [
+                        {
+                          id: "s1",
+                          order: 1,
+                          name: "点击机密按钮",
+                          type: "tap",
+                          strategy: "id",
+                          selector: "com.tenant.a:id/secret",
+                          onError: "abort",
+                        },
+                      ],
+                      createdAt: 1,
+                      updatedAt: 1,
+                    },
+                  ]
+                : [],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.includes("/api/v1/elements")) {
+        return new Response(JSON.stringify({ elements: [] }), { status: 200 });
+      }
+
+      if (url.includes("/api/v1/test-runs")) {
+        if (url.endsWith("/ai-analyze")) {
+          return new Response(
+            JSON.stringify({
+              runId: "run_tenant_a",
+              summary: "租户A专属机密根因报告",
+              rootCause: "租户A内部网关超时",
+              recommendations: ["检查租户A专线"],
+              engineUsed: "heuristic",
+            }),
+            { status: 200 }
+          );
+        }
+        const tenantARun = {
+          id: "run_tenant_a",
+          workspaceId: "default",
+          projectId: "proj_a",
+          caseId: "tc_tenant_a",
+          caseName: "租户A专属机密用例",
+          deviceSerial: "SER_A",
+          deviceModel: "TenantA Phone",
+          status: "FAILED",
+          totalSteps: 1,
+          passedSteps: 0,
+          failedSteps: 1,
+          steps: [],
+          startedAt: 1000,
+          finishedAt: 2000,
+        };
+        if (url.endsWith("/api/v1/test-runs/run_tenant_a") && wsHdr === "default") {
+          return new Response(JSON.stringify(tenantARun), { status: 200 });
+        }
+        if (wsHdr === "default") {
+          return new Response(JSON.stringify({ runs: [tenantARun] }), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ runs: [] }), { status: 200 });
+      }
+
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    // 1. Simulate stale revoked workspace in localStorage -> auto-recovers to "default" & retries once
+    useWorkspaceStore.getState().setWorkspaceId("ws_revoked", true);
+    expect(window.localStorage.getItem("aerotest_workspace_id")).toBe(
+      "ws_revoked"
+    );
+
+    await useWorkspaceStore.getState().loadWorkspaces();
+    expect(requestedWorkspaces).toEqual(["ws_revoked", "default"]);
+    expect(useWorkspaceStore.getState().workspaceId).toBe("default");
+    expect(window.localStorage.getItem("aerotest_workspace_id")).toBe(
+      "default"
+    );
+
+    // 2. Render App -> navigate to AutomationPage in Tenant A ("default")
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+    await flushUi();
+
+    const navAutoBtn = container.querySelector(
+      '[data-testid="nav-tab-automation"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      navAutoBtn.click();
+    });
+    await flushUi();
+
+    // Select Tenant A's case into editor
+    const tenantACaseTitle = Array.from(
+      container.querySelectorAll("span")
+    ).find(
+      (el) => el.textContent === "租户A专属机密用例"
+    ) as HTMLElement;
+    expect(tenantACaseTitle).toBeDefined();
+    await act(async () => {
+      tenantACaseTitle.click();
+    });
+    await flushUi();
+
+    const editorNameInput = container.querySelector(
+      '[data-testid="case-editor-name-input"]'
+    ) as HTMLInputElement;
+    expect(editorNameInput.value).toBe("租户A专属机密用例");
+
+    // Switch to Runs sub-view in Tenant A and trigger AI analysis
+    const runsTabBtn = container.querySelector(
+      '[data-testid="automation-tab-runs"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      runsTabBtn.click();
+    });
+    await flushUi();
+    expect(container.textContent).toContain("TenantA Phone");
+
+    const analyzeRunBtn = container.querySelector(
+      '[data-testid="ai-analyze-run-btn"]'
+    ) as HTMLButtonElement;
+    expect(analyzeRunBtn).not.toBeNull();
+    await act(async () => {
+      analyzeRunBtn.click();
+    });
+    await flushUi();
+    expect(container.textContent).toContain("租户A专属机密根因报告");
+
+    // 3. Switch workspace to Tenant B ("ws_tenant_b") -> zero Tenant A data may remain!
+    await act(async () => {
+      useWorkspaceStore.getState().setWorkspaceId("ws_tenant_b", true);
+    });
+    await flushUi();
+
+    expect(container.textContent).not.toContain("TenantA Phone");
+    expect(container.textContent).not.toContain("租户A专属机密用例");
+    expect(container.textContent).not.toContain("租户A专属机密根因报告");
+
+    // Switch back to Cases sub-view in Tenant B and verify editor was reset cleanly
+    const casesTabBtn = container.querySelector(
+      '[data-testid="automation-tab-cases"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      casesTabBtn.click();
+    });
+    await flushUi();
+
+    const editorNameAfterSwitch = container.querySelector(
+      '[data-testid="case-editor-name-input"]'
+    ) as HTMLInputElement;
+    expect(editorNameAfterSwitch.value).toBe("新自动化用例");
+
+    // 4. Verify reset() clears persisted storage back to "default"
+    await act(async () => {
+      useWorkspaceStore.getState().reset();
+    });
+    expect(window.localStorage.getItem("aerotest_workspace_id")).toBe(
+      "default"
+    );
+  });
 });

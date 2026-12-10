@@ -13,7 +13,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { diagnoseLogsAI } from "../lib/api";
 
 export interface AILogDiagnosisModalProps {
@@ -73,10 +73,21 @@ export const AILogDiagnosisModal: React.FC<AILogDiagnosisModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AILogDiagnosisResponse | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      reqIdRef.current += 1;
+    };
+  }, []);
+
   const runDiagnosis = useCallback(
     async (rawText: string) => {
       const trimmed = rawText.trim();
+      const reqId = ++reqIdRef.current;
       if (!trimmed) {
+        setAnalyzing(false);
         setError("暂无可分析的日志内容，请先采集或粘贴异常日志片段");
         return;
       }
@@ -88,11 +99,19 @@ export const AILogDiagnosisModal: React.FC<AILogDiagnosisModalProps> = ({
           deviceModel,
           logs: trimmed,
         });
+        if (reqId !== reqIdRef.current) {
+          return;
+        }
         setResult(resp);
       } catch (err) {
+        if (reqId !== reqIdRef.current) {
+          return;
+        }
         setError(err instanceof Error ? err.message : "AI 日志排障请求失败");
       } finally {
-        setAnalyzing(false);
+        if (reqId === reqIdRef.current) {
+          setAnalyzing(false);
+        }
       }
     },
     [source, deviceModel]
@@ -100,13 +119,21 @@ export const AILogDiagnosisModal: React.FC<AILogDiagnosisModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        reqIdRef.current += 1;
+        setAnalyzing(false);
+      }
       return;
     }
-    setLogDraft(logs);
-    setResult(null);
-    setError(null);
-    if (logs.trim().length > 0) {
-      void runDiagnosis(logs);
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setLogDraft(logs);
+      setResult(null);
+      setError(null);
+      if (logs.trim().length > 0) {
+        void runDiagnosis(logs);
+      }
     }
   }, [open, logs, runDiagnosis]);
 

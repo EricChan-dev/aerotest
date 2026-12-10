@@ -41,8 +41,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
 
   loadWorkspaces: async () => {
     set({ loading: true });
-    try {
-      const resp = await api.listWorkspaces();
+    const applyWorkspacesResponse = (resp: api.ListWorkspacesResponse) => {
       const list =
         resp.workspaces.length > 0
           ? resp.workspaces
@@ -51,14 +50,32 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       const validId = list.some((w) => w.id === current)
         ? current
         : resp.activeWorkspaceId || list[0]!.id;
-      api.setActiveWorkspaceId(validId);
+      api.setActiveWorkspaceId(validId, true);
       set({
         workspaces: list,
         workspaceId: validId,
         role: resp.role || get().role,
         loading: false,
       });
-    } catch {
+    };
+
+    try {
+      const resp = await api.listWorkspaces();
+      applyWorkspacesResponse(resp);
+    } catch (err) {
+      const status = err instanceof api.ApiError ? err.status : 0;
+      const currentWs = get().workspaceId || api.getActiveWorkspaceId();
+      if (currentWs !== "default" && (status === 403 || status === 404)) {
+        api.setActiveWorkspaceId("default", true);
+        set({ workspaceId: "default" });
+        try {
+          const retryResp = await api.listWorkspaces();
+          applyWorkspacesResponse(retryResp);
+          return;
+        } catch {
+          // Fall through to clear loading state
+        }
+      }
       set({ loading: false });
     }
   },
@@ -75,7 +92,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   },
 
   reset: () => {
-    api.setActiveWorkspaceId("default", false);
+    api.setActiveWorkspaceId("default", true);
     set({
       workspaceId: "default",
       workspaces: [DEFAULT_FALLBACK_WORKSPACE],

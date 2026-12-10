@@ -60,6 +60,7 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [aiDiagOpen, setAiDiagOpen] = useState<boolean>(false);
+  const [diagLogsSnapshot, setDiagLogsSnapshot] = useState<string>("");
 
   const logViewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -509,7 +510,19 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setAiDiagOpen(true)}
+                  onClick={() => {
+                    const snapshot = (
+                      filteredLogs.length > 0 ? filteredLogs : logs
+                    )
+                      .slice(-180)
+                      .map(
+                        (l) =>
+                          `[${formatLogTime(l.ts)}] [${l.stream.toUpperCase()}] ${l.text}`
+                      )
+                      .join("\n");
+                    setDiagLogsSnapshot(snapshot);
+                    setAiDiagOpen(true);
+                  }}
                   data-testid="desktop-btn-ai-diagnose"
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-500/45 bg-indigo-500/20 px-2.5 text-[11px] font-semibold text-indigo-200 transition-colors hover:bg-indigo-600 hover:text-white"
                 >
@@ -593,13 +606,7 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
         source="sidecar"
         deviceModel={nodeName || mode}
         title="桌面 Sidecar 引擎 AI 智能排障助手"
-        logs={(filteredLogs.length > 0 ? filteredLogs : logs)
-          .slice(-180)
-          .map(
-            (l) =>
-              `[${formatLogTime(l.ts)}] [${l.stream.toUpperCase()}] ${l.text}`
-          )
-          .join("\n")}
+        logs={diagLogsSnapshot}
       />
     </div>
   );

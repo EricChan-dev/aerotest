@@ -304,6 +304,176 @@ describe("RemoteSessionController", () => {
     expect(ws.sentFrames.length).toBe(sentBeforeDispose);
     expect(statsHistory.length).toBe(statsBeforeDispose);
   });
+
+  it("keeps WS SPS/PPS fresh during WebRTC mode, gates switchback P-frames until keyframe, and handles disconnected/closed/DataChannel fallback", async () => {
+    let mockWs: MockWebSocket | null = null;
+    const configs: Uint8Array[] = [];
+    const chunks: Array<{ isKeyframe: boolean; ptsUs: number; data: Uint8Array }> = [];
+
+    const mockDecoder: VideoDecoderEngine = {
+      engineName: "WebCodecs GPU",
+      onConfig: (spsPps) => configs.push(spsPps.slice()),
+      onVideoChunk: (isKeyframe, ptsUs, data) =>
+        chunks.push({ isKeyframe, ptsUs, data: data.slice() }),
+      capturePngBlob: vi.fn(async () => null),
+      destroy: vi.fn(),
+    };
+
+    class MockDataChannel {
+      readonly label: string;
+      binaryType: BinaryType = "arraybuffer";
+      readyState: RTCDataChannelState = "connecting";
+      onopen: ((ev: Event) => void) | null = null;
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      onclose: ((ev: Event) => void) | null = null;
+
+      constructor(label: string) {
+        this.label = label;
+      }
+      send(): void {}
+      close(): void {
+        this.readyState = "closed";
+      }
+    }
+
+    class MockPeerConnection {
+      iceGatheringState: RTCIceGatheringState = "complete";
+      iceConnectionState: RTCIceConnectionState = "new";
+      connectionState: RTCPeerConnectionState = "new";
+      localDescription: RTCSessionDescription | null = null;
+      remoteDescription: RTCSessionDescriptionInit | null = null;
+      ontrack: ((ev: RTCTrackEvent) => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      dc: MockDataChannel | null = null;
+
+      createDataChannel(label: string): RTCDataChannel {
+        this.dc = new MockDataChannel(label);
+        return this.dc as unknown as RTCDataChannel;
+      }
+      addTransceiver(): RTCRtpTransceiver {
+        return {} as RTCRtpTransceiver;
+      }
+      async createOffer(): Promise<RTCSessionDescriptionInit> {
+        return { type: "offer", sdp: "v=0\r\na=offer\r\n" };
+      }
+      async setLocalDescription(desc: RTCSessionDescriptionInit): Promise<void> {
+        this.localDescription = {
+          type: desc.type || "offer",
+          sdp: desc.sdp || "",
+          toJSON: () => desc,
+        };
+      }
+      async setRemoteDescription(desc: RTCSessionDescriptionInit): Promise<void> {
+        this.remoteDescription = desc;
+      }
+      close(): void {
+        this.connectionState = "closed";
+      }
+    }
+
+    const pcs: MockPeerConnection[] = [];
+    const controller = new RemoteSessionController({
+      sessionId: "ses_switchback",
+      serial: "Qin2Pro1911000823",
+      decoder: mockDecoder,
+      buildWsUrl: async (path) => `ws://127.0.0.1:8080${path}`,
+      createWebSocket: () => {
+        mockWs = new MockWebSocket();
+        return mockWs;
+      },
+      createPeerConnection: () => {
+        const pc = new MockPeerConnection();
+        pcs.push(pc);
+        return pc as unknown as RTCPeerConnection;
+      },
+      negotiateWebRTCFn: async () => ({
+        type: "answer",
+        sdp: "v=0\r\na=answer\r\n",
+        iceServers: [],
+      }),
+      releaseSessionFn: async () => ({ ok: true }),
+    });
+
+    await controller.connect();
+    const ws = mockWs!;
+    ws.triggerOpen();
+
+    const spsPortrait = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x01]);
+    const spsLandscape = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x02]);
+    const idr1 = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x65, 0x11]);
+    const p1 = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x41, 0x22]);
+    const pStale = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x41, 0x33]);
+    const idr2 = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x65, 0x44]);
+    const pAfterIdr2 = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x41, 0x55]);
+
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoConfig, 0, 100, spsPortrait));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoKeyframe, 1, 200, idr1));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 300, p1));
+    expect(configs).toEqual([spsPortrait]);
+    expect(chunks).toHaveLength(2);
+
+    // 1. Switch to WebRTC mode (initial "new" state must stay intact)
+    expect(await controller.switchTransportMode("webrtc")).toBe(true);
+    expect(controller.transportMode).toBe("webrtc");
+    const pc1 = pcs[0]!;
+    pc1.dc!.readyState = "open";
+    pc1.dc!.onopen?.(new Event("open"));
+
+    // While in WebRTC mode with open DataChannel, WS VideoConfig (e.g. screen rotation) MUST still refresh fallback decoder SPS/PPS!
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoConfig, 0, 400, spsLandscape));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 500, pStale));
+    expect(configs).toEqual([spsPortrait, spsLandscape]);
+    expect(chunks).toHaveLength(2); // WS P-frame ignored during WebRTC
+
+    // 2. Transient "disconnected" that recovers within 2500ms must NOT fall back
+    pc1.iceConnectionState = "disconnected";
+    pc1.oniceconnectionstatechange?.();
+    vi.advanceTimersByTime(1500);
+    expect(controller.transportMode).toBe("webrtc");
+
+    pc1.iceConnectionState = "connected";
+    pc1.oniceconnectionstatechange?.();
+    vi.advanceTimersByTime(2000);
+    expect(controller.transportMode).toBe("webrtc");
+
+    // 3. Persistent "disconnected" >= 2500ms falls back to WS and gates P-frames until a keyframe arrives
+    pc1.iceConnectionState = "disconnected";
+    pc1.oniceconnectionstatechange?.();
+    vi.advanceTimersByTime(2500);
+    expect(controller.transportMode).toBe("ws");
+
+    // Mid-GOP WS P-frames immediately after fallback MUST be dropped until VideoKeyframe arrives!
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 600, pStale));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 700, pStale));
+    expect(chunks).toHaveLength(2);
+
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoKeyframe, 1, 800, idr2));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 900, pAfterIdr2));
+    expect(chunks).toHaveLength(4);
+    expect(chunks[2]).toEqual({ isKeyframe: true, ptsUs: 800, data: idr2 });
+    expect(chunks[3]).toEqual({ isKeyframe: false, ptsUs: 900, data: pAfterIdr2 });
+
+    // 4. Server-initiated DataChannel onclose immediately falls back to WS with keyframe gate armed
+    expect(await controller.switchTransportMode("webrtc")).toBe(true);
+    const pc2 = pcs[1]!;
+    pc2.dc!.readyState = "closed";
+    pc2.dc!.onclose?.(new Event("close"));
+    expect(controller.transportMode).toBe("ws");
+
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 1000, pStale));
+    expect(chunks).toHaveLength(4); // Dropped until next keyframe
+
+    // 5. Server-initiated PeerConnection "closed" state also immediately falls back to WS
+    expect(await controller.switchTransportMode("webrtc")).toBe(true);
+    const pc3 = pcs[2]!;
+    pc3.connectionState = "closed";
+    pc3.onconnectionstatechange?.();
+    expect(controller.transportMode).toBe("ws");
+
+    controller.dispose(false);
+  });
 });
 
 describe("WebCodecsEngine & JMuxerEngine safety invariants", () => {

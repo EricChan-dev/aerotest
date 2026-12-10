@@ -209,53 +209,87 @@ export const EnterpriseCloudPage: React.FC<EnterpriseCloudPageProps> = ({
     setSsoDefaultRole(cfg.defaultRole || "developer");
   };
 
-  const loadAll = useCallback(async (wsId: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [wsRes, memRes, aprRes, ssoRes, wmRes, billRes, audRes] =
-        await Promise.all([
-          listWorkspaces().catch(() => ({
-            workspaces: [],
-            activeWorkspaceId: wsId,
-            role: "viewer",
-          })),
-          listWorkspaceMembers(wsId).catch(() => []),
-          listApprovals().catch(() => ({
-            approvals: [],
-            requireBorrowApproval: false,
-          })),
-          getSSOConfig().catch(() => null),
-          getWatermarkPolicy().catch(() => null),
-          getBillingUsage().catch(() => null),
-          listAuditLogs({ limit: 100 }).catch(() => []),
-        ]);
+  const loadAll = useCallback(
+    async (wsId: string, isCancelled?: () => boolean) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [wsRes, memRes, aprRes, ssoRes, wmRes, billRes, audRes] =
+          await Promise.all([
+            listWorkspaces().catch(() => ({
+              workspaces: [],
+              activeWorkspaceId: wsId,
+              role: "viewer",
+            })),
+            listWorkspaceMembers(wsId).catch(() => []),
+            listApprovals().catch(() => ({
+              approvals: [],
+              requireBorrowApproval: false,
+            })),
+            getSSOConfig().catch(() => null),
+            getWatermarkPolicy().catch(() => null),
+            getBillingUsage().catch(() => null),
+            listAuditLogs({ limit: 100 }).catch(() => []),
+          ]);
 
-      setWorkspaces(wsRes.workspaces);
-      setMembers(memRes);
-      setApprovals(aprRes.approvals);
-      setRequireBorrowApproval(aprRes.requireBorrowApproval);
-      if (ssoRes) {
-        applySsoView(ssoRes);
-      }
-      if (wmRes) {
-        setWatermark(wmRes);
-      }
-      if (billRes) {
+        if (isCancelled?.()) {
+          return;
+        }
+
+        setWorkspaces(wsRes.workspaces);
+        setMembers(memRes);
+        setApprovals(aprRes.approvals);
+        setRequireBorrowApproval(aprRes.requireBorrowApproval);
+        if (ssoRes) {
+          applySsoView(ssoRes);
+        } else {
+          setSsoConfig(null);
+          setSsoEnabled(false);
+          setSsoProtocol("oidc");
+          setSsoIssuerUrl("");
+          setSsoClientId("");
+          setSsoClientSecret("");
+          setSsoClearSecret(false);
+          setSsoDomainsText("");
+          setSsoDefaultRole("developer");
+        }
+        if (wmRes) {
+          setWatermark(wmRes);
+        } else {
+          setWatermark({
+            workspaceId: wsId,
+            enabled: false,
+            showUsername: true,
+            showIp: true,
+            showTimestamp: true,
+            customText: "AeroTest Confidential",
+            opacity: 0.18,
+          });
+        }
         setBilling(billRes);
+        setAuditLogs(audRes);
+      } catch (err) {
+        if (isCancelled?.()) {
+          return;
+        }
+        setError(
+          err instanceof Error ? err.message : "加载企业与云管理数据失败"
+        );
+      } finally {
+        if (!isCancelled?.()) {
+          setLoading(false);
+        }
       }
-      setAuditLogs(audRes);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "加载企业与云管理数据失败"
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-    void loadAll(activeWorkspaceId);
+    let cancelled = false;
+    void loadAll(activeWorkspaceId, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [activeWorkspaceId, loadAll]);
 
   const knownDevices = useMemo(() => Object.values(devicesMap), [devicesMap]);
@@ -1215,19 +1249,32 @@ export const EnterpriseCloudPage: React.FC<EnterpriseCloudPageProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between">
-                    <label className="font-medium text-[var(--text-secondary)]">
-                      Client Secret
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+                      <span>Client Secret</span>
+                      {ssoConfig?.hasClientSecret && !ssoClearSecret && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                          已存: {ssoConfig.clientSecretMasked || "****"}
+                        </span>
+                      )}
+                      {ssoClearSecret && (
+                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-300">
+                          保存后将清除已存密钥
+                        </span>
+                      )}
                     </label>
                     {ssoConfig?.hasClientSecret && (
                       <button
                         type="button"
-                        onClick={() => setSsoClearSecret((v) => !v)}
-                        className="text-[10px] text-rose-500 hover:underline"
+                        data-testid="sso-clear-secret-btn"
+                        onClick={() => {
+                          setSsoClearSecret((v) => !v);
+                          setSsoClientSecret("");
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 hover:underline dark:text-rose-400"
                       >
-                        {ssoClearSecret
-                          ? "取消清除"
-                          : `已存 ${ssoConfig.clientSecretMasked || "****"}`}
+                        <Trash2 className="h-3 w-3" />
+                        <span>{ssoClearSecret ? "取消清除" : "清除已存密钥"}</span>
                       </button>
                     )}
                   </div>

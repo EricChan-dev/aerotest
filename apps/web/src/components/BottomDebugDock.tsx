@@ -110,6 +110,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
   const [paused, setPaused] = useState(false);
   const [clearingDeviceLog, setClearingDeviceLog] = useState(false);
   const [aiDiagOpen, setAiDiagOpen] = useState(false);
+  const [diagLogsSnapshot, setDiagLogsSnapshot] = useState("");
 
   const logSeqRef = useRef(0);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -645,7 +646,16 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
 
               <button
                 type="button"
-                onClick={() => setAiDiagOpen(true)}
+                onClick={() => {
+                  const snapshot = (
+                    filteredLogLines.length > 0 ? filteredLogLines : logLines
+                  )
+                    .slice(-180)
+                    .map((item) => item.raw)
+                    .join("\n");
+                  setDiagLogsSnapshot(snapshot);
+                  setAiDiagOpen(true);
+                }}
                 data-testid="logcat-ai-diagnose-btn"
                 title="使用 AI 排障助手分析当前 Logcat 日志"
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-600 hover:text-white dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white"
@@ -825,10 +835,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
         source="logcat"
         deviceModel={serial}
         title="实时 Logcat AI 智能排障助手"
-        logs={(filteredLogLines.length > 0 ? filteredLogLines : logLines)
-          .slice(-180)
-          .map((item) => item.raw)
-          .join("\n")}
+        logs={diagLogsSnapshot}
       />
     </section>
   );
