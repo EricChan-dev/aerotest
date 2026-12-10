@@ -233,6 +233,9 @@ jobs:
     needs: cli-binaries
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -251,7 +254,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Optional log in to Docker Hub
-        if: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -259,15 +262,13 @@ jobs:
 
       - name: Prepare image tags
         id: tags
-        env:
-          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           TAG="${{ needs.cli-binaries.outputs.release_tag }}"
           SEMVER="${{ needs.cli-binaries.outputs.semver }}"
           TAGS="ghcr.io/${REPO_LOWER}:${TAG},ghcr.io/${REPO_LOWER}:${SEMVER},ghcr.io/${REPO_LOWER}:latest"
-          if [ -n "${DOCKERHUB_USER}" ]; then
-            TAGS="${TAGS},${DOCKERHUB_USER}/aerotest:${TAG},${DOCKERHUB_USER}/aerotest:latest"
+          if [ -n "${DOCKERHUB_USERNAME}" ]; then
+            TAGS="${TAGS},${DOCKERHUB_USERNAME}/aerotest:${TAG},${DOCKERHUB_USERNAME}/aerotest:latest"
           fi
           echo "image_tags=${TAGS}" >> "$GITHUB_OUTPUT"
           echo "Publishing tags: ${TAGS}"

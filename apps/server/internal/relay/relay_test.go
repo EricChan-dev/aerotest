@@ -320,10 +320,12 @@ func TestRelaySession_SlowConsumerPreservesStrictFIFOMetadataAndControlOrder(t *
 	defer sess.Close()
 
 	releaseGate := make(chan struct{})
+	writerBlocked := make(chan struct{})
 	deliveredCh := make(chan []byte, 64)
 	viewerPipe := &gatedViewerPipe{
 		sessionID: "ses_fifo",
 		gate:      releaseGate,
+		blockedCh: writerBlocked,
 		outCh:     deliveredCh,
 		blockInCh: make(chan struct{}),
 	}
@@ -345,8 +347,13 @@ func TestRelaySession_SlowConsumerPreservesStrictFIFOMetadataAndControlOrder(t *
 	kfFinal := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 300, []byte("FINAL_IDR"))
 	pFinal := protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 301, []byte("FINAL_P1"))
 
-	// Interleave metadata, control events, and overflowing video bursts while viewer writer is blocked on meta1
+	// Ingest meta1 and deterministically wait until viewer writer pops it and blocks on releaseGate
 	sess.IngestUpstreamFrame(meta1)
+	select {
+	case <-writerBlocked:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for viewer writer to block on meta1")
+	}
 	sess.IngestUpstreamFrame(cfg1)
 	sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 110, []byte("OLD_KF1")))
 	for i := 0; i < 10; i++ {
@@ -710,16 +717,23 @@ func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {
 }
 
 type gatedViewerPipe struct {
-	sessionID string
-	gate      <-chan struct{}
-	outCh     chan<- []byte
-	blockInCh chan struct{}
-	closeOnce sync.Once
+	sessionID   string
+	gate        <-chan struct{}
+	blockedCh   chan struct{}
+	blockedOnce sync.Once
+	outCh       chan<- []byte
+	blockInCh   chan struct{}
+	closeOnce   sync.Once
 }
 
 func (p *gatedViewerPipe) SessionID() string { return p.sessionID }
 
 func (p *gatedViewerPipe) SendBinaryFrame(ctx context.Context, frame []byte) error {
+	if p.blockedCh != nil {
+		p.blockedOnce.Do(func() {
+			close(p.blockedCh)
+		})
+	}
 	select {
 	case <-p.gate:
 	case <-ctx.Done():
