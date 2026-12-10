@@ -96,19 +96,21 @@ func (p *fakePipe) Close() error {
 }
 
 type fakeADB struct {
-	mu        sync.Mutex
-	initial   map[string]string
-	snapshots map[string]protocol.DeviceSnapshot
-	batteries map[string]int
-	trackCh   chan map[string]string
+	mu          sync.Mutex
+	initial     map[string]string
+	snapshots   map[string]protocol.DeviceSnapshot
+	batteries   map[string]int
+	inspectErrs map[string]error
+	trackCh     chan map[string]string
 }
 
 func newFakeADB() *fakeADB {
 	return &fakeADB{
-		initial:   make(map[string]string),
-		snapshots: make(map[string]protocol.DeviceSnapshot),
-		batteries: make(map[string]int),
-		trackCh:   make(chan map[string]string, 16),
+		initial:     make(map[string]string),
+		snapshots:   make(map[string]protocol.DeviceSnapshot),
+		batteries:   make(map[string]int),
+		inspectErrs: make(map[string]error),
+		trackCh:     make(chan map[string]string, 16),
 	}
 }
 
@@ -138,6 +140,9 @@ func (a *fakeADB) TrackDevices(ctx context.Context, onChange func(devices map[st
 func (a *fakeADB) InspectDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.inspectErrs[serial]; err != nil {
+		return protocol.DeviceSnapshot{}, err
+	}
 	s := a.snapshots[serial]
 	if bat, ok := a.batteries[serial]; ok {
 		s.Battery = bat
@@ -522,6 +527,109 @@ func TestRuntime_ReconnectObserverUnexpectedSessionCrashAndErrorAcks(t *testing.
 	stoppedPl, err := protocol.DecodeControlPayload[protocol.SessionStoppedPayload](stoppedEnv)
 	if err != nil || stoppedPl.SessionID != "ses_crash_1" || stoppedPl.ErrMsg == "" {
 		t.Fatalf("unexpected session.stopped payload on crash: %+v err=%v", stoppedPl, err)
+	}
+}
+
+func TestRuntime_TransientInspectSelfHealAndShutdownStoppingGuard(t *testing.T) {
+	bridge := newFakeBridge()
+	adbMock := newFakeADB()
+	adbMock.initial["BootingPhone"] = "device"
+	adbMock.inspectErrs["BootingPhone"] = io.ErrUnexpectedEOF
+	adbMock.snapshots["BootingPhone"] = protocol.DeviceSnapshot{
+		Serial: "BootingPhone",
+		Brand:  "Qin",
+		Model:  "Qin 2 Pro",
+		SDKInt: 28,
+		Width:  576,
+		Height: 1440,
+	}
+
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+	var createdSess *fakeActiveSession
+	var sessMu sync.Mutex
+
+	rt, err := NewRuntime(Config{
+		AgentID:                "agent-selfheal",
+		Bridge:                 bridge,
+		ADB:                    adbMock,
+		BatteryRefreshInterval: 30 * time.Millisecond,
+		HeartbeatInterval:      time.Second,
+		SessionStarter: func(ctx context.Context, params SessionStartParams) (ActiveSession, error) {
+			close(startEntered)
+			<-releaseStart
+			fs := &fakeActiveSession{
+				id:     params.SessionID,
+				serial: params.Serial,
+				pipe:   params.Pipe,
+				onExit: params.OnExit,
+			}
+			sessMu.Lock()
+			createdSess = fs
+			sessMu.Unlock()
+			return fs, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- rt.Run(ctx) }()
+
+	// Initial register has 0 devices because BootingPhone failed transient inspection.
+	regEnv := bridge.waitForControl(t, protocol.CtrlAgentRegister, time.Second)
+	regPl, _ := protocol.DecodeControlPayload[protocol.AgentRegisterPayload](regEnv)
+	if len(regPl.Devices) != 0 {
+		t.Fatalf("expected 0 initial devices during transient failure, got %d", len(regPl.Devices))
+	}
+
+	// Clear transient inspect error without unplugging USB -> batteryRefreshLoop must retry and emit device.upsert!
+	adbMock.mu.Lock()
+	delete(adbMock.inspectErrs, "BootingPhone")
+	adbMock.mu.Unlock()
+
+	upsertEnv := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, 2*time.Second)
+	upSnap, err := protocol.DecodeControlPayload[protocol.DeviceSnapshot](upsertEnv)
+	if err != nil || upSnap.Serial != "BootingPhone" {
+		t.Fatalf("expected self-healed device.upsert for BootingPhone, got %+v err=%v", upSnap, err)
+	}
+
+	// Now start a session concurrently with Runtime shutdown and verify stopping guard stops it cleanly.
+	startAckCh := make(chan protocol.ControlAckPayload, 1)
+	go func() {
+		startEnv, _ := protocol.NewControlEnvelope(protocol.CtrlSessionStart, "req_stop_race", time.Now().UnixMilli(), protocol.SessionStartPayload{
+			SessionID: "ses_stop_race",
+			Serial:    "BootingPhone",
+			MaxSize:   720,
+			BitRate:   3_000_000,
+			MaxFPS:    60,
+		})
+		ack, _ := rt.HandleControl(context.Background(), startEnv)
+		startAckCh <- ack
+	}()
+
+	<-startEntered
+	_ = rt.Close()
+	close(releaseStart)
+
+	ack := <-startAckCh
+	if ack.OK {
+		t.Fatalf("expected session.start during shutdown to fail ack, got %+v", ack)
+	}
+	sessMu.Lock()
+	s := createdSess
+	sessMu.Unlock()
+	if s == nil || !s.stopped.Load() {
+		t.Fatal("expected late-created session during shutdown to be immediately stopped")
+	}
+
+	select {
+	case <-runDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run() did not finish after Close()")
 	}
 }
 

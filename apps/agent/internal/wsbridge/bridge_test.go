@@ -311,3 +311,71 @@ func TestResolveAgentWSURLs(t *testing.T) {
 	}
 }
 
+func TestBridge_OnConnectedRegisterPrecedesQueuedHeartbeats(t *testing.T) {
+	receivedTypes := make(chan protocol.ControlType, 8)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/agent/control", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var env protocol.ControlEnvelope
+			if json.Unmarshal(data, &env) == nil {
+				receivedTypes <- env.Type
+			}
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	bridge, err := NewBridge(Config{
+		ServerURL:      srv.URL,
+		InitialBackoff: 10 * time.Millisecond,
+		MaxBackoff:     40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+
+	// Delay inside OnConnected so any queued heartbeat waiting on readyCh would race ahead if readyCh closed early!
+	bridge.SetOnConnected(func(connCtx context.Context) {
+		time.Sleep(40 * time.Millisecond)
+		env, _ := protocol.NewControlEnvelope(protocol.CtrlAgentRegister, "", time.Now().UnixMilli(), protocol.AgentRegisterPayload{
+			Agent: protocol.AgentInfo{ID: "agent-order-test"},
+		})
+		_ = bridge.SendControl(connCtx, env)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Queue a heartbeat BEFORE bridge.Run even connects!
+	hbDone := make(chan error, 1)
+	go func() {
+		hbEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAgentHeartbeat, "", time.Now().UnixMilli(), protocol.AgentHeartbeatPayload{
+			AgentID: "agent-order-test",
+		})
+		hbDone <- bridge.SendControl(ctx, hbEnv)
+	}()
+
+	time.Sleep(10 * time.Millisecond)
+	go func() { _ = bridge.Run(ctx, nil) }()
+
+	if err := <-hbDone; err != nil {
+		t.Fatalf("queued SendControl(heartbeat) failed: %v", err)
+	}
+
+	first := <-receivedTypes
+	second := <-receivedTypes
+	if first != protocol.CtrlAgentRegister || second != protocol.CtrlAgentHeartbeat {
+		t.Fatalf("control frame arrival order = [%s, %s], want [agent.register, agent.heartbeat]", first, second)
+	}
+}
+

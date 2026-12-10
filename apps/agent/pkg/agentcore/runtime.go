@@ -23,6 +23,7 @@ const (
 	DefaultHeartbeatInterval      = 15 * time.Second
 	DefaultTrackRetryInterval     = 2 * time.Second
 	controlSendTimeout            = 5 * time.Second
+	deviceInspectTimeout          = 20 * time.Second
 )
 
 // ADBProvider abstracts the pure-Go ADB Smart Socket client operations required by Runtime.
@@ -98,6 +99,7 @@ type Runtime struct {
 	trackRetryInterval     time.Duration
 
 	mu         sync.Mutex
+	stopping   bool
 	rawStates  map[string]string
 	inspecting map[string]bool
 	devices    map[string]protocol.DeviceSnapshot
@@ -225,6 +227,11 @@ func (r *Runtime) Devices() []protocol.DeviceSnapshot {
 func (r *Runtime) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	r.mu.Lock()
+	if r.stopping {
+		r.mu.Unlock()
+		cancel()
+		return nil
+	}
 	r.cancelFn = cancel
 	r.mu.Unlock()
 	defer cancel()
@@ -262,12 +269,17 @@ func (r *Runtime) Run(ctx context.Context) error {
 		if err != nil && !errors.Is(err, context.Canceled) && runCtx.Err() == nil {
 			runErr = err
 		}
-		cancel()
 	}
+
+	r.mu.Lock()
+	r.stopping = true
+	r.mu.Unlock()
+	cancel()
 
 	r.stopAllSessions()
 	_ = r.bridge.Close()
 	r.wg.Wait()
+	r.stopAllSessions()
 	return runErr
 }
 
@@ -275,6 +287,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 func (r *Runtime) Close() error {
 	r.closeOnce.Do(func() {
 		r.mu.Lock()
+		r.stopping = true
 		cancel := r.cancelFn
 		r.mu.Unlock()
 		if cancel != nil {
@@ -352,6 +365,16 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 		return errors.New("session.start requires non-empty sessionId and serial")
 	}
 
+	r.mu.Lock()
+	isStopping := r.stopping
+	r.mu.Unlock()
+	if isStopping || ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("agentcore: runtime is stopping")
+	}
+
 	devSnap, err := r.resolveOnlineDevice(ctx, serial)
 	if err != nil {
 		return err
@@ -423,16 +446,35 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 		return startErr
 	}
 
-	// Verify device wasn't unplugged while startSession was negotiating with Scrcpy.
+	// Verify runtime isn't stopping, device wasn't unplugged, and no concurrent session raced in.
+	var staleAfterStart []ActiveSession
 	r.mu.Lock()
+	if r.stopping || ctx.Err() != nil {
+		r.mu.Unlock()
+		_ = sess.Stop()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("agentcore: runtime is stopping")
+	}
 	_, stillOnline := r.devices[serial]
 	if !stillOnline {
 		r.mu.Unlock()
 		_ = sess.Stop()
 		return fmt.Errorf("device %q disconnected during session startup", serial)
 	}
+	for id, existing := range r.sessions {
+		if id == sessionID || existing.Serial() == serial {
+			staleAfterStart = append(staleAfterStart, existing)
+			delete(r.sessions, id)
+		}
+	}
 	r.sessions[sessionID] = sess
 	r.mu.Unlock()
+
+	for _, stale := range staleAfterStart {
+		_ = stale.Stop()
+	}
 
 	return nil
 }
@@ -498,7 +540,9 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	}
 
 	// Fallback direct inspection in case session.start raced slightly ahead of async hotplug inspection.
-	inspected, err := r.adb.InspectDevice(ctx, serial)
+	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
+	inspected, err := r.adb.InspectDevice(iCtx, serial)
+	cancel()
 	if err != nil {
 		return protocol.DeviceSnapshot{}, fmt.Errorf("device %q is offline or unavailable: %w", serial, err)
 	}
@@ -545,7 +589,7 @@ func (r *Runtime) discoverInitialDevices(ctx context.Context) {
 		wg.Add(1)
 		go func(ser string) {
 			defer wg.Done()
-			iCtx, iCancel := context.WithTimeout(ctx, 4*time.Second)
+			iCtx, iCancel := context.WithTimeout(ctx, deviceInspectTimeout)
 			defer iCancel()
 			snap, inspErr := r.adb.InspectDevice(iCtx, ser)
 			if inspErr != nil {
@@ -664,7 +708,7 @@ func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
 		r.mu.Unlock()
 	}()
 
-	iCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	snap, err := r.adb.InspectDevice(iCtx, serial)
 	cancel()
 	if err != nil || ctx.Err() != nil {
@@ -699,12 +743,33 @@ func (r *Runtime) batteryRefreshLoop(ctx context.Context) {
 }
 
 func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
+	var retryInspect []string
 	r.mu.Lock()
 	serials := make([]string, 0, len(r.devices))
 	for serial := range r.devices {
 		serials = append(serials, serial)
 	}
+	if !r.stopping && ctx.Err() == nil {
+		for serial, state := range r.rawStates {
+			if state != "device" {
+				continue
+			}
+			if _, online := r.devices[serial]; online {
+				continue
+			}
+			if r.inspecting[serial] {
+				continue
+			}
+			r.inspecting[serial] = true
+			retryInspect = append(retryInspect, serial)
+		}
+	}
 	r.mu.Unlock()
+
+	for _, serial := range retryInspect {
+		r.wg.Add(1)
+		go r.inspectAndUpsertDevice(ctx, serial)
+	}
 
 	for _, serial := range serials {
 		if ctx.Err() != nil {

@@ -772,6 +772,96 @@ func TestSession_ThreeLevelEncoderFallback(t *testing.T) {
 	}
 }
 
+func TestSession_FluentFallbackCapAndStopCancelsInFlightQualityUpdate(t *testing.T) {
+	specs544 := buildEncoderFallbackSpecs(protocol.QualityConfig{MaxSize: 544, BitRate: 1_500_000, MaxFPS: 30}, 29)
+	for _, sp := range specs544 {
+		if sp.MaxSize != 544 {
+			t.Fatalf("544p spec %s got MaxSize=%d, want 544", sp.Name, sp.MaxSize)
+		}
+	}
+	specs1080 := buildEncoderFallbackSpecs(protocol.QualityConfig{MaxSize: 1088, BitRate: 6_000_000, MaxFPS: 60}, 29)
+	for _, sp := range specs1080 {
+		if strings.HasPrefix(sp.Name, "level3") && sp.MaxSize != 720 {
+			t.Fatalf("1088p SW spec %s got MaxSize=%d, want 720", sp.Name, sp.MaxSize)
+		}
+	}
+
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	qualityAttemptStarted := make(chan struct{})
+	mockADB := newMockScrcpyADB(func(attempt int, cmd string, ln net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+		if attempt == 1 {
+			vConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer vConn.Close()
+			_, _ = vConn.Write([]byte{0x00})
+			cConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer cConn.Close()
+			var devMeta [64]byte
+			_, _ = vConn.Write(devMeta[:])
+			var codecMeta [12]byte
+			binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+			binary.BigEndian.PutUint32(codecMeta[4:8], 288)
+			binary.BigEndian.PutUint32(codecMeta[8:12], 720)
+			_, _ = vConn.Write(codecMeta[:])
+			_ = writeMockScrcpyFrame(vConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+			_, _ = io.Copy(io.Discard, cConn)
+			return
+		}
+		// Second attempt (UpdateQuality): stall accepting socket so Stop() must cancel in-flight dial/retry immediately!
+		close(qualityAttemptStarted)
+		time.Sleep(5 * time.Second)
+	})
+
+	pipe := newMemStreamPipe("ses_cancel_qual")
+	sess, err := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_cancel_qual",
+		Serial:            "CancelQualPhone",
+		SDKInt:            29,
+		PhysicalWidth:     576,
+		PhysicalHeight:    1440,
+		Quality:           protocol.QualityConfig{MaxSize: 720, BitRate: 3_000_000, MaxFPS: 60},
+		ADB:               mockADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 20 * time.Millisecond,
+		HandshakeTimeout:  5 * time.Second,
+		FirstFrameWait:    50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+
+	updateErrCh := make(chan error, 1)
+	go func() {
+		// Pass a long external context (10s) to verify s.ctx cancellation aborts UpdateQuality immediately.
+		longCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		updateErrCh <- sess.UpdateQuality(longCtx, protocol.QualityConfig{MaxSize: 544, BitRate: 1_500_000, MaxFPS: 30})
+	}()
+
+	<-qualityAttemptStarted
+	stopStart := time.Now()
+	if err := sess.Stop(); err != nil {
+		t.Fatalf("Stop() error: %v", err)
+	}
+	if elapsed := time.Since(stopStart); elapsed > time.Second {
+		t.Fatalf("Stop() took %v during in-flight UpdateQuality, expected immediate cancellation", elapsed)
+	}
+	if err := <-updateErrCh; err == nil {
+		t.Fatal("expected in-flight UpdateQuality to return cancellation error on Stop()")
+	}
+}
+
 func TestSession_RealHardware_Qin2ProStream(t *testing.T) {
 	const qinSerial = "Qin2Pro1911000823"
 

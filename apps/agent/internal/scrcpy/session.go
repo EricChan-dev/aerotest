@@ -166,11 +166,12 @@ type Session struct {
 	procMu      sync.Mutex
 	ctrlMu      sync.Mutex
 
-	stateMu        sync.RWMutex
-	activeProc     *encoderProc
-	currentQuality protocol.QualityConfig
-	codedWidth     uint16
-	codedHeight    uint16
+	stateMu          sync.RWMutex
+	activeProc       *encoderProc
+	currentQuality   protocol.QualityConfig
+	preferredEncoder string
+	codedWidth       uint16
+	codedHeight      uint16
 
 	qualityCh chan protocol.QualityConfig
 	clipSeq   atomic.Uint64
@@ -308,10 +309,9 @@ func (s *Session) UpdateQuality(ctx context.Context, quality protocol.QualityCon
 		oldProc.stop(s.adb, s.serial)
 	}
 
-	startCtx := ctx
-	if startCtx == nil {
-		startCtx = s.ctx
-	}
+	startCtx, cancelStart := mergeCancelContext(ctx, s.ctx)
+	defer cancelStart()
+
 	newProc, err := s.startEncoderWithFallback(startCtx, norm)
 	if err != nil {
 		go s.failUnexpected(fmt.Errorf("scrcpy live quality switch failed: %w", err))
@@ -321,6 +321,18 @@ func (s *Session) UpdateQuality(ctx context.Context, quality protocol.QualityCon
 	s.setActiveProc(newProc, norm)
 	s.launchProcLoops(newProc)
 	return nil
+}
+
+func mergeCancelContext(primary, secondary context.Context) (context.Context, context.CancelFunc) {
+	if primary == nil || primary == secondary {
+		return secondary, func() {}
+	}
+	merged, cancel := context.WithCancel(primary)
+	stop := context.AfterFunc(secondary, cancel)
+	return merged, func() {
+		stop()
+		cancel()
+	}
 }
 
 // RequestKeyframe refreshes the Scrcpy encoder at the current quality so a clean SPS/PPS + IDR
@@ -412,6 +424,7 @@ func normalizeQualityConfig(q protocol.QualityConfig) protocol.QualityConfig {
 
 func buildEncoderFallbackSpecs(q protocol.QualityConfig, sdkInt int) []encoderAttemptSpec {
 	aligned := protocol.AlignMacroblock16(q.MaxSize)
+	swMaxSize := min(aligned, uint16(720))
 	specs := []encoderAttemptSpec{
 		{
 			Name:              "level1-hw-baseline",
@@ -428,7 +441,7 @@ func buildEncoderFallbackSpecs(q protocol.QualityConfig, sdkInt int) []encoderAt
 		},
 		{
 			Name:         "level3-sw-omx",
-			MaxSize:      720,
+			MaxSize:      swMaxSize,
 			BitRate:      q.BitRate,
 			MaxFPS:       q.MaxFPS,
 			VideoEncoder: "OMX.google.h264.encoder",
@@ -437,7 +450,7 @@ func buildEncoderFallbackSpecs(q protocol.QualityConfig, sdkInt int) []encoderAt
 	if sdkInt >= 29 {
 		specs = append(specs, encoderAttemptSpec{
 			Name:         "level3b-sw-c2",
-			MaxSize:      720,
+			MaxSize:      swMaxSize,
 			BitRate:      q.BitRate,
 			MaxFPS:       q.MaxFPS,
 			VideoEncoder: "c2.android.avc.encoder",
@@ -446,14 +459,13 @@ func buildEncoderFallbackSpecs(q protocol.QualityConfig, sdkInt int) []encoderAt
 	return specs
 }
 
-var preferredEncoderBySerial sync.Map // map[string]string (serial -> encoderAttemptSpec.Name)
-
 func (s *Session) startEncoderWithFallback(ctx context.Context, q protocol.QualityConfig) (*encoderProc, error) {
 	specs := buildEncoderFallbackSpecs(q, s.sdkInt)
-	if prefRaw, ok := preferredEncoderBySerial.Load(s.serial); ok {
-		if prefName, _ := prefRaw.(string); prefName != "" {
-			specs = prioritizeEncoderSpec(specs, prefName)
-		}
+	s.stateMu.RLock()
+	prefName := s.preferredEncoder
+	s.stateMu.RUnlock()
+	if prefName != "" {
+		specs = prioritizeEncoderSpec(specs, prefName)
 	}
 	var errs []string
 
@@ -467,7 +479,9 @@ func (s *Session) startEncoderWithFallback(ctx context.Context, q protocol.Quali
 
 		proc, err := s.tryStartSingleEncoder(ctx, spec)
 		if err == nil {
-			preferredEncoderBySerial.Store(s.serial, spec.Name)
+			s.stateMu.Lock()
+			s.preferredEncoder = spec.Name
+			s.stateMu.Unlock()
 			return proc, nil
 		}
 		errs = append(errs, fmt.Sprintf("%s: %v", spec.Name, err))

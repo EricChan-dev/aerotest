@@ -160,10 +160,7 @@ func (c *Client) TrackDevices(ctx context.Context, onChange func(devices map[str
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return nil
 			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("adb track-devices stream read: %w", ctxErr)
-			}
-			return fmt.Errorf("adb track-devices stream read: %w", err)
+			return wrapCtxErr(ctx, fmt.Errorf("adb track-devices stream read: %w", err))
 		}
 		if onChange != nil {
 			onChange(parseDeviceLines(payload))

@@ -36,6 +36,8 @@ type Config struct {
 	DialTimeout    time.Duration
 }
 
+type onConnectedConnKey struct{}
+
 // Bridge implements protocol.AgentBridge over outbound WebSockets:
 //   - Persistent JSON control channel: /api/v1/agent/control (with 20s Ping & exponential backoff reconnect)
 //   - On-demand binary media/control stream per session: /api/v1/agent/stream/{sessionId}
@@ -50,6 +52,7 @@ type Bridge struct {
 	dialTimeout    time.Duration
 
 	mu          sync.RWMutex
+	initConn    *websocket.Conn
 	ctrlConn    *websocket.Conn
 	readyCh     chan struct{}
 	onConnected func(ctx context.Context)
@@ -114,7 +117,7 @@ func (b *Bridge) SendControl(ctx context.Context, env protocol.ControlEnvelope) 
 		return errors.New("wsbridge: bridge closed")
 	}
 
-	conn, err := b.waitForControlConn(ctx)
+	conn, err := b.waitForControlConn(ctx, env.Type == protocol.CtrlAgentRegister)
 	if err != nil {
 		return err
 	}
@@ -177,7 +180,7 @@ func (b *Bridge) Run(ctx context.Context, handler protocol.ControlHandler) error
 
 		backoff = b.initialBackoff
 		conn.SetReadLimit(maxWSReadLimitBytes)
-		b.setControlConn(conn)
+		b.prepareControlConn(conn)
 
 		b.serveSingleControlConn(ctx, conn, handler)
 		b.clearControlConn(conn)
@@ -200,7 +203,11 @@ func (b *Bridge) Close() error {
 
 		b.mu.Lock()
 		conn := b.ctrlConn
+		if conn == nil {
+			conn = b.initConn
+		}
 		b.ctrlConn = nil
+		b.initConn = nil
 		b.mu.Unlock()
 
 		if conn != nil {
@@ -235,17 +242,16 @@ func (b *Bridge) serveSingleControlConn(parentCtx context.Context, conn *websock
 		runPingLoop(connCtx, conn, b.pingInterval)
 	}()
 
-	// Fire OnConnected observer (e.g. agentcore.Runtime sending agent.register)
+	// Fire OnConnected observer (e.g. agentcore.Runtime sending agent.register) synchronously
+	// BEFORE closing readyCh so agent.register is strictly sent ahead of any queued heartbeats/upserts.
 	b.mu.RLock()
 	onConn := b.onConnected
 	b.mu.RUnlock()
 	if onConn != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			onConn(connCtx)
-		}()
+		initCtx := context.WithValue(connCtx, onConnectedConnKey{}, conn)
+		onConn(initCtx)
 	}
+	b.activateControlConn(conn)
 
 	for {
 		_, data, err := conn.Read(connCtx)
@@ -303,8 +309,19 @@ func (b *Bridge) writeControlConn(ctx context.Context, conn *websocket.Conn, raw
 	return conn.Write(ctx, websocket.MessageText, raw)
 }
 
-func (b *Bridge) setControlConn(conn *websocket.Conn) {
+func (b *Bridge) prepareControlConn(conn *websocket.Conn) {
 	b.mu.Lock()
+	b.initConn = conn
+	b.mu.Unlock()
+}
+
+func (b *Bridge) activateControlConn(conn *websocket.Conn) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed.Load() || b.initConn != conn {
+		return
+	}
+	b.initConn = nil
 	b.ctrlConn = conn
 	ch := b.readyCh
 	select {
@@ -312,22 +329,28 @@ func (b *Bridge) setControlConn(conn *websocket.Conn) {
 	default:
 		close(ch)
 	}
-	b.mu.Unlock()
 }
 
 func (b *Bridge) clearControlConn(conn *websocket.Conn) {
 	b.mu.Lock()
-	if b.ctrlConn == conn {
+	if b.ctrlConn == conn || b.initConn == conn {
 		b.ctrlConn = nil
+		b.initConn = nil
 		b.readyCh = make(chan struct{})
 	}
 	b.mu.Unlock()
 }
 
-func (b *Bridge) waitForControlConn(ctx context.Context) (*websocket.Conn, error) {
+func (b *Bridge) waitForControlConn(ctx context.Context, allowInit bool) (*websocket.Conn, error) {
+	if c, ok := ctx.Value(onConnectedConnKey{}).(*websocket.Conn); ok && c != nil {
+		return c, nil
+	}
 	for {
 		b.mu.RLock()
 		conn := b.ctrlConn
+		if conn == nil && allowInit {
+			conn = b.initConn
+		}
 		ready := b.readyCh
 		b.mu.RUnlock()
 
