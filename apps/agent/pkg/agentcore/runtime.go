@@ -435,6 +435,9 @@ func (r *Runtime) HandleControl(ctx context.Context, env protocol.ControlEnvelop
 		if ack, handled, err := r.handlePhase2Control(ctx, env); handled {
 			return ack, err
 		}
+		if ack, handled, err := r.handleAutomationControl(ctx, env); handled {
+			return ack, err
+		}
 		return failAck(fmt.Errorf("unsupported control type %q", env.Type))
 	}
 }

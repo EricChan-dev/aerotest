@@ -257,3 +257,232 @@ export interface IOSDDIStatus {
   coreDevice?: boolean;
   message?: string;
 }
+
+export type LocatorStrategy =
+  | "id"
+  | "accessibilityId"
+  | "text"
+  | "xpath"
+  | "semantic"
+  | "coordinates";
+
+export interface SemanticTarget {
+  packageName?: string;
+  resourceId?: string;
+  resourceIdTail?: string;
+  text?: string;
+  contentDesc?: string;
+  className?: string;
+  semanticFingerprint?: string;
+  normX?: number;
+  normY?: number;
+}
+
+export interface SavedElement {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  name: string;
+  platform: string;
+  strategy: LocatorStrategy;
+  selector: string;
+  semantic: SemanticTarget;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type StepType =
+  | "tap"
+  | "doubleTap"
+  | "longPress"
+  | "swipe"
+  | "inputText"
+  | "clearText"
+  | "keyEvent"
+  | "launchApp"
+  | "stopApp"
+  | "waitMs"
+  | "assertExists"
+  | "assertTextContains"
+  | "screenshot";
+
+export type StepErrorPolicy = "abort" | "continue";
+
+export interface TestStep {
+  id: string;
+  order: number;
+  name: string;
+  type: StepType;
+  strategy?: LocatorStrategy;
+  selector?: string;
+  elementId?: string;
+  target?: SemanticTarget;
+  text?: string;
+  keyCode?: number;
+  packageName?: string;
+  durationMs?: number;
+  endNormX?: number;
+  endNormY?: number;
+  timeoutMs?: number;
+  onError?: StepErrorPolicy;
+}
+
+export interface TestCase {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  name: string;
+  description: string;
+  platform: string;
+  steps: TestStep[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Project {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  createdAt: number;
+}
+
+export type StepRunStatus = "PASS" | "FAIL" | "HEALED" | "SKIPPED";
+
+export interface StepRunResult {
+  stepId: string;
+  order: number;
+  name: string;
+  type: StepType;
+  status: StepRunStatus;
+  matchedBy?: string;
+  resolvedBounds?: UIBounds;
+  healingReason?: string;
+  error?: string;
+  screenshotBase64?: string;
+  durationMs: number;
+}
+
+export type TestRunStatus = "RUNNING" | "PASSED" | "FAILED";
+
+export interface TestRun {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  caseId: string;
+  caseName: string;
+  deviceSerial: string;
+  deviceModel: string;
+  status: TestRunStatus;
+  totalSteps: number;
+  passedSteps: number;
+  failedSteps: number;
+  healedSteps: number;
+  steps: StepRunResult[];
+  aiSummary?: string;
+  startedAt: number;
+  finishedAt: number;
+}
+
+export type AutomationActionType =
+  | "tap"
+  | "doubleTap"
+  | "longPress"
+  | "swipe"
+  | "inputText"
+  | "clearText"
+  | "keyEvent"
+  | "screenshot";
+
+export interface AutomationActionPayload {
+  serial: string;
+  action: AutomationActionType;
+  x?: number;
+  y?: number;
+  endX?: number;
+  endY?: number;
+  durationMs?: number;
+  keyCode?: number;
+  text?: string;
+}
+
+export interface AutomationActionResult {
+  screenshotBase64?: string;
+}
+
+export interface SyncGroup {
+  id: string;
+  workspaceId: string;
+  ownerUserId: string;
+  masterSerial: string;
+  followerSerials: string[];
+  coordinateFallback: boolean;
+  createdAt: number;
+}
+
+export type SyncDispatchAction =
+  | "tap"
+  | "longPress"
+  | "swipe"
+  | "inputText"
+  | "keyEvent";
+
+export interface SyncDispatchRequest {
+  action: SyncDispatchAction;
+  target?: SemanticTarget;
+  normX?: number;
+  normY?: number;
+  endNormX?: number;
+  endNormY?: number;
+  durationMs?: number;
+  text?: string;
+  keyCode?: number;
+}
+
+export type FollowerMatchedBy =
+  | "resourceId"
+  | "resourceIdTail"
+  | "text"
+  | "contentDesc"
+  | "semantic"
+  | "coordinateFallback"
+  | "directAction"
+  | "notFound";
+
+export interface FollowerSyncOutcome {
+  serial: string;
+  ok: boolean;
+  matchedBy: FollowerMatchedBy;
+  matchedNode?: string;
+  clickedX?: number;
+  clickedY?: number;
+  latencyMs: number;
+  error?: string;
+}
+
+export type UpdateComponent = "web" | "agent" | "scrcpy-server";
+
+export interface UpdateManifestItem {
+  component: UpdateComponent;
+  version: string;
+  downloadUrl: string;
+  sha256: string;
+  releaseNotes?: string;
+}
+
+export type UpdateState =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "failed";
+
+export interface UpdateStatus {
+  state: UpdateState;
+  component?: UpdateComponent | string;
+  version?: string;
+  progressPct: number;
+  message?: string;
+  updatedAt: number;
+}

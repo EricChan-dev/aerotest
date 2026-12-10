@@ -174,6 +174,11 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 	return h, nil
 }
 
+// Store returns the underlying persistence Store configured for this Hub (may be nil in pure in-memory tests).
+func (h *Hub) Store() store.Store {
+	return h.store
+}
+
 // SetOnLeaseEvicted registers or updates the lease eviction callback.
 func (h *Hub) SetOnLeaseEvicted(fn func(ev EvictedLease)) {
 	h.mu.Lock()

@@ -48,6 +48,24 @@ type Store interface {
 	UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias string) error
 	ListDevices(ctx context.Context, workspaceID string) ([]protocol.DeviceSnapshot, error)
 
+	CreateProject(ctx context.Context, proj protocol.Project) error
+	ListProjects(ctx context.Context, workspaceID string) ([]protocol.Project, error)
+
+	UpsertElement(ctx context.Context, el protocol.SavedElement) error
+	GetElement(ctx context.Context, workspaceID, id string) (protocol.SavedElement, error)
+	ListElements(ctx context.Context, workspaceID, projectID string) ([]protocol.SavedElement, error)
+	DeleteElement(ctx context.Context, workspaceID, id string) error
+
+	CreateOrUpdateTestCase(ctx context.Context, tc protocol.TestCase) error
+	GetTestCase(ctx context.Context, workspaceID, id string) (protocol.TestCase, error)
+	ListTestCases(ctx context.Context, workspaceID, projectID string) ([]protocol.TestCase, error)
+	DeleteTestCase(ctx context.Context, workspaceID, id string) error
+
+	CreateTestRun(ctx context.Context, run protocol.TestRun) error
+	UpdateTestRun(ctx context.Context, run protocol.TestRun) error
+	GetTestRun(ctx context.Context, workspaceID, id string) (protocol.TestRun, error)
+	ListTestRuns(ctx context.Context, workspaceID, caseID string, limit int) ([]protocol.TestRun, error)
+
 	Close() error
 }
 
@@ -152,12 +170,13 @@ func OpenSQLite(dbPath string) (*SQLiteStore, error) {
 		}
 	}
 
-	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
+	st := &SQLiteStore{db: db}
+	if err := st.migrate(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("store: migrate sqlite schema: %w", err)
+		return nil, err
 	}
 
-	return &SQLiteStore{db: db}, nil
+	return st, nil
 }
 
 func buildSQLiteDSN(rawPath string) string {

@@ -1510,3 +1510,94 @@ func summarizeText(s string) string {
 	}
 	return s
 }
+
+// --- Headless Automation Helpers for WDAClient ---
+
+// ScalePixelsToPoints ensures an active WDA session (warming logical window size if needed)
+// and scales physical pixel coordinates (x, y) on a (screenW x screenH) display into logical UIKit points.
+func (c *WDAClient) ScalePixelsToPoints(ctx context.Context, x, y, screenW, screenH int) (float64, float64) {
+	_ = c.sessionID(ctx)
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	var sw, sh uint16
+	if screenW > 0 && screenW <= 65535 {
+		sw = uint16(screenW)
+	}
+	if screenH > 0 && screenH <= 65535 {
+		sh = uint16(screenH)
+	}
+	return c.scaleToLogicalPoints(uint16(min(x, 65535)), uint16(min(y, 65535)), sw, sh)
+}
+
+// DoubleTap performs a double-tap gesture at logical point (ptX, ptY) via /session/{id}/wda/doubleTap (fallback two Taps).
+func (c *WDAClient) DoubleTap(ctx context.Context, ptX, ptY float64) error {
+	sid := url.PathEscape(c.sessionID(ctx))
+	err := c.doJSON(ctx, http.MethodPost, "/session/"+sid+"/wda/doubleTap", map[string]any{
+		"x": ptX,
+		"y": ptY,
+	}, nil)
+	if err == nil {
+		return nil
+	}
+	if tapErr := c.Tap(ctx, ptX, ptY); tapErr != nil {
+		return tapErr
+	}
+	time.Sleep(60 * time.Millisecond)
+	return c.Tap(ctx, ptX, ptY)
+}
+
+// ClearText clears text in the currently focused iOS input field via repeated backspace strokes.
+func (c *WDAClient) ClearText(ctx context.Context) error {
+	return c.SendKeys(ctx, strings.Repeat("\b", 32))
+}
+
+// PressKey maps AeroTest / Android keyCodes onto iOS WDA hardware button & keyboard actions.
+func (c *WDAClient) PressKey(ctx context.Context, keyCode int) error {
+	switch keyCode {
+	case 3: // Home
+		return c.Homescreen(ctx)
+	case 24: // VolumeUp
+		return c.PressButton(ctx, "volumeUp")
+	case 25: // VolumeDown
+		return c.PressButton(ctx, "volumeDown")
+	case 26: // Power
+		return c.ToggleLock(ctx)
+	case 224: // Wakeup
+		return c.Unlock(ctx)
+	case 66: // Enter
+		return c.SendKeys(ctx, "\n")
+	case 67: // Backspace
+		return c.SendKeys(ctx, "\b")
+	default:
+		return nil
+	}
+}
+
+// Screenshot retrieves a live screenshot from WDA and returns base64-encoded image bytes.
+func (c *WDAClient) Screenshot(ctx context.Context) (string, error) {
+	jpegBytes, err := c.CaptureScreenshotJPEG(ctx)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(jpegBytes), nil
+}
+
+// LaunchApp launches an iOS app bundle via POST /session/{id}/wda/apps/launch.
+func (c *WDAClient) LaunchApp(ctx context.Context, bundleID string) error {
+	sid := url.PathEscape(c.sessionID(ctx))
+	return c.doJSON(ctx, http.MethodPost, "/session/"+sid+"/wda/apps/launch", map[string]any{
+		"bundleId": strings.TrimSpace(bundleID),
+	}, nil)
+}
+
+// TerminateApp terminates an iOS app bundle via POST /session/{id}/wda/apps/terminate.
+func (c *WDAClient) TerminateApp(ctx context.Context, bundleID string) error {
+	sid := url.PathEscape(c.sessionID(ctx))
+	return c.doJSON(ctx, http.MethodPost, "/session/"+sid+"/wda/apps/terminate", map[string]any{
+		"bundleId": strings.TrimSpace(bundleID),
+	}, nil)
+}

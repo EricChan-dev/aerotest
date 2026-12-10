@@ -21,8 +21,11 @@ import (
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/updater"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 	"github.com/coder/websocket"
 )
@@ -42,18 +45,30 @@ type Config struct {
 	Auth            auth.AuthProvider
 	Hub             *hub.Hub
 	Relay           *relay.Manager
+	Store           store.Store
+	HomeDir         string
+	Runner          *automation.Runner
+	SyncGroups      *automation.SyncGroupManager
+	Updater         *updater.Manager
+	LogProvider     func() string
 	WebFS           fs.FS
 	WSPingInterval  time.Duration
 	AgentAckTimeout time.Duration
 	Logger          *slog.Logger
 }
 
-// Server implements http.Handler for AeroTest's 14 REST/WebSocket endpoints and optional embedded SPA assets.
+// Server implements http.Handler for AeroTest's REST/WebSocket endpoints and optional embedded SPA assets.
 type Server struct {
 	version         string
 	auth            auth.AuthProvider
 	hub             *hub.Hub
 	relay           *relay.Manager
+	store           store.Store
+	runner          *automation.Runner
+	ownsRunner      bool
+	syncGroups      *automation.SyncGroupManager
+	updater         *updater.Manager
+	logProvider     func() string
 	wsPingInterval  time.Duration
 	agentAckTimeout time.Duration
 	logger          *slog.Logger
@@ -104,11 +119,21 @@ func NewServer(cfg Config) (*Server, error) {
 
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 
+	st := cfg.Store
+	if st == nil {
+		st = cfg.Hub.Store()
+	}
+
 	s := &Server{
 		version:         ver,
 		auth:            cfg.Auth,
 		hub:             cfg.Hub,
 		relay:           cfg.Relay,
+		store:           st,
+		runner:          cfg.Runner,
+		syncGroups:      cfg.SyncGroups,
+		updater:         cfg.Updater,
+		logProvider:     cfg.LogProvider,
 		wsPingInterval:  pingInterval,
 		agentAckTimeout: ackTimeout,
 		logger:          logger,
@@ -119,9 +144,29 @@ func NewServer(cfg Config) (*Server, error) {
 		shutdownCancel:  shutdownCancel,
 	}
 
+	devCtrl := &hubDeviceController{server: s}
+	if s.runner == nil && st != nil {
+		s.runner = automation.NewRunner(automation.RunnerConfig{
+			Store:      st,
+			Controller: devCtrl,
+		})
+		s.ownsRunner = true
+	}
+	if s.syncGroups == nil {
+		s.syncGroups = automation.NewSyncGroupManager(devCtrl)
+	}
+	if s.updater == nil {
+		s.updater = updater.NewManager(updater.Config{HomeDir: cfg.HomeDir})
+	}
+
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()
 	return s, nil
+}
+
+// Runner returns the active automation playback Runner (ready for Phase 3 AI LocatorHealer attachment).
+func (s *Server) Runner() *automation.Runner {
+	return s.runner
 }
 
 // Close cancels all active hijacked WebSocket handlers and background control goroutines,
@@ -134,6 +179,9 @@ func (s *Server) Close() error {
 	}
 	s.wsMu.Unlock()
 
+	if s.ownsRunner && s.runner != nil {
+		_ = s.runner.Close()
+	}
 	s.wsWG.Wait()
 	return nil
 }
@@ -210,6 +258,9 @@ func (s *Server) registerRoutes() {
 
 	// Phase 2 WebView CDP/WebKit Inspector & iOS WDA/DDI endpoints
 	s.registerWebViewAndIOSRoutes()
+
+	// Phase 2 Automation Test Engine, 1-to-N Semantic Sync, SHA-256 Hot Updater & Desensitized Diagnostics
+	s.registerPhase2AutomationRoutes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.

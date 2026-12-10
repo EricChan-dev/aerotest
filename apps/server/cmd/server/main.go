@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/agent/pkg/agentcore"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/config"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/diag"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/httpapi"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
@@ -23,7 +26,8 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logBuf := diag.NewRingLogBuffer(256 * 1024)
+	logger := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, logBuf), &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	cfg, err := config.LoadFromOS()
 	if err != nil {
@@ -31,19 +35,33 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := run(cfg, logger); err != nil {
+	if err := runWithLogBuffer(cfg, logger, logBuf); err != nil {
 		logger.Error("aerotest-server exited with error", "err", err)
 		os.Exit(1)
 	}
 }
 
 func run(cfg config.Config, logger *slog.Logger) error {
+	return runWithLogBuffer(cfg, logger, nil)
+}
+
+func runWithLogBuffer(cfg config.Config, logger *slog.Logger, logBuf *diag.RingLogBuffer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runWithContext(ctx, cfg, logger, nil)
+	return runWithContextAndLogs(ctx, cfg, logger, logBuf, nil)
 }
 
 func runWithContext(ctx context.Context, cfg config.Config, logger *slog.Logger, onListening func(addr string)) error {
+	return runWithContextAndLogs(ctx, cfg, logger, nil, onListening)
+}
+
+func runWithContextAndLogs(
+	ctx context.Context,
+	cfg config.Config,
+	logger *slog.Logger,
+	logBuf *diag.RingLogBuffer,
+	onListening func(addr string),
+) error {
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -79,12 +97,25 @@ func runWithContext(ctx context.Context, cfg config.Config, logger *slog.Logger,
 	})
 	defer relayMgr.Close()
 
+	homeDir := os.Getenv("AEROTEST_HOME")
+	if homeDir == "" && filepath.Base(cfg.DataDir) == "data" {
+		homeDir = filepath.Dir(cfg.DataDir)
+	}
+
+	var logProvider func() string
+	if logBuf != nil {
+		logProvider = logBuf.String
+	}
+
 	apiServer, err := httpapi.NewServer(httpapi.Config{
-		Version: httpapi.DefaultVersion,
-		Auth:    authProv,
-		Hub:     h,
-		Relay:   relayMgr,
-		Logger:  logger,
+		Version:     httpapi.DefaultVersion,
+		Auth:        authProv,
+		Hub:         h,
+		Relay:       relayMgr,
+		Store:       st,
+		HomeDir:     homeDir,
+		LogProvider: logProvider,
+		Logger:      logger,
 	})
 	if err != nil {
 		return err

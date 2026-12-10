@@ -253,6 +253,20 @@ func (r *Runtime) handleAppPackageAction(ctx context.Context, serial, pkg, actio
 	if serial == "" {
 		return fmt.Errorf("device.apps.%s requires non-empty serial", action)
 	}
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return err
+	}
+	if devSnap.EffectivePlatform() == protocol.PlatformIOS && (action == "launch" || action == "stop") {
+		if err := validateIOSBundleID(pkg); err != nil {
+			return err
+		}
+		wda := r.newWDAClient(devSnap.Serial, devSnap.WDAURL)
+		if action == "launch" {
+			return wda.LaunchApp(ctx, pkg)
+		}
+		return wda.TerminateApp(ctx, pkg)
+	}
 	if err := adb.ValidatePackageName(pkg); err != nil {
 		return err
 	}
@@ -260,17 +274,14 @@ func (r *Runtime) handleAppPackageAction(ctx context.Context, serial, pkg, actio
 	if err != nil {
 		return err
 	}
-	if _, err := r.resolveOnlineDevice(ctx, serial); err != nil {
-		return err
-	}
 
 	switch action {
 	case "launch":
-		return tools.LaunchPackage(ctx, serial, pkg)
+		return tools.LaunchPackage(ctx, devSnap.Serial, pkg)
 	case "stop":
-		return tools.ForceStopPackage(ctx, serial, pkg)
+		return tools.ForceStopPackage(ctx, devSnap.Serial, pkg)
 	case "uninstall":
-		return tools.UninstallPackage(ctx, serial, pkg)
+		return tools.UninstallPackage(ctx, devSnap.Serial, pkg)
 	default:
 		return fmt.Errorf("unknown app action %q", action)
 	}
@@ -526,4 +537,18 @@ func (r *Runtime) stopRawStream(streamID string) {
 	if ok && st != nil {
 		st.stop()
 	}
+}
+
+func validateIOSBundleID(bundleID string) error {
+	bundleID = strings.TrimSpace(bundleID)
+	if len(bundleID) < 3 || len(bundleID) > 255 || !strings.Contains(bundleID, ".") {
+		return fmt.Errorf("invalid iOS bundleId %q", bundleID)
+	}
+	for i := 0; i < len(bundleID); i++ {
+		ch := bundleID[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-') {
+			return fmt.Errorf("invalid character %q in iOS bundleId %q", ch, bundleID)
+		}
+	}
+	return nil
 }

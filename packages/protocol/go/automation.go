@@ -1,0 +1,285 @@
+package protocol
+
+import "strings"
+
+const (
+	// DefaultProjectID is auto-seeded in SQLite so automation elements and test cases work out of the box.
+	DefaultProjectID   = "proj_default"
+	DefaultProjectName = "默认测试项目"
+
+	// CtrlAutomationAction executes a direct/headless automation action on any online Android or iOS device.
+	CtrlAutomationAction ControlType = "device.automation.action"
+)
+
+// LocatorStrategy identifies how an automation step or saved element resolves a target UINode.
+type LocatorStrategy string
+
+const (
+	LocatorID              LocatorStrategy = "id"
+	LocatorAccessibilityID LocatorStrategy = "accessibilityId"
+	LocatorText            LocatorStrategy = "text"
+	LocatorXPath           LocatorStrategy = "xpath"
+	LocatorSemantic        LocatorStrategy = "semantic"
+	LocatorCoordinates     LocatorStrategy = "coordinates"
+)
+
+// SemanticTarget captures multi-attribute semantic identity + normalized [0..1] canvas coordinates
+// for cross-ROM, cross-resolution element matching and 1-to-N multi-device sync.
+type SemanticTarget struct {
+	PackageName         string  `json:"packageName,omitempty"`
+	ResourceID          string  `json:"resourceId,omitempty"`
+	ResourceIDTail      string  `json:"resourceIdTail,omitempty"`
+	Text                string  `json:"text,omitempty"`
+	ContentDesc         string  `json:"contentDesc,omitempty"`
+	ClassName           string  `json:"className,omitempty"`
+	SemanticFingerprint string  `json:"semanticFingerprint,omitempty"`
+	NormX               float64 `json:"normX,omitempty"`
+	NormY               float64 `json:"normY,omitempty"`
+}
+
+// ExtractResourceIDTail extracts the suffix after ":id/" from an Android resource-id
+// (e.g. "com.app.debug:id/btn_login" -> "btn_login"), or returns "" when ":id/" is absent.
+func ExtractResourceIDTail(resourceID string) string {
+	trimmed := strings.TrimSpace(resourceID)
+	if idx := strings.Index(trimmed, ":id/"); idx >= 0 {
+		return strings.TrimSpace(trimmed[idx+4:])
+	}
+	return ""
+}
+
+// SavedElement represents a reusable UI element persisted in a project's element library.
+type SavedElement struct {
+	ID          string          `json:"id"`
+	WorkspaceID string          `json:"workspaceId"`
+	ProjectID   string          `json:"projectId"`
+	Name        string          `json:"name"`
+	Platform    string          `json:"platform"`
+	Strategy    LocatorStrategy `json:"strategy"`
+	Selector    string          `json:"selector"`
+	Semantic    SemanticTarget  `json:"semantic"`
+	CreatedAt   int64           `json:"createdAt"`
+	UpdatedAt   int64           `json:"updatedAt"`
+}
+
+// StepType enumerates supported automation playback actions and assertions.
+type StepType string
+
+const (
+	StepTap                StepType = "tap"
+	StepDoubleTap          StepType = "doubleTap"
+	StepLongPress          StepType = "longPress"
+	StepSwipe              StepType = "swipe"
+	StepInputText          StepType = "inputText"
+	StepClearText          StepType = "clearText"
+	StepKeyEvent           StepType = "keyEvent"
+	StepLaunchApp          StepType = "launchApp"
+	StepStopApp            StepType = "stopApp"
+	StepWaitMs             StepType = "waitMs"
+	StepAssertExists       StepType = "assertExists"
+	StepAssertTextContains StepType = "assertTextContains"
+	StepScreenshot         StepType = "screenshot"
+)
+
+// StepErrorPolicy controls whether a step failure aborts the test case or continues execution.
+type StepErrorPolicy string
+
+const (
+	StepErrorAbort    StepErrorPolicy = "abort"
+	StepErrorContinue StepErrorPolicy = "continue"
+)
+
+// TestStep describes a single ordered step inside an automation TestCase.
+type TestStep struct {
+	ID          string          `json:"id"`
+	Order       int             `json:"order"`
+	Name        string          `json:"name"`
+	Type        StepType        `json:"type"`
+	Strategy    LocatorStrategy `json:"strategy,omitempty"`
+	Selector    string          `json:"selector,omitempty"`
+	ElementID   string          `json:"elementId,omitempty"`
+	Target      *SemanticTarget `json:"target,omitempty"`
+	Text        string          `json:"text,omitempty"`
+	KeyCode     int             `json:"keyCode,omitempty"`
+	PackageName string          `json:"packageName,omitempty"`
+	DurationMs  int             `json:"durationMs,omitempty"`
+	EndNormX    float64         `json:"endNormX,omitempty"`
+	EndNormY    float64         `json:"endNormY,omitempty"`
+	TimeoutMs   int             `json:"timeoutMs,omitempty"`
+	OnError     StepErrorPolicy `json:"onError,omitempty"`
+}
+
+// TestCase describes an ordered automation test case scoped to a Workspace and Project.
+type TestCase struct {
+	ID          string     `json:"id"`
+	WorkspaceID string     `json:"workspaceId"`
+	ProjectID   string     `json:"projectId"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Platform    string     `json:"platform"`
+	Steps       []TestStep `json:"steps"`
+	CreatedAt   int64      `json:"createdAt"`
+	UpdatedAt   int64      `json:"updatedAt"`
+}
+
+// Project groups saved UI elements, test cases, and playback reports within a Workspace.
+type Project struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
+const (
+	StepStatusPass    = "PASS"
+	StepStatusFail    = "FAIL"
+	StepStatusHealed  = "HEALED"
+	StepStatusSkipped = "SKIPPED"
+
+	TestRunStatusRunning = "RUNNING"
+	TestRunStatusPassed  = "PASSED"
+	TestRunStatusFailed  = "FAILED"
+)
+
+// StepRunResult records execution outcome, matched locator metadata, self-healing details, and optional screenshot.
+type StepRunResult struct {
+	StepID           string    `json:"stepId"`
+	Order            int       `json:"order"`
+	Name             string    `json:"name"`
+	Type             StepType  `json:"type"`
+	Status           string    `json:"status"`
+	MatchedBy        string    `json:"matchedBy,omitempty"`
+	ResolvedBounds   *UIBounds `json:"resolvedBounds,omitempty"`
+	HealingReason    string    `json:"healingReason,omitempty"`
+	Error            string    `json:"error,omitempty"`
+	ScreenshotBase64 string    `json:"screenshotBase64,omitempty"`
+	DurationMs       int64     `json:"durationMs"`
+}
+
+// TestRun stores a per-device automation playback run and its step-level report.
+type TestRun struct {
+	ID           string          `json:"id"`
+	WorkspaceID  string          `json:"workspaceId"`
+	ProjectID    string          `json:"projectId"`
+	CaseID       string          `json:"caseId"`
+	CaseName     string          `json:"caseName"`
+	DeviceSerial string          `json:"deviceSerial"`
+	DeviceModel  string          `json:"deviceModel"`
+	Status       string          `json:"status"`
+	TotalSteps   int             `json:"totalSteps"`
+	PassedSteps  int             `json:"passedSteps"`
+	FailedSteps  int             `json:"failedSteps"`
+	HealedSteps  int             `json:"healedSteps"`
+	Steps        []StepRunResult `json:"steps"`
+	AISummary    string          `json:"aiSummary,omitempty"`
+	StartedAt    int64           `json:"startedAt"`
+	FinishedAt   int64           `json:"finishedAt"`
+}
+
+const (
+	AutomationActionTap        = "tap"
+	AutomationActionDoubleTap  = "doubleTap"
+	AutomationActionLongPress  = "longPress"
+	AutomationActionSwipe      = "swipe"
+	AutomationActionInputText  = "inputText"
+	AutomationActionClearText  = "clearText"
+	AutomationActionKeyEvent   = "keyEvent"
+	AutomationActionScreenshot = "screenshot"
+)
+
+// AutomationActionPayload is sent from Server -> Agent via CtrlAutomationAction ("device.automation.action").
+type AutomationActionPayload struct {
+	Serial     string `json:"serial"`
+	Action     string `json:"action"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	EndX       int    `json:"endX,omitempty"`
+	EndY       int    `json:"endY,omitempty"`
+	DurationMs int    `json:"durationMs,omitempty"`
+	KeyCode    int    `json:"keyCode,omitempty"`
+	Text       string `json:"text,omitempty"`
+}
+
+// AutomationActionResult is returned in ControlAckPayload.Data for CtrlAutomationAction.
+type AutomationActionResult struct {
+	ScreenshotBase64 string `json:"screenshotBase64,omitempty"`
+}
+
+// SyncGroup binds one Master device to N Follower devices for real-time semantic 1-to-N multi-device testing.
+type SyncGroup struct {
+	ID                 string   `json:"id"`
+	WorkspaceID        string   `json:"workspaceId"`
+	OwnerUserID        string   `json:"ownerUserId"`
+	MasterSerial       string   `json:"masterSerial"`
+	FollowerSerials    []string `json:"followerSerials"`
+	CoordinateFallback bool     `json:"coordinateFallback"`
+	CreatedAt          int64    `json:"createdAt"`
+}
+
+// SyncDispatchRequest broadcasts a semantic UI action or gesture from Master across all Followers in a SyncGroup.
+type SyncDispatchRequest struct {
+	Action     string          `json:"action"`
+	Target     *SemanticTarget `json:"target,omitempty"`
+	NormX      float64         `json:"normX,omitempty"`
+	NormY      float64         `json:"normY,omitempty"`
+	EndNormX   float64         `json:"endNormX,omitempty"`
+	EndNormY   float64         `json:"endNormY,omitempty"`
+	DurationMs int             `json:"durationMs,omitempty"`
+	Text       string          `json:"text,omitempty"`
+	KeyCode    int             `json:"keyCode,omitempty"`
+}
+
+const (
+	SyncMatchedByResourceID         = "resourceId"
+	SyncMatchedByResourceIDTail     = "resourceIdTail"
+	SyncMatchedByText               = "text"
+	SyncMatchedByContentDesc        = "contentDesc"
+	SyncMatchedBySemantic           = "semantic"
+	SyncMatchedByCoordinateFallback = "coordinateFallback"
+	SyncMatchedByDirectAction       = "directAction"
+	SyncMatchedByNotFound           = "notFound"
+)
+
+// FollowerSyncOutcome reports per-follower semantic resolution and execution telemetry for a SyncDispatchRequest.
+type FollowerSyncOutcome struct {
+	Serial      string `json:"serial"`
+	OK          bool   `json:"ok"`
+	MatchedBy   string `json:"matchedBy"`
+	MatchedNode string `json:"matchedNode,omitempty"`
+	ClickedX    int    `json:"clickedX,omitempty"`
+	ClickedY    int    `json:"clickedY,omitempty"`
+	LatencyMs   int64  `json:"latencyMs"`
+	Error       string `json:"error,omitempty"`
+}
+
+const (
+	UpdateComponentWeb          = "web"
+	UpdateComponentAgent        = "agent"
+	UpdateComponentScrcpyServer = "scrcpy-server"
+
+	UpdateStateIdle        = "idle"
+	UpdateStateChecking    = "checking"
+	UpdateStateDownloading = "downloading"
+	UpdateStateVerifying   = "verifying"
+	UpdateStateReady       = "ready"
+	UpdateStateFailed      = "failed"
+)
+
+// UpdateManifestItem describes a downloadable component artifact advertised by AEROTEST_UPDATE_FEED_URL.
+type UpdateManifestItem struct {
+	Component    string `json:"component"`
+	Version      string `json:"version"`
+	DownloadURL  string `json:"downloadUrl"`
+	SHA256       string `json:"sha256"`
+	ReleaseNotes string `json:"releaseNotes,omitempty"`
+}
+
+// UpdateStatus tracks live state and SHA-256 verification progress of the AeroTest hot updater.
+type UpdateStatus struct {
+	State       string `json:"state"`
+	Component   string `json:"component,omitempty"`
+	Version     string `json:"version,omitempty"`
+	ProgressPct int    `json:"progressPct"`
+	Message     string `json:"message,omitempty"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}

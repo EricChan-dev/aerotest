@@ -1,0 +1,270 @@
+package agentcore
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
+	"github.com/EricChan-dev/aerotest/packages/protocol"
+)
+
+// PopulateNodeLocators populates multi-strategy locators (ByID, ByAccessibilityID, ByText, XPath, SemanticFingerprint) on root.
+func PopulateNodeLocators(root *protocol.UINode) {
+	adb.PopulateNodeLocators(root)
+}
+
+const (
+	automationShellTimeout      = 12 * time.Second
+	automationScreenshotTimeout = 15 * time.Second
+	maxAutomationScreenshotByte = 32 << 20 // 32 MiB safety cap
+)
+
+func (r *Runtime) handleAutomationControl(ctx context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, bool, error) {
+	if env.Type != protocol.CtrlAutomationAction {
+		return protocol.ControlAckPayload{}, false, nil
+	}
+
+	pl, err := protocol.DecodeControlPayload[protocol.AutomationActionPayload](env)
+	if err != nil {
+		ack, fErr := failAck(err)
+		return ack, true, fErr
+	}
+
+	res, err := r.executeAutomationAction(ctx, pl)
+	if err != nil {
+		ack, fErr := failAck(err)
+		return ack, true, fErr
+	}
+
+	ack, err := protocol.NewControlAckData(res)
+	if err != nil {
+		fAck, fErr := failAck(err)
+		return fAck, true, fErr
+	}
+	return ack, true, nil
+}
+
+func (r *Runtime) executeAutomationAction(ctx context.Context, pl protocol.AutomationActionPayload) (protocol.AutomationActionResult, error) {
+	serial := strings.TrimSpace(pl.Serial)
+	action := strings.TrimSpace(pl.Action)
+	if serial == "" || action == "" {
+		return protocol.AutomationActionResult{}, errors.New("device.automation.action requires non-empty serial and action")
+	}
+
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return protocol.AutomationActionResult{}, err
+	}
+
+	if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+		return r.executeIOSAutomationAction(ctx, devSnap, pl)
+	}
+	return r.executeAndroidAutomationAction(ctx, devSnap, pl)
+}
+
+func (r *Runtime) executeAndroidAutomationAction(
+	ctx context.Context,
+	dev protocol.DeviceSnapshot,
+	pl protocol.AutomationActionPayload,
+) (protocol.AutomationActionResult, error) {
+	switch strings.TrimSpace(pl.Action) {
+	case protocol.AutomationActionTap:
+		cmd := fmt.Sprintf("input tap %d %d", pl.X, pl.Y)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+
+	case protocol.AutomationActionDoubleTap:
+		cmd := fmt.Sprintf("input tap %d %d && sleep 0.08 && input tap %d %d", pl.X, pl.Y, pl.X, pl.Y)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+
+	case protocol.AutomationActionLongPress:
+		dur := pl.DurationMs
+		if dur <= 0 {
+			dur = 800
+		}
+		cmd := fmt.Sprintf("input swipe %d %d %d %d %d", pl.X, pl.Y, pl.X, pl.Y, dur)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout+time.Duration(dur)*time.Millisecond)
+
+	case protocol.AutomationActionSwipe:
+		dur := pl.DurationMs
+		if dur <= 0 {
+			dur = 300
+		}
+		cmd := fmt.Sprintf("input swipe %d %d %d %d %d", pl.X, pl.Y, pl.EndX, pl.EndY, dur)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout+time.Duration(dur)*time.Millisecond)
+
+	case protocol.AutomationActionKeyEvent:
+		cmd := fmt.Sprintf("input keyevent %d", pl.KeyCode)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+
+	case protocol.AutomationActionClearText:
+		// KEYCODE_MOVE_END (123) followed by 40x KEYCODE_DEL (67) inside a single input invocation.
+		cmd := "input keyevent 123" + strings.Repeat(" 67", 40)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+
+	case protocol.AutomationActionInputText:
+		if pl.Text == "" {
+			return protocol.AutomationActionResult{}, nil
+		}
+		cmd := buildAndroidInputTextShellCmd(pl.Text)
+		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+
+	case protocol.AutomationActionScreenshot:
+		rawPNG, err := r.readAndroidScreencap(ctx, dev.Serial)
+		if err != nil {
+			return protocol.AutomationActionResult{}, err
+		}
+		return protocol.AutomationActionResult{
+			ScreenshotBase64: base64.StdEncoding.EncodeToString(rawPNG),
+		}, nil
+
+	default:
+		return protocol.AutomationActionResult{}, fmt.Errorf("unsupported automation action %q", pl.Action)
+	}
+}
+
+func (r *Runtime) executeIOSAutomationAction(
+	ctx context.Context,
+	dev protocol.DeviceSnapshot,
+	pl protocol.AutomationActionPayload,
+) (protocol.AutomationActionResult, error) {
+	wda := r.newWDAClient(dev.Serial, dev.WDAURL)
+
+	switch strings.TrimSpace(pl.Action) {
+	case protocol.AutomationActionTap:
+		ptX, ptY := wda.ScalePixelsToPoints(ctx, pl.X, pl.Y, dev.Width, dev.Height)
+		return protocol.AutomationActionResult{}, wda.Tap(ctx, ptX, ptY)
+
+	case protocol.AutomationActionDoubleTap:
+		ptX, ptY := wda.ScalePixelsToPoints(ctx, pl.X, pl.Y, dev.Width, dev.Height)
+		return protocol.AutomationActionResult{}, wda.DoubleTap(ctx, ptX, ptY)
+
+	case protocol.AutomationActionLongPress:
+		durSec := float64(pl.DurationMs) / 1000.0
+		if durSec <= 0 {
+			durSec = 0.8
+		}
+		ptX, ptY := wda.ScalePixelsToPoints(ctx, pl.X, pl.Y, dev.Width, dev.Height)
+		return protocol.AutomationActionResult{}, wda.TouchAndHold(ctx, ptX, ptY, durSec)
+
+	case protocol.AutomationActionSwipe:
+		durSec := float64(pl.DurationMs) / 1000.0
+		if durSec <= 0 {
+			durSec = 0.3
+		}
+		fromX, fromY := wda.ScalePixelsToPoints(ctx, pl.X, pl.Y, dev.Width, dev.Height)
+		toX, toY := wda.ScalePixelsToPoints(ctx, pl.EndX, pl.EndY, dev.Width, dev.Height)
+		return protocol.AutomationActionResult{}, wda.Drag(ctx, fromX, fromY, toX, toY, durSec)
+
+	case protocol.AutomationActionInputText:
+		return protocol.AutomationActionResult{}, wda.SendKeys(ctx, pl.Text)
+
+	case protocol.AutomationActionClearText:
+		return protocol.AutomationActionResult{}, wda.ClearText(ctx)
+
+	case protocol.AutomationActionKeyEvent:
+		return protocol.AutomationActionResult{}, wda.PressKey(ctx, pl.KeyCode)
+
+	case protocol.AutomationActionScreenshot:
+		b64, err := wda.Screenshot(ctx)
+		if err != nil {
+			return protocol.AutomationActionResult{}, err
+		}
+		return protocol.AutomationActionResult{ScreenshotBase64: b64}, nil
+
+	default:
+		return protocol.AutomationActionResult{}, fmt.Errorf("unsupported automation action %q", pl.Action)
+	}
+}
+
+func (r *Runtime) runAndroidShell(ctx context.Context, serial, cmd string, timeout time.Duration) error {
+	cCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	conn, err := r.adb.OpenShellStream(cCtx, serial, cmd)
+	if err != nil {
+		return fmt.Errorf("adb shell %q on %s: %w", cmd, serial, err)
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(cCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+
+	if dl, ok := cCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	_, err = io.Copy(io.Discard, conn)
+	if err != nil && cCtx.Err() != nil {
+		return fmt.Errorf("adb shell %q on %s: %w", cmd, serial, cCtx.Err())
+	}
+	return nil
+}
+
+func (r *Runtime) readAndroidScreencap(ctx context.Context, serial string) ([]byte, error) {
+	cCtx, cancel := context.WithTimeout(ctx, automationScreenshotTimeout)
+	defer cancel()
+
+	conn, err := r.adb.OpenShellStream(cCtx, serial, "screencap -p")
+	if err != nil {
+		return nil, fmt.Errorf("adb screencap -p on %s: %w", serial, err)
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(cCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+
+	if dl, ok := cCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(conn, maxAutomationScreenshotByte+1))
+	if err != nil {
+		if cCtx.Err() != nil {
+			return nil, fmt.Errorf("adb screencap -p on %s: %w", serial, cCtx.Err())
+		}
+		return nil, fmt.Errorf("adb screencap -p read on %s: %w", serial, err)
+	}
+	if len(raw) > maxAutomationScreenshotByte {
+		return nil, fmt.Errorf("adb screencap -p on %s exceeded %d bytes", serial, maxAutomationScreenshotByte)
+	}
+	// Normalize legacy PTY CRLF translation if detected in PNG magic header (\x89PNG\r\r\n\x1a\n -> \x89PNG\r\n\x1a\n).
+	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\r', '\n', 0x1a, '\n'}) {
+		raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("adb screencap -p on %s returned empty output", serial)
+	}
+	return raw, nil
+}
+
+// buildAndroidInputTextShellCmd builds a shell-injection-safe command for typing text on Android.
+// Printable ASCII uses `input text '<escaped>'` (spaces -> %s, single quotes -> '\'');
+// Unicode / non-ASCII uses clipboard + KEYCODE_PASTE (279) with ADBKeyboard broadcast fallback.
+func buildAndroidInputTextShellCmd(text string) string {
+	allPrintableASCII := true
+	for _, ch := range text {
+		if ch < 0x20 || ch > 0x7e {
+			allPrintableASCII = false
+			break
+		}
+	}
+	if allPrintableASCII {
+		formatted := strings.ReplaceAll(text, " ", "%s")
+		return "input text " + shellSingleQuote(formatted)
+	}
+	q := shellSingleQuote(text)
+	return fmt.Sprintf("am broadcast -a ADB_INPUT_TEXT --es msg %s >/dev/null 2>&1 || (cmd clipboard set-text %s >/dev/null 2>&1 && input keyevent 279)", q, q)
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
