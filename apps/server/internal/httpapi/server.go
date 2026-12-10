@@ -733,7 +733,10 @@ func (s *Server) handleReleaseSession(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, hub.ErrForbidden):
 			writeError(w, http.StatusForbidden, "forbidden: session is owned by another user")
 		case errors.Is(err, hub.ErrSessionNotFound):
-			writeError(w, http.StatusNotFound, "session not found")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":       true,
+				"released": false,
+			})
 		default:
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
