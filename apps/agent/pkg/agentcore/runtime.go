@@ -1,0 +1,831 @@
+package agentcore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/deps"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/scrcpy"
+	"github.com/EricChan-dev/aerotest/packages/protocol"
+)
+
+const (
+	DefaultVersion                = "0.1.0"
+	DefaultBatteryRefreshInterval = 15 * time.Second
+	DefaultHeartbeatInterval      = 15 * time.Second
+	DefaultTrackRetryInterval     = 2 * time.Second
+	controlSendTimeout            = 5 * time.Second
+)
+
+// ADBProvider abstracts the pure-Go ADB Smart Socket client operations required by Runtime.
+// *adb.Client satisfies this interface directly.
+type ADBProvider interface {
+	scrcpy.ADBTransport
+	ListDevices(ctx context.Context) (map[string]string, error)
+	TrackDevices(ctx context.Context, onChange func(devices map[string]string)) error
+	InspectDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error)
+	ReadBattery(ctx context.Context, serial string) (int, error)
+}
+
+// ActiveSession abstracts an active per-device streaming/control session (*scrcpy.Session).
+type ActiveSession interface {
+	ID() string
+	Serial() string
+	UpdateQuality(ctx context.Context, quality protocol.QualityConfig) error
+	RequestKeyframe(ctx context.Context) error
+	Stop() error
+}
+
+// SessionStartParams describes parameters passed to SessionStarterFunc when starting a session.
+type SessionStartParams struct {
+	SessionID      string
+	Serial         string
+	SDKInt         int
+	PhysicalWidth  uint16
+	PhysicalHeight uint16
+	Quality        protocol.QualityConfig
+	Pipe           protocol.StreamPipe
+	OnExit         func(err error)
+}
+
+// SessionStarterFunc creates and starts a device streaming session.
+type SessionStarterFunc func(ctx context.Context, params SessionStartParams) (ActiveSession, error)
+
+// ConnectObserver may be implemented by reconnecting bridges (such as WSAgentBridge)
+// so Runtime automatically sends a fresh agent.register envelope upon every (re)connection.
+type ConnectObserver interface {
+	SetOnConnected(fn func(ctx context.Context))
+}
+
+// Config configures an embeddable or standalone agentcore.Runtime instance.
+type Config struct {
+	AgentID     string
+	AgentName   string
+	WorkspaceID string
+	Version     string
+	Embedded    bool
+	ADBAddr     string
+	HomeDir     string
+
+	Bridge         protocol.AgentBridge
+	Deps           *deps.Manager
+	ADB            ADBProvider
+	SessionStarter SessionStarterFunc
+
+	BatteryRefreshInterval time.Duration
+	HeartbeatInterval      time.Duration
+	TrackRetryInterval     time.Duration
+}
+
+// Runtime orchestrates ADB hotplug discovery, 15s low-frequency battery polling,
+// Scrcpy v2.7 streaming sessions, and Server <-> Agent control signaling.
+type Runtime struct {
+	info                   protocol.AgentInfo
+	bridge                 protocol.AgentBridge
+	deps                   *deps.Manager
+	adb                    ADBProvider
+	startSession           SessionStarterFunc
+	batteryRefreshInterval time.Duration
+	heartbeatInterval      time.Duration
+	trackRetryInterval     time.Duration
+
+	mu         sync.Mutex
+	rawStates  map[string]string
+	inspecting map[string]bool
+	devices    map[string]protocol.DeviceSnapshot
+	sessions   map[string]ActiveSession
+
+	closeOnce sync.Once
+	cancelFn  context.CancelFunc
+	wg        sync.WaitGroup
+}
+
+// NewRuntime constructs a new agentcore.Runtime.
+func NewRuntime(cfg Config) (*Runtime, error) {
+	if cfg.Bridge == nil {
+		return nil, errors.New("agentcore: Config.Bridge must not be nil")
+	}
+
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		host = "localhost"
+	}
+
+	agentName := strings.TrimSpace(cfg.AgentName)
+	if agentName == "" {
+		if cfg.Embedded {
+			agentName = host + " (Embedded)"
+		} else {
+			agentName = host
+		}
+	}
+
+	agentID := strings.TrimSpace(cfg.AgentID)
+	if agentID == "" {
+		if cfg.Embedded {
+			agentID = "local-agent"
+		} else {
+			agentID = "agent-" + sanitizeIdentifier(host)
+		}
+	}
+
+	workspaceID := strings.TrimSpace(cfg.WorkspaceID)
+	if workspaceID == "" {
+		workspaceID = protocol.DefaultWorkspaceID
+	}
+
+	version := strings.TrimSpace(cfg.Version)
+	if version == "" {
+		version = DefaultVersion
+	}
+
+	depsMgr := cfg.Deps
+	if depsMgr == nil {
+		depsMgr = deps.NewManagerWithConfig(deps.Config{HomeDir: cfg.HomeDir})
+	}
+
+	adbProvider := cfg.ADB
+	if adbProvider == nil {
+		adbProvider = adb.NewClientWithConfig(adb.Config{
+			Addr: cfg.ADBAddr,
+			Deps: depsMgr,
+		})
+	}
+
+	batInterval := cfg.BatteryRefreshInterval
+	if batInterval <= 0 {
+		batInterval = DefaultBatteryRefreshInterval
+	}
+	hbInterval := cfg.HeartbeatInterval
+	if hbInterval <= 0 {
+		hbInterval = DefaultHeartbeatInterval
+	}
+	retryInterval := cfg.TrackRetryInterval
+	if retryInterval <= 0 {
+		retryInterval = DefaultTrackRetryInterval
+	}
+
+	rt := &Runtime{
+		info: protocol.AgentInfo{
+			ID:          agentID,
+			WorkspaceID: workspaceID,
+			Name:        agentName,
+			Host:        host,
+			OS:          runtime.GOOS,
+			Arch:        runtime.GOARCH,
+			Version:     version,
+			Embedded:    cfg.Embedded,
+			LastSeenAt:  time.Now().UnixMilli(),
+		},
+		bridge:                 cfg.Bridge,
+		deps:                   depsMgr,
+		adb:                    adbProvider,
+		batteryRefreshInterval: batInterval,
+		heartbeatInterval:      hbInterval,
+		trackRetryInterval:     retryInterval,
+		rawStates:              make(map[string]string),
+		inspecting:             make(map[string]bool),
+		devices:                make(map[string]protocol.DeviceSnapshot),
+		sessions:               make(map[string]ActiveSession),
+	}
+
+	if cfg.SessionStarter != nil {
+		rt.startSession = cfg.SessionStarter
+	} else {
+		rt.startSession = rt.defaultStartScrcpySession
+	}
+
+	return rt, nil
+}
+
+// AgentInfo returns the static and runtime metadata of this Agent node.
+func (r *Runtime) AgentInfo() protocol.AgentInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.info
+}
+
+// Devices returns a deterministic snapshot of all currently online devices managed by this Runtime.
+func (r *Runtime) Devices() []protocol.DeviceSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshotDevicesLocked()
+}
+
+// Run starts device discovery, battery refresh, heartbeat, and control signaling until ctx is canceled
+// or Close() is invoked. By design, shutdown never runs `adb kill-server`.
+func (r *Runtime) Run(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	r.mu.Lock()
+	r.cancelFn = cancel
+	r.mu.Unlock()
+	defer cancel()
+
+	// Perform non-fatal initial device scan before registering with the Server.
+	r.discoverInitialDevices(runCtx)
+
+	obs, hasConnectObserver := r.bridge.(ConnectObserver)
+	if hasConnectObserver {
+		obs.SetOnConnected(func(connCtx context.Context) {
+			_ = r.sendRegister(connCtx)
+		})
+	}
+
+	bridgeErrCh := make(chan error, 1)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		bridgeErrCh <- r.bridge.Run(runCtx, r)
+	}()
+
+	if !hasConnectObserver {
+		_ = r.sendRegister(runCtx)
+	}
+
+	r.wg.Add(3)
+	go r.trackDevicesLoop(runCtx)
+	go r.batteryRefreshLoop(runCtx)
+	go r.heartbeatLoop(runCtx)
+
+	var runErr error
+	select {
+	case <-runCtx.Done():
+	case err := <-bridgeErrCh:
+		if err != nil && !errors.Is(err, context.Canceled) && runCtx.Err() == nil {
+			runErr = err
+		}
+		cancel()
+	}
+
+	r.stopAllSessions()
+	_ = r.bridge.Close()
+	r.wg.Wait()
+	return runErr
+}
+
+// Close gracefully terminates all active Scrcpy sessions and closes the transport bridge.
+func (r *Runtime) Close() error {
+	r.closeOnce.Do(func() {
+		r.mu.Lock()
+		cancel := r.cancelFn
+		r.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		r.stopAllSessions()
+		_ = r.bridge.Close()
+	})
+	return nil
+}
+
+// HandleControl implements protocol.ControlHandler for Server -> Agent commands.
+func (r *Runtime) HandleControl(ctx context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+	switch env.Type {
+	case protocol.CtrlSessionStart:
+		pl, err := protocol.DecodeControlPayload[protocol.SessionStartPayload](env)
+		if err != nil {
+			return failAck(err)
+		}
+		if err := r.handleSessionStart(ctx, pl); err != nil {
+			return failAck(err)
+		}
+		return protocol.ControlAckPayload{OK: true}, nil
+
+	case protocol.CtrlSessionStop:
+		pl, err := protocol.DecodeControlPayload[protocol.SessionStopPayload](env)
+		if err != nil {
+			return failAck(err)
+		}
+		r.handleSessionStop(pl.SessionID)
+		return protocol.ControlAckPayload{OK: true}, nil
+
+	case protocol.CtrlSessionQuality:
+		pl, err := protocol.DecodeControlPayload[protocol.SessionQualityPayload](env)
+		if err != nil {
+			return failAck(err)
+		}
+		sess, ok := r.getSession(pl.SessionID)
+		if !ok {
+			return failAck(fmt.Errorf("session %q not found", pl.SessionID))
+		}
+		err = sess.UpdateQuality(ctx, protocol.QualityConfig{
+			MaxSize: pl.MaxSize,
+			BitRate: pl.BitRate,
+			MaxFPS:  pl.MaxFPS,
+		})
+		if err != nil {
+			return failAck(err)
+		}
+		return protocol.ControlAckPayload{OK: true}, nil
+
+	case protocol.CtrlSessionKeyframe:
+		pl, err := protocol.DecodeControlPayload[protocol.SessionKeyframePayload](env)
+		if err != nil {
+			return failAck(err)
+		}
+		sess, ok := r.getSession(pl.SessionID)
+		if !ok {
+			return failAck(fmt.Errorf("session %q not found", pl.SessionID))
+		}
+		if err := sess.RequestKeyframe(ctx); err != nil {
+			return failAck(err)
+		}
+		return protocol.ControlAckPayload{OK: true}, nil
+
+	default:
+		return failAck(fmt.Errorf("unsupported control type %q", env.Type))
+	}
+}
+
+func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionStartPayload) error {
+	sessionID := strings.TrimSpace(pl.SessionID)
+	serial := strings.TrimSpace(pl.Serial)
+	if sessionID == "" || serial == "" {
+		return errors.New("session.start requires non-empty sessionId and serial")
+	}
+
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return err
+	}
+
+	// Tear down any stale session sharing the same sessionID or device serial before opening the new one.
+	for _, stale := range r.removeConflictingSessions(sessionID, serial) {
+		_ = stale.Stop()
+	}
+
+	pipe, err := r.bridge.OpenSessionStream(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("open session stream %q: %w", sessionID, err)
+	}
+
+	quality := protocol.QualityConfig{
+		MaxSize: pl.MaxSize,
+		BitRate: pl.BitRate,
+		MaxFPS:  pl.MaxFPS,
+	}
+
+	var created ActiveSession
+	var exitMu sync.Mutex
+	onUnexpectedExit := func(exitErr error) {
+		exitMu.Lock()
+		target := created
+		exitMu.Unlock()
+
+		removed := false
+		r.mu.Lock()
+		cur, exists := r.sessions[sessionID]
+		if exists && (target == nil || cur == target) {
+			delete(r.sessions, sessionID)
+			removed = true
+		}
+		r.mu.Unlock()
+
+		if removed {
+			errMsg := ""
+			if exitErr != nil {
+				errMsg = exitErr.Error()
+			}
+			_ = r.emitControl(context.Background(), protocol.CtrlSessionStopped, protocol.SessionStoppedPayload{
+				SessionID: sessionID,
+				Serial:    serial,
+				ErrMsg:    errMsg,
+			})
+		}
+	}
+
+	exitMu.Lock()
+	sess, startErr := r.startSession(ctx, SessionStartParams{
+		SessionID:      sessionID,
+		Serial:         serial,
+		SDKInt:         devSnap.SDKInt,
+		PhysicalWidth:  uint16(devSnap.Width),
+		PhysicalHeight: uint16(devSnap.Height),
+		Quality:        quality,
+		Pipe:           pipe,
+		OnExit:         onUnexpectedExit,
+	})
+	if startErr == nil {
+		created = sess
+	}
+	exitMu.Unlock()
+
+	if startErr != nil {
+		_ = pipe.Close()
+		return startErr
+	}
+
+	// Verify device wasn't unplugged while startSession was negotiating with Scrcpy.
+	r.mu.Lock()
+	_, stillOnline := r.devices[serial]
+	if !stillOnline {
+		r.mu.Unlock()
+		_ = sess.Stop()
+		return fmt.Errorf("device %q disconnected during session startup", serial)
+	}
+	r.sessions[sessionID] = sess
+	r.mu.Unlock()
+
+	return nil
+}
+
+func (r *Runtime) handleSessionStop(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	sess, ok := r.sessions[sessionID]
+	if ok {
+		delete(r.sessions, sessionID)
+	}
+	r.mu.Unlock()
+
+	if ok && sess != nil {
+		_ = sess.Stop()
+	}
+}
+
+func (r *Runtime) removeConflictingSessions(sessionID, serial string) []ActiveSession {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var stale []ActiveSession
+	for id, sess := range r.sessions {
+		if id == sessionID || sess.Serial() == serial {
+			stale = append(stale, sess)
+			delete(r.sessions, id)
+		}
+	}
+	return stale
+}
+
+func (r *Runtime) getSession(sessionID string) (ActiveSession, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.sessions[strings.TrimSpace(sessionID)]
+	return s, ok
+}
+
+func (r *Runtime) stopAllSessions() {
+	r.mu.Lock()
+	active := make([]ActiveSession, 0, len(r.sessions))
+	for id, sess := range r.sessions {
+		active = append(active, sess)
+		delete(r.sessions, id)
+	}
+	r.mu.Unlock()
+
+	for _, sess := range active {
+		_ = sess.Stop()
+	}
+}
+
+func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error) {
+	r.mu.Lock()
+	snap, ok := r.devices[serial]
+	r.mu.Unlock()
+	if ok {
+		return snap, nil
+	}
+
+	// Fallback direct inspection in case session.start raced slightly ahead of async hotplug inspection.
+	inspected, err := r.adb.InspectDevice(ctx, serial)
+	if err != nil {
+		return protocol.DeviceSnapshot{}, fmt.Errorf("device %q is offline or unavailable: %w", serial, err)
+	}
+	inspected = r.enrichDeviceSnapshot(inspected)
+
+	r.mu.Lock()
+	r.rawStates[serial] = "device"
+	r.devices[serial] = inspected
+	r.mu.Unlock()
+	return inspected, nil
+}
+
+func (r *Runtime) defaultStartScrcpySession(ctx context.Context, params SessionStartParams) (ActiveSession, error) {
+	return scrcpy.StartSession(ctx, scrcpy.SessionConfig{
+		SessionID:      params.SessionID,
+		Serial:         params.Serial,
+		SDKInt:         params.SDKInt,
+		PhysicalWidth:  params.PhysicalWidth,
+		PhysicalHeight: params.PhysicalHeight,
+		Quality:        params.Quality,
+		ADB:            r.adb,
+		Deps:           r.deps,
+		Pipe:           params.Pipe,
+		OnExit:         params.OnExit,
+	})
+}
+
+func (r *Runtime) discoverInitialDevices(ctx context.Context) {
+	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	raw, err := r.adb.ListDevices(listCtx)
+	cancel()
+	if err != nil || len(raw) == 0 {
+		return
+	}
+
+	var wg sync.WaitGroup
+	var resMu sync.Mutex
+	discovered := make(map[string]protocol.DeviceSnapshot)
+
+	for serial, state := range raw {
+		if state != "device" {
+			continue
+		}
+		wg.Add(1)
+		go func(ser string) {
+			defer wg.Done()
+			iCtx, iCancel := context.WithTimeout(ctx, 4*time.Second)
+			defer iCancel()
+			snap, inspErr := r.adb.InspectDevice(iCtx, ser)
+			if inspErr != nil {
+				return
+			}
+			resMu.Lock()
+			discovered[ser] = r.enrichDeviceSnapshot(snap)
+			resMu.Unlock()
+		}(serial)
+	}
+	wg.Wait()
+
+	r.mu.Lock()
+	for k, v := range raw {
+		r.rawStates[k] = v
+	}
+	for ser, snap := range discovered {
+		r.devices[ser] = snap
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runtime) trackDevicesLoop(ctx context.Context) {
+	defer r.wg.Done()
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := r.adb.TrackDevices(ctx, func(raw map[string]string) {
+			r.handleDeviceMapUpdate(ctx, raw)
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			timer := time.NewTimer(r.trackRetryInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}
+}
+
+func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]string) {
+	var (
+		offlineSerials   []string
+		sessionsToStop   []ActiveSession
+		serialsToInspect []string
+	)
+
+	r.mu.Lock()
+	r.rawStates = make(map[string]string, len(raw))
+	for k, v := range raw {
+		r.rawStates[k] = v
+	}
+
+	for serial := range r.devices {
+		if raw[serial] != "device" {
+			delete(r.devices, serial)
+			offlineSerials = append(offlineSerials, serial)
+			for id, sess := range r.sessions {
+				if sess.Serial() == serial {
+					sessionsToStop = append(sessionsToStop, sess)
+					delete(r.sessions, id)
+				}
+			}
+		}
+	}
+
+	for serial, state := range raw {
+		if state != "device" {
+			continue
+		}
+		if _, alreadyOnline := r.devices[serial]; alreadyOnline {
+			continue
+		}
+		if r.inspecting[serial] {
+			continue
+		}
+		r.inspecting[serial] = true
+		serialsToInspect = append(serialsToInspect, serial)
+	}
+	r.mu.Unlock()
+
+	for _, sess := range sessionsToStop {
+		_ = sess.Stop()
+		_ = r.emitControl(ctx, protocol.CtrlSessionStopped, protocol.SessionStoppedPayload{
+			SessionID: sess.ID(),
+			Serial:    sess.Serial(),
+			ErrMsg:    "device disconnected",
+		})
+	}
+
+	for _, serial := range offlineSerials {
+		_ = r.emitControl(ctx, protocol.CtrlDeviceOffline, protocol.DeviceOfflinePayload{
+			AgentID: r.info.ID,
+			Serial:  serial,
+		})
+	}
+
+	for _, serial := range serialsToInspect {
+		r.wg.Add(1)
+		go r.inspectAndUpsertDevice(ctx, serial)
+	}
+}
+
+func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
+	defer r.wg.Done()
+	defer func() {
+		r.mu.Lock()
+		delete(r.inspecting, serial)
+		r.mu.Unlock()
+	}()
+
+	iCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	snap, err := r.adb.InspectDevice(iCtx, serial)
+	cancel()
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	snap = r.enrichDeviceSnapshot(snap)
+
+	r.mu.Lock()
+	if r.rawStates[serial] != "device" {
+		r.mu.Unlock()
+		return
+	}
+	r.devices[serial] = snap
+	r.mu.Unlock()
+
+	_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, snap)
+}
+
+func (r *Runtime) batteryRefreshLoop(ctx context.Context) {
+	defer r.wg.Done()
+	ticker := time.NewTicker(r.batteryRefreshInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.refreshOnlineBatteries(ctx)
+		}
+	}
+}
+
+func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
+	r.mu.Lock()
+	serials := make([]string, 0, len(r.devices))
+	for serial := range r.devices {
+		serials = append(serials, serial)
+	}
+	r.mu.Unlock()
+
+	for _, serial := range serials {
+		if ctx.Err() != nil {
+			return
+		}
+		level, err := r.adb.ReadBattery(ctx, serial)
+		if err != nil {
+			continue
+		}
+
+		var updated *protocol.DeviceSnapshot
+		r.mu.Lock()
+		if snap, ok := r.devices[serial]; ok {
+			snap.LastOnlineAt = time.Now().UnixMilli()
+			changed := snap.Battery != level
+			snap.Battery = level
+			r.devices[serial] = snap
+			if changed {
+				cp := snap
+				updated = &cp
+			}
+		}
+		r.mu.Unlock()
+
+		if updated != nil {
+			_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, *updated)
+		}
+	}
+}
+
+func (r *Runtime) heartbeatLoop(ctx context.Context) {
+	defer r.wg.Done()
+	ticker := time.NewTicker(r.heartbeatInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.mu.Lock()
+			r.info.LastSeenAt = time.Now().UnixMilli()
+			agentID := r.info.ID
+			r.mu.Unlock()
+
+			_ = r.emitControl(ctx, protocol.CtrlAgentHeartbeat, protocol.AgentHeartbeatPayload{
+				AgentID: agentID,
+			})
+		}
+	}
+}
+
+func (r *Runtime) sendRegister(ctx context.Context) error {
+	r.mu.Lock()
+	r.info.LastSeenAt = time.Now().UnixMilli()
+	info := r.info
+	devices := r.snapshotDevicesLocked()
+	r.mu.Unlock()
+
+	return r.emitControl(ctx, protocol.CtrlAgentRegister, protocol.AgentRegisterPayload{
+		Agent:   info,
+		Devices: devices,
+	})
+}
+
+func (r *Runtime) snapshotDevicesLocked() []protocol.DeviceSnapshot {
+	list := make([]protocol.DeviceSnapshot, 0, len(r.devices))
+	for _, snap := range r.devices {
+		list = append(list, snap)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Serial < list[j].Serial
+	})
+	return list
+}
+
+func (r *Runtime) enrichDeviceSnapshot(snap protocol.DeviceSnapshot) protocol.DeviceSnapshot {
+	snap.AgentID = r.info.ID
+	if strings.TrimSpace(snap.WorkspaceID) == "" {
+		snap.WorkspaceID = r.info.WorkspaceID
+	}
+	if snap.State == "" {
+		snap.State = protocol.DeviceStateIdle
+	}
+	snap.LastOnlineAt = time.Now().UnixMilli()
+	return snap
+}
+
+func (r *Runtime) emitControl(ctx context.Context, ctrlType protocol.ControlType, payload any) error {
+	env, err := protocol.NewControlEnvelope(ctrlType, "", time.Now().UnixMilli(), payload)
+	if err != nil {
+		return err
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, controlSendTimeout)
+	defer cancel()
+	return r.bridge.SendControl(sendCtx, env)
+}
+
+func failAck(err error) (protocol.ControlAckPayload, error) {
+	if err == nil {
+		return protocol.ControlAckPayload{OK: true}, nil
+	}
+	return protocol.ControlAckPayload{
+		OK:    false,
+		Error: err.Error(),
+	}, err
+}
+
+func sanitizeIdentifier(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		case r == '.' || r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-_")
+	if out == "" {
+		return "node"
+	}
+	return out
+}
