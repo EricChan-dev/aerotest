@@ -147,14 +147,44 @@ export function resolveClusterTargetWebUrl(remoteServerUrl: string): string {
       parsed.protocol = "https:";
     }
     const ctrlSuffix = "/api/v1/agent/control";
-    if (parsed.pathname.endsWith(ctrlSuffix)) {
-      parsed.pathname =
-        parsed.pathname.slice(0, -ctrlSuffix.length) || "/";
+    const cleanPathname = parsed.pathname.replace(/\/+$/, "");
+    if (cleanPathname.endsWith(ctrlSuffix)) {
+      parsed.pathname = cleanPathname.slice(0, -ctrlSuffix.length) || "/";
       return parsed.toString().replace(/\/$/, "");
     }
-    return trimmed;
+    return parsed.toString().replace(/\/$/, "");
   } catch {
     return trimmed;
+  }
+}
+
+export function isTrustedRendererUrl(
+  candidateUrl: string | null | undefined,
+  targetWebUrl: string
+): boolean {
+  const raw = typeof candidateUrl === "string" ? candidateUrl.trim() : "";
+  if (!raw) {
+    return false;
+  }
+  if (raw.startsWith("data:")) {
+    return true;
+  }
+  const target = targetWebUrl.trim();
+  if (!target) {
+    return false;
+  }
+  try {
+    const parsedCandidate = new URL(raw);
+    const parsedTarget = new URL(target);
+    if (
+      parsedCandidate.protocol !== "http:" &&
+      parsedCandidate.protocol !== "https:"
+    ) {
+      return false;
+    }
+    return parsedCandidate.origin === parsedTarget.origin;
+  } catch {
+    return false;
   }
 }
 
@@ -606,11 +636,12 @@ export class SidecarProcessManager extends EventEmitter {
       args = [
         "--server",
         cfg.remoteServerUrl,
-        "--token",
-        cfg.agentToken,
         "--name",
         cfg.nodeName,
       ];
+      extraEnv = {
+        AEROTEST_AGENT_TOKEN: cfg.agentToken,
+      };
       skipHealthCheck = true;
     }
 

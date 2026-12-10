@@ -17,6 +17,7 @@ import {
   type SidecarLogEntry,
   SidecarProcessManager,
   type SidecarStatus,
+  isTrustedRendererUrl,
 } from "./sidecar/processManager";
 import { createTrayIconDataUrl } from "./trayIcon";
 
@@ -277,7 +278,7 @@ function createMainWindow(): BrowserWindow {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -289,6 +290,17 @@ function createMainWindow(): BrowserWindow {
     if (pendingOpenHostModal && !win.isDestroyed()) {
       pendingOpenHostModal = false;
       win.webContents.send("desktop:open-host-modal");
+    }
+  });
+
+  win.webContents.on("will-navigate", (event, url) => {
+    const targetWebUrl = sidecar?.getStatus().targetWebUrl ?? "";
+    if (isTrustedRendererUrl(url, targetWebUrl)) {
+      return;
+    }
+    event.preventDefault();
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      void shell.openExternal(url);
     }
   });
 
@@ -317,14 +329,36 @@ function createMainWindow(): BrowserWindow {
 }
 
 function registerIpcHandlers(manager: SidecarProcessManager): void {
-  ipcMain.handle("desktop:get-status", () => manager.getStatus());
-  ipcMain.handle("desktop:get-config", () => manager.getConfig());
-  ipcMain.handle("desktop:get-logs", () => manager.getLogs());
-  ipcMain.handle("desktop:clear-logs", () => {
+  const assertTrustedIpcSender = (
+    event: Electron.IpcMainInvokeEvent
+  ): void => {
+    const senderUrl = event.senderFrame?.url;
+    if (!isTrustedRendererUrl(senderUrl, manager.getStatus().targetWebUrl)) {
+      throw new Error(
+        `Blocked desktop IPC invocation from untrusted frame URL: ${senderUrl || "<empty>"}`
+      );
+    }
+  };
+
+  ipcMain.handle("desktop:get-status", (event) => {
+    assertTrustedIpcSender(event);
+    return manager.getStatus();
+  });
+  ipcMain.handle("desktop:get-config", (event) => {
+    assertTrustedIpcSender(event);
+    return manager.getConfig();
+  });
+  ipcMain.handle("desktop:get-logs", (event) => {
+    assertTrustedIpcSender(event);
+    return manager.getLogs();
+  });
+  ipcMain.handle("desktop:clear-logs", (event) => {
+    assertTrustedIpcSender(event);
     manager.clearLogs();
   });
 
-  ipcMain.handle("desktop:restart-sidecar", async () => {
+  ipcMain.handle("desktop:restart-sidecar", async (event) => {
+    assertTrustedIpcSender(event);
     try {
       const nextStatus = await manager.restart();
       await navigateWindowToSidecarTarget(nextStatus);
@@ -337,7 +371,8 @@ function registerIpcHandlers(manager: SidecarProcessManager): void {
 
   ipcMain.handle(
     "desktop:update-config-and-restart",
-    async (_event, partial: Partial<DesktopConfig>) => {
+    async (event, partial: Partial<DesktopConfig>) => {
+      assertTrustedIpcSender(event);
       const prevUrl = manager.getStatus().targetWebUrl;
       try {
         const nextStatus = await manager.updateConfigAndRestart(partial);

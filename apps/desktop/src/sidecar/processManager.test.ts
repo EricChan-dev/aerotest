@@ -10,6 +10,8 @@ import {
   type SidecarLogEntry,
   SidecarProcessManager,
   type SidecarStatus,
+  isTrustedRendererUrl,
+  resolveClusterTargetWebUrl,
 } from "./processManager";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
@@ -278,4 +280,113 @@ describe("SidecarProcessManager", () => {
     const inflated = zlib.inflateSync(buf.subarray(41, 41 + idatLen));
     expect(inflated.length).toBe(16 * (1 + 16 * 4));
   });
+
+  it("normalizes bare ws/wss cluster URLs and strips trailing slashes on /api/v1/agent/control", () => {
+    expect(resolveClusterTargetWebUrl("ws://192.168.10.50:8080")).toBe(
+      "http://192.168.10.50:8080"
+    );
+    expect(resolveClusterTargetWebUrl("ws://192.168.10.50:8080/")).toBe(
+      "http://192.168.10.50:8080"
+    );
+    expect(
+      resolveClusterTargetWebUrl("wss://host/api/v1/agent/control/")
+    ).toBe("https://host");
+    expect(
+      resolveClusterTargetWebUrl("wss://host/sub/api/v1/agent/control/")
+    ).toBe("https://host/sub");
+    expect(resolveClusterTargetWebUrl("http://192.168.10.50:8080/")).toBe(
+      "http://192.168.10.50:8080"
+    );
+  });
+
+  it("validates renderer navigation and IPC sender origins against data: and targetWebUrl", () => {
+    expect(
+      isTrustedRendererUrl(
+        "data:text/html;charset=utf-8,%3Ch1%3EOffline%3C%2Fh1%3E",
+        "http://127.0.0.1:18080"
+      )
+    ).toBe(true);
+    expect(
+      isTrustedRendererUrl(
+        "http://127.0.0.1:18080/#/remote/serial1",
+        "http://127.0.0.1:18080"
+      )
+    ).toBe(true);
+    expect(
+      isTrustedRendererUrl(
+        "http://127.0.0.1:9999/evil",
+        "http://127.0.0.1:18080"
+      )
+    ).toBe(false);
+    expect(
+      isTrustedRendererUrl(
+        "https://attacker.example.com",
+        "http://127.0.0.1:18080"
+      )
+    ).toBe(false);
+    expect(isTrustedRendererUrl("", "http://127.0.0.1:18080")).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "passes AEROTEST_AGENT_TOKEN via child env in cluster_agent mode without leaking token to CLI args or sidecar.log",
+    async () => {
+      const fakeBinDir = makeTempDir("aerotest-fake-bin-");
+      const userDataDir = makeTempDir("aerotest-cluster-env-");
+      const fakeAgentPath = path.join(fakeBinDir, "aerotest-agent");
+      const secretToken = "tok_top_secret_never_leak_9981";
+
+      fs.writeFileSync(
+        fakeAgentPath,
+        `#!/bin/sh
+if [ "$AEROTEST_AGENT_TOKEN" = "${secretToken}" ]; then
+  echo "HAS_ENV_TOKEN=true"
+else
+  echo "HAS_ENV_TOKEN=false"
+fi
+echo "ARGC=$#"
+sleep 10
+`,
+        { mode: 0o755 }
+      );
+
+      const mgr = new SidecarProcessManager({
+        binDir: fakeBinDir,
+        userDataDir,
+        clusterSettleMs: 80,
+      });
+      activeManagers.push(mgr);
+
+      mgr.saveConfig({
+        mode: "cluster_agent",
+        remoteServerUrl: "ws://192.168.10.50:8080",
+        agentToken: secretToken,
+        nodeName: "Mac-QA-01",
+      });
+
+      const tokenLogSeen = new Promise<void>((resolve) => {
+        mgr.on("log", (entry) => {
+          if (entry.text.startsWith("HAS_ENV_TOKEN=")) {
+            resolve();
+          }
+        });
+      });
+
+      const status = await mgr.start();
+      expect(status.state).toBe("running");
+      expect(status.targetWebUrl).toBe("http://192.168.10.50:8080");
+
+      await tokenLogSeen;
+      const logsText = mgr
+        .getLogs()
+        .map((l) => l.text)
+        .join("\n");
+      expect(logsText).toContain("HAS_ENV_TOKEN=true");
+      expect(logsText).not.toContain(secretToken);
+      expect(logsText).not.toContain("--token");
+
+      const diskLog = fs.readFileSync(status.logFilePath, "utf8");
+      expect(diskLog).not.toContain(secretToken);
+      expect(diskLog).not.toContain("--token");
+    }
+  );
 });

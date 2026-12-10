@@ -598,6 +598,7 @@ func (s *Server) handleReleaseSession(w http.ResponseWriter, r *http.Request) {
 
 	if released {
 		s.relay.CloseSession(sessRec.SessionID)
+		s.relay.EvictDeviceRawStreams(sessRec.Serial, "")
 		s.stopAgentSession(ctrlSender, sessRec.SessionID, "released_by_user")
 	}
 
