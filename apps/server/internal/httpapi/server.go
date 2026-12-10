@@ -1,0 +1,1159 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
+	"github.com/EricChan-dev/aerotest/packages/protocol"
+	"github.com/coder/websocket"
+)
+
+const (
+	DefaultVersion          = "0.1.0"
+	DefaultWSPingInterval   = 20 * time.Second
+	DefaultAgentAckTimeout  = 8 * time.Second
+	DefaultAgentStopTimeout = 3 * time.Second
+	maxJSONBodyBytes        = 1 << 20  // 1 MiB
+	maxAgentControlWSBytes  = 16 << 20 // 16 MiB
+)
+
+// Config configures the HTTP REST, WebSocket, and optional static SPA Server.
+type Config struct {
+	Version         string
+	Auth            auth.AuthProvider
+	Hub             *hub.Hub
+	Relay           *relay.Manager
+	WebFS           fs.FS
+	WSPingInterval  time.Duration
+	AgentAckTimeout time.Duration
+	Logger          *slog.Logger
+}
+
+// Server implements http.Handler for AeroTest's 14 REST/WebSocket endpoints and optional embedded SPA assets.
+type Server struct {
+	version         string
+	auth            auth.AuthProvider
+	hub             *hub.Hub
+	relay           *relay.Manager
+	wsPingInterval  time.Duration
+	agentAckTimeout time.Duration
+	logger          *slog.Logger
+
+	apiMux *http.ServeMux
+
+	webMu sync.RWMutex
+	webFS fs.FS
+}
+
+// NewServer constructs and wires a new HTTP/WebSocket API Server.
+func NewServer(cfg Config) (*Server, error) {
+	if cfg.Auth == nil {
+		return nil, errors.New("httpapi: Config.Auth must not be nil")
+	}
+	if cfg.Hub == nil {
+		return nil, errors.New("httpapi: Config.Hub must not be nil")
+	}
+	if cfg.Relay == nil {
+		return nil, errors.New("httpapi: Config.Relay must not be nil")
+	}
+
+	ver := strings.TrimSpace(cfg.Version)
+	if ver == "" {
+		ver = DefaultVersion
+	}
+	pingInterval := cfg.WSPingInterval
+	if pingInterval <= 0 {
+		pingInterval = DefaultWSPingInterval
+	}
+	ackTimeout := cfg.AgentAckTimeout
+	if ackTimeout <= 0 {
+		ackTimeout = DefaultAgentAckTimeout
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	s := &Server{
+		version:         ver,
+		auth:            cfg.Auth,
+		hub:             cfg.Hub,
+		relay:           cfg.Relay,
+		wsPingInterval:  pingInterval,
+		agentAckTimeout: ackTimeout,
+		logger:          logger,
+		apiMux:          http.NewServeMux(),
+		webFS:           cfg.WebFS,
+	}
+
+	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
+	s.registerRoutes()
+	return s, nil
+}
+
+// SetWebFS mounts or replaces the static SPA filesystem (ready for M1-C `go:embed` web assets).
+func (s *Server) SetWebFS(webFS fs.FS) {
+	s.webMu.Lock()
+	s.webFS = webFS
+	s.webMu.Unlock()
+}
+
+func (s *Server) registerRoutes() {
+	// Public health & authentication endpoints
+	s.apiMux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.apiMux.HandleFunc("GET /api/v1/auth/mode", s.handleAuthMode)
+	s.apiMux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
+	s.apiMux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	s.apiMux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
+	s.apiMux.HandleFunc("POST /api/v1/auth/ws-ticket", s.handleAuthWSTicket)
+
+	// Device inventory & alias management
+	s.apiMux.HandleFunc("GET /api/v1/devices", s.handleListDevices)
+	s.apiMux.HandleFunc("PATCH /api/v1/devices/{serial}", s.handleUpdateDeviceAlias)
+
+	// Exclusive session lease lifecycle
+	s.apiMux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
+	s.apiMux.HandleFunc("DELETE /api/v1/sessions/{sessionId}", s.handleReleaseSession)
+	s.apiMux.HandleFunc("POST /api/v1/sessions/{sessionId}/release", s.handleReleaseSession)
+
+	// Frontend WebSockets
+	s.apiMux.HandleFunc("GET /api/v1/events", s.handleEventsWS)
+	s.apiMux.HandleFunc("GET /api/v1/sessions/{sessionId}/stream", s.handleViewerStreamWS)
+
+	// Distributed Agent WebSockets
+	s.apiMux.HandleFunc("GET /api/v1/agent/control", s.handleAgentControlWS)
+	s.apiMux.HandleFunc("GET /api/v1/agent/stream/{sessionId}", s.handleAgentStreamWS)
+}
+
+// ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+		s.apiMux.ServeHTTP(w, r)
+		return
+	}
+	s.serveSPA(w, r)
+}
+
+func (s *Server) handleLeaseEvicted(ev hub.EvictedLease) {
+	s.relay.CloseSession(ev.Session.SessionID)
+	if ev.SendControl == nil {
+		return
+	}
+	if ev.Reason == "takeover" {
+		// Stop the superseded Scrcpy session synchronously before starting the replacement session on the same device.
+		s.stopAgentSession(ev.SendControl, ev.Session.SessionID, ev.Reason)
+		return
+	}
+	go s.stopAgentSession(ev.SendControl, ev.Session.SessionID, ev.Reason)
+}
+
+func (s *Server) stopAgentSession(sendCtrl hub.ControlSender, sessionID, reason string) {
+	if sendCtrl == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	reqID, _ := randomHexID("req_", 8)
+	stopEnv, err := protocol.NewControlEnvelope(
+		protocol.CtrlSessionStop,
+		reqID,
+		time.Now().UnixMilli(),
+		protocol.SessionStopPayload{
+			SessionID: sessionID,
+			Reason:    reason,
+		},
+	)
+	if err != nil {
+		return
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), DefaultAgentStopTimeout)
+	defer cancel()
+	_, _ = sendCtrl(stopCtx, stopEnv)
+}
+
+// --- REST Endpoints ---
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"version": s.version,
+		"mode":    string(s.auth.Mode()),
+	})
+}
+
+func (s *Server) handleAuthMode(w http.ResponseWriter, r *http.Request) {
+	status, err := s.auth.AuthModeStatus(r.Context(), r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to query auth mode")
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+type credentialsRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	status, err := s.auth.AuthModeStatus(r.Context(), r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to inspect setup state")
+		return
+	}
+	if !status.SetupRequired {
+		writeError(w, http.StatusConflict, "initial admin setup is not required or already completed")
+		return
+	}
+
+	var req credentialsRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	principal, err := s.auth.SetupAdmin(r.Context(), req.Username, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrSetupAlreadyCompleted):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to create admin user")
+		}
+		return
+	}
+
+	token, err := s.auth.IssueToken(principal)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue session token")
+		return
+	}
+	http.SetCookie(w, s.auth.BuildSessionCookie(r, token))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": token,
+		"user":  principal,
+	})
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	var req credentialsRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	token, principal, err := s.auth.Login(r.Context(), req.Username, req.Password)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrInvalidInput) {
+			writeError(w, http.StatusUnauthorized, "invalid username or password")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "login failed")
+		return
+	}
+
+	http.SetCookie(w, s.auth.BuildSessionCookie(r, token))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": token,
+		"user":  principal,
+	})
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, s.auth.ClearSessionCookie(r))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAuthWSTicket(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	ticket, err := s.auth.IssueWSTicket(principal)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue websocket ticket")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ticket": ticket,
+	})
+}
+
+func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	devices := s.hub.ListDevices(principal.WorkspaceID)
+	if devices == nil {
+		devices = []protocol.DeviceSnapshot{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"devices": devices,
+	})
+}
+
+type updateAliasRequest struct {
+	Alias string `json:"alias"`
+}
+
+func (s *Server) handleUpdateDeviceAlias(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	serial := strings.TrimSpace(r.PathValue("serial"))
+	if serial == "" {
+		writeError(w, http.StatusBadRequest, "device serial is required")
+		return
+	}
+
+	var req updateAliasRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	snap, err := s.hub.UpdateDeviceAlias(r.Context(), principal.WorkspaceID, serial, req.Alias)
+	if err != nil {
+		if errors.Is(err, hub.ErrDeviceNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update device alias")
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+type createSessionRequest struct {
+	Serial        string                     `json:"serial"`
+	QualityPreset protocol.QualityPresetName `json:"qualityPreset"`
+	Takeover      bool                       `json:"takeover"`
+}
+
+func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+
+	var req createSessionRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Serial = strings.TrimSpace(req.Serial)
+	if req.Serial == "" {
+		writeError(w, http.StatusBadRequest, "serial must not be empty")
+		return
+	}
+
+	preset := protocol.QualityPresetName(strings.ToLower(strings.TrimSpace(string(req.QualityPreset))))
+	switch preset {
+	case "":
+		preset = protocol.QualityHD
+	case protocol.QualityFluent, protocol.QualityHD, protocol.QualityOriginal:
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported qualityPreset %q", req.QualityPreset))
+		return
+	}
+
+	ctx := auth.ContextWithPrincipal(r.Context(), principal)
+	sessRec, ctrlSender, err := s.hub.AcquireLease(ctx, hub.AcquireLeaseReq{
+		WorkspaceID:   principal.WorkspaceID,
+		Serial:        req.Serial,
+		OwnerUserID:   principal.UserID,
+		OwnerName:     principal.Username,
+		OwnerRole:     principal.Role,
+		QualityPreset: preset,
+		Takeover:      req.Takeover,
+	})
+	if err != nil {
+		var busyErr *hub.DeviceBusyError
+		if errors.As(err, &busyErr) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":       busyErr.Error(),
+				"code":        "DEVICE_BUSY",
+				"serial":      busyErr.Serial,
+				"ownerUserId": busyErr.OwnerUserID,
+				"ownerName":   busyErr.OwnerName,
+			})
+			return
+		}
+		if errors.Is(err, hub.ErrDeviceNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		if errors.Is(err, hub.ErrDeviceOffline) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "device is offline",
+				"code":  "DEVICE_OFFLINE",
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// Pre-create the RelaySession BEFORE dispatching session.start so the Agent's immediate
+	// OpenSessionStream (/api/v1/agent/stream/{sessionId} or LocalMemoryBridge) binds cleanly.
+	_ = s.relay.GetOrCreateSession(sessRec.SessionID)
+
+	reqID, _ := randomHexID("req_", 8)
+	startEnv, err := protocol.NewControlEnvelope(
+		protocol.CtrlSessionStart,
+		reqID,
+		time.Now().UnixMilli(),
+		protocol.SessionStartPayload{
+			SessionID: sessRec.SessionID,
+			Serial:    sessRec.Serial,
+			MaxSize:   sessRec.Quality.MaxSize,
+			BitRate:   sessRec.Quality.BitRate,
+			MaxFPS:    sessRec.Quality.MaxFPS,
+		},
+	)
+	if err != nil {
+		s.relay.CloseSession(sessRec.SessionID)
+		s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
+		writeError(w, http.StatusInternalServerError, "failed to encode session.start envelope")
+		return
+	}
+
+	startCtx, cancel := context.WithTimeout(r.Context(), s.agentAckTimeout)
+	ack, sendErr := ctrlSender(startCtx, startEnv)
+	cancel()
+
+	if sendErr != nil || !ack.OK {
+		s.relay.CloseSession(sessRec.SessionID)
+		s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
+		go s.stopAgentSession(ctrlSender, sessRec.SessionID, "rollback_failed_start")
+
+		errDetail := strings.TrimSpace(ack.Error)
+		if errDetail == "" && sendErr != nil {
+			errDetail = sendErr.Error()
+		}
+		if errDetail == "" {
+			errDetail = "agent failed to start remote session"
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error": "failed to start device stream on agent: " + errDetail,
+			"code":  "AGENT_START_FAILED",
+		})
+		return
+	}
+
+	devSnap, _ := s.hub.GetDevice(principal.WorkspaceID, sessRec.Serial)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"sessionId":     sessRec.SessionID,
+		"leaseId":       sessRec.LeaseID,
+		"device":        devSnap,
+		"quality":       sessRec.Quality,
+		"qualityPreset": sessRec.QualityPreset,
+	})
+}
+
+func (s *Server) handleReleaseSession(w http.ResponseWriter, r *http.Request) {
+	principal, err := s.auth.AuthenticateRequest(r)
+	if err != nil && r.Method == http.MethodPost && r.URL != nil {
+		// Support navigator.sendBeacon("/api/v1/sessions/{id}/release?ticket=...") fallback
+		if ticket := strings.TrimSpace(r.URL.Query().Get("ticket")); ticket != "" {
+			principal, err = s.auth.ConsumeWSTicket(ticket)
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	sessionID := strings.TrimSpace(r.PathValue("sessionId"))
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "sessionId is required")
+		return
+	}
+
+	released, sessRec, ctrlSender, err := s.hub.ReleaseSessionByUser(sessionID, principal)
+	if err != nil {
+		switch {
+		case errors.Is(err, hub.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden: session is owned by another user")
+		case errors.Is(err, hub.ErrSessionNotFound):
+			writeError(w, http.StatusNotFound, "session not found")
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+
+	if released {
+		s.relay.CloseSession(sessRec.SessionID)
+		s.stopAgentSession(ctrlSender, sessRec.SessionID, "released_by_user")
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"released": released,
+	})
+}
+
+// --- Frontend WebSockets (/api/v1/events & /api/v1/sessions/{sessionId}/stream) ---
+
+type snapshotWireEvent struct {
+	Type      hub.HubEventType          `json:"type"`
+	Timestamp int64                     `json:"ts"`
+	Devices   []protocol.DeviceSnapshot `json:"devices"`
+}
+
+func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.authenticateViewerWS(w, r)
+	if !ok {
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+
+	// Subscribe BEFORE snapshotting devices so zero intermediate events can be lost.
+	evCh, unsub := s.hub.SubscribeEvents()
+	defer unsub()
+
+	wsCtx, wsCancel := context.WithCancel(r.Context())
+	defer wsCancel()
+
+	// Drain incoming frames so coder/websocket processes Pong frames and detects client closure promptly.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer wsCancel()
+		for {
+			if _, _, rErr := conn.Read(wsCtx); rErr != nil {
+				return
+			}
+		}
+	}()
+	defer wg.Wait()
+
+	initDevs := s.hub.ListDevices(principal.WorkspaceID)
+	if initDevs == nil {
+		initDevs = []protocol.DeviceSnapshot{}
+	}
+	if err := writeWSJSON(wsCtx, conn, snapshotWireEvent{
+		Type:      hub.EventDevicesSnapshot,
+		Timestamp: time.Now().UnixMilli(),
+		Devices:   initDevs,
+	}); err != nil {
+		return
+	}
+
+	ticker := time.NewTicker(s.wsPingInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-wsCtx.Done():
+			return
+
+		case <-ticker.C:
+			if err := pingWS(wsCtx, conn, s.wsPingInterval); err != nil {
+				return
+			}
+
+		case ev := <-evCh:
+			if ev.Type == hub.EventDevicesSnapshot {
+				devs := filterWorkspaceDevices(ev.Devices, principal.WorkspaceID)
+				if err := writeWSJSON(wsCtx, conn, snapshotWireEvent{
+					Type:      hub.EventDevicesSnapshot,
+					Timestamp: ev.Timestamp,
+					Devices:   devs,
+				}); err != nil {
+					return
+				}
+				continue
+			}
+
+			if ev.Device != nil && principal.WorkspaceID != "" && ev.Device.WorkspaceID != "" && ev.Device.WorkspaceID != principal.WorkspaceID {
+				continue
+			}
+			if err := writeWSJSON(wsCtx, conn, ev); err != nil {
+				return
+			}
+		}
+	}
+}
+
+type viewerTrackingPipe struct {
+	protocol.StreamPipe
+	hub       *hub.Hub
+	sessionID string
+	lastTouch atomic.Int64
+}
+
+func (p *viewerTrackingPipe) touchThrottled() {
+	now := time.Now().UnixMilli()
+	prev := p.lastTouch.Load()
+	if now-prev >= 1000 && p.lastTouch.CompareAndSwap(prev, now) {
+		p.hub.TouchLease(p.sessionID)
+	}
+}
+
+func (p *viewerTrackingPipe) SendBinaryFrame(ctx context.Context, frame []byte) error {
+	if err := p.StreamPipe.SendBinaryFrame(ctx, frame); err != nil {
+		return err
+	}
+	p.touchThrottled()
+	return nil
+}
+
+func (p *viewerTrackingPipe) RecvBinaryFrame(ctx context.Context) ([]byte, error) {
+	raw, err := p.StreamPipe.RecvBinaryFrame(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.touchThrottled()
+	return raw, nil
+}
+
+func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.authenticateViewerWS(w, r)
+	if !ok {
+		return
+	}
+
+	sessionID := strings.TrimSpace(r.PathValue("sessionId"))
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "sessionId is required")
+		return
+	}
+
+	sessRec, exists := s.hub.GetSession(sessionID)
+	if !exists {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+
+	isOwner := principal.UserID != "" && principal.UserID == sessRec.OwnerUserID
+	isAdmin := strings.EqualFold(strings.TrimSpace(principal.Role), "admin")
+	if !isOwner && !isAdmin {
+		writeError(w, http.StatusForbidden, "forbidden: session belongs to another user")
+		return
+	}
+
+	relaySess, exists := s.relay.GetSession(sessionID)
+	if !exists {
+		writeError(w, http.StatusNotFound, "relay stream not found")
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+
+	wsPipe := relay.NewWSStreamPipe(sessionID, conn, s.wsPingInterval)
+	trackedPipe := &viewerTrackingPipe{
+		StreamPipe: wsPipe,
+		hub:        s.hub,
+		sessionID:  sessionID,
+	}
+	trackedPipe.lastTouch.Store(time.Now().UnixMilli())
+
+	s.hub.SetViewerAttached(sessionID, true)
+	s.hub.TouchLease(sessionID)
+
+	_ = relaySess.AttachViewer(r.Context(), trackedPipe)
+	_ = trackedPipe.Close()
+
+	// Automatically release the exclusive lease via CAS and stop Scrcpy on the Agent when the viewer WS disconnects
+	// so closing a browser tab frees the device in < 1s without risking unlocking any newer takeover lease.
+	released, _ := s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
+	if released {
+		s.relay.CloseSession(sessionID)
+		if ctrlSender, agOK := s.hub.AgentControlSender(sessRec.AgentID); agOK {
+			s.stopAgentSession(ctrlSender, sessionID, "viewer_ws_closed")
+		}
+	}
+}
+
+// --- Distributed Agent WebSockets (/api/v1/agent/control & /api/v1/agent/stream/{sessionId}) ---
+
+type agentControlSession struct {
+	conn       *websocket.Conn
+	ackTimeout time.Duration
+	ctx        context.Context
+	cancel     context.CancelFunc
+	doneCh     chan struct{}
+	closeOnce  sync.Once
+	writeMu    sync.Mutex
+
+	pendingMu sync.Mutex
+	pending   map[string]chan protocol.ControlAckPayload
+}
+
+func newAgentControlSession(parentCtx context.Context, conn *websocket.Conn, ackTimeout time.Duration) *agentControlSession {
+	ctx, cancel := context.WithCancel(parentCtx)
+	return &agentControlSession{
+		conn:       conn,
+		ackTimeout: ackTimeout,
+		ctx:        ctx,
+		cancel:     cancel,
+		doneCh:     make(chan struct{}),
+		pending:    make(map[string]chan protocol.ControlAckPayload),
+	}
+}
+
+func (a *agentControlSession) close() {
+	a.closeOnce.Do(func() {
+		a.cancel()
+		close(a.doneCh)
+		_ = a.conn.Close(websocket.StatusNormalClosure, "")
+	})
+}
+
+func (a *agentControlSession) sendControl(ctx context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+	if strings.TrimSpace(env.ReqID) == "" {
+		id, err := randomHexID("req_", 8)
+		if err != nil {
+			return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+		}
+		env.ReqID = id
+	}
+
+	ackCh := make(chan protocol.ControlAckPayload, 1)
+	a.pendingMu.Lock()
+	select {
+	case <-a.doneCh:
+		a.pendingMu.Unlock()
+		err := errors.New("httpapi: agent control websocket closed")
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	default:
+		a.pending[env.ReqID] = ackCh
+	}
+	a.pendingMu.Unlock()
+
+	defer func() {
+		a.pendingMu.Lock()
+		delete(a.pending, env.ReqID)
+		a.pendingMu.Unlock()
+	}()
+
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	}
+
+	waitCtx := ctx
+	var waitCancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		waitCtx, waitCancel = context.WithTimeout(ctx, a.ackTimeout)
+		defer waitCancel()
+	}
+
+	a.writeMu.Lock()
+	writeErr := a.conn.Write(waitCtx, websocket.MessageText, raw)
+	a.writeMu.Unlock()
+	if writeErr != nil {
+		return protocol.ControlAckPayload{OK: false, Error: writeErr.Error()}, writeErr
+	}
+
+	select {
+	case ack := <-ackCh:
+		return ack, nil
+	case <-a.doneCh:
+		err := errors.New("httpapi: agent control websocket disconnected while awaiting ack")
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	case <-waitCtx.Done():
+		err := fmt.Errorf("httpapi: agent control ack timed out: %w", waitCtx.Err())
+		return protocol.ControlAckPayload{OK: false, Error: err.Error()}, err
+	}
+}
+
+func (a *agentControlSession) deliverAck(env protocol.ControlEnvelope) {
+	if strings.TrimSpace(env.ReqID) == "" {
+		return
+	}
+	pl, err := protocol.DecodeControlPayload[protocol.ControlAckPayload](env)
+	if err != nil {
+		pl = protocol.ControlAckPayload{OK: false, Error: err.Error()}
+	}
+	a.pendingMu.Lock()
+	ch, ok := a.pending[env.ReqID]
+	a.pendingMu.Unlock()
+	if ok {
+		select {
+		case ch <- pl:
+		default:
+		}
+	}
+}
+
+func (s *Server) handleAgentControlWS(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAgentToken(w, r) {
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(maxAgentControlWSBytes)
+
+	ac := newAgentControlSession(r.Context(), conn, s.agentAckTimeout)
+
+	var (
+		registeredAgentID string
+		registeredConnGen uint64
+		pingWG            sync.WaitGroup
+	)
+
+	pingWG.Add(1)
+	go func() {
+		defer pingWG.Done()
+		ticker := time.NewTicker(s.wsPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ac.ctx.Done():
+				return
+			case <-ticker.C:
+				if err := pingWS(ac.ctx, conn, s.wsPingInterval); err != nil {
+					ac.close()
+					return
+				}
+			}
+		}
+	}()
+
+	defer func() {
+		ac.close()
+		pingWG.Wait()
+		if registeredAgentID != "" && registeredConnGen != 0 {
+			s.hub.UnregisterAgent(context.Background(), registeredAgentID, registeredConnGen)
+		}
+	}()
+
+	for {
+		_, data, readErr := conn.Read(ac.ctx)
+		if readErr != nil {
+			return
+		}
+
+		var env protocol.ControlEnvelope
+		if err := json.Unmarshal(data, &env); err != nil {
+			continue
+		}
+
+		switch env.Type {
+		case protocol.CtrlAck:
+			ac.deliverAck(env)
+
+		case protocol.CtrlAgentRegister:
+			pl, err := protocol.DecodeControlPayload[protocol.AgentRegisterPayload](env)
+			if err != nil {
+				continue
+			}
+			gen, err := s.hub.RegisterAgent(ac.ctx, pl.Agent, pl.Devices, ac.sendControl)
+			if err != nil {
+				continue
+			}
+			if registeredAgentID != "" && registeredAgentID != pl.Agent.ID && registeredConnGen != 0 {
+				s.hub.UnregisterAgent(context.Background(), registeredAgentID, registeredConnGen)
+			}
+			registeredAgentID = strings.TrimSpace(pl.Agent.ID)
+			registeredConnGen = gen
+
+		case protocol.CtrlAgentHeartbeat:
+			pl, err := protocol.DecodeControlPayload[protocol.AgentHeartbeatPayload](env)
+			if err != nil {
+				continue
+			}
+			id := strings.TrimSpace(pl.AgentID)
+			if id == "" {
+				id = registeredAgentID
+			}
+			s.hub.HeartbeatAgent(ac.ctx, id)
+
+		case protocol.CtrlDeviceUpsert:
+			snap, err := protocol.DecodeControlPayload[protocol.DeviceSnapshot](env)
+			if err != nil {
+				continue
+			}
+			id := strings.TrimSpace(snap.AgentID)
+			if id == "" {
+				id = registeredAgentID
+			}
+			_, _ = s.hub.UpsertDevice(ac.ctx, id, snap)
+
+		case protocol.CtrlDeviceOffline:
+			pl, err := protocol.DecodeControlPayload[protocol.DeviceOfflinePayload](env)
+			if err != nil {
+				continue
+			}
+			id := strings.TrimSpace(pl.AgentID)
+			if id == "" {
+				id = registeredAgentID
+			}
+			s.hub.MarkDeviceOffline(ac.ctx, id, pl.Serial)
+
+		case protocol.CtrlSessionStopped:
+			pl, err := protocol.DecodeControlPayload[protocol.SessionStoppedPayload](env)
+			if err != nil {
+				continue
+			}
+			s.hub.HandleAgentSessionStopped(pl.SessionID, pl.Serial, pl.ErrMsg)
+			s.relay.CloseSession(pl.SessionID)
+		}
+	}
+}
+
+func (s *Server) handleAgentStreamWS(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAgentToken(w, r) {
+		return
+	}
+
+	sessionID := strings.TrimSpace(r.PathValue("sessionId"))
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "sessionId is required")
+		return
+	}
+
+	_, relayExists := s.relay.GetSession(sessionID)
+	_, hubExists := s.hub.GetSession(sessionID)
+	if !relayExists && !hubExists {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	pipe := relay.NewWSStreamPipe(sessionID, conn, s.wsPingInterval)
+	defer pipe.Close()
+
+	_ = s.relay.ServeAgentStream(r.Context(), sessionID, pipe)
+}
+
+// --- Static SPA Handler ---
+
+func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
+	s.webMu.RLock()
+	webFS := s.webFS
+	s.webMu.RUnlock()
+
+	if webFS == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	cleanRel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if cleanRel != "" {
+		if info, err := fs.Stat(webFS, cleanRel); err == nil && !info.IsDir() {
+			http.FileServerFS(webFS).ServeHTTP(w, r)
+			return
+		}
+	}
+
+	indexBytes, err := fs.ReadFile(webFS, "index.html")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(indexBytes))
+}
+
+// --- Auth, WebSocket & JSON Helpers ---
+
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	principal, err := s.auth.AuthenticateRequest(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return auth.Principal{}, false
+	}
+	return principal, true
+}
+
+func (s *Server) requireAgentToken(w http.ResponseWriter, r *http.Request) bool {
+	tok, ok := bearerTokenFromHeader(r)
+	if !ok || !s.auth.VerifyAgentToken(tok) {
+		writeError(w, http.StatusUnauthorized, "invalid agent bearer token")
+		return false
+	}
+	return true
+}
+
+func (s *Server) authenticateViewerWS(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	hasTicket := r.URL != nil && strings.TrimSpace(r.URL.Query().Get("ticket")) != ""
+	_, hasBearer := bearerTokenFromHeader(r)
+
+	// Enforce same-origin / loopback Origin check BEFORE authenticating when relying purely on ambient cookies
+	// in server mode to prevent Cross-Site WebSocket Hijacking (CSWSH).
+	if s.auth.Mode() == auth.ModeServer && !hasTicket && !hasBearer {
+		if !isSameOrLoopbackOrigin(r) {
+			writeError(w, http.StatusForbidden, "cross-origin cookie websocket upgrade forbidden; use /api/v1/auth/ws-ticket")
+			return auth.Principal{}, false
+		}
+	}
+
+	principal, err := s.auth.AuthenticateWSRequest(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return auth.Principal{}, false
+	}
+	return principal, true
+}
+
+func isSameOrLoopbackOrigin(r *http.Request) bool {
+	origins := r.Header["Origin"]
+	if len(origins) == 0 {
+		return true
+	}
+	reqHost := extractHostname(r.Host)
+	for _, rawOrigin := range origins {
+		u, err := url.Parse(strings.TrimSpace(rawOrigin))
+		if err != nil || u.Host == "" {
+			return false
+		}
+		originHost := u.Hostname()
+		if strings.EqualFold(originHost, reqHost) {
+			continue
+		}
+		if isLoopbackHost(originHost) && isLoopbackHost(reqHost) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func extractHostname(hostPort string) string {
+	trimmed := strings.TrimSpace(hostPort)
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(trimmed, "[]")
+}
+
+func isLoopbackHost(h string) bool {
+	h = strings.TrimSpace(h)
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func bearerTokenFromHeader(r *http.Request) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	hdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(hdr) <= 7 || !strings.EqualFold(hdr[:7], "Bearer ") {
+		return "", false
+	}
+	tok := strings.TrimSpace(hdr[7:])
+	return tok, tok != ""
+}
+
+func filterWorkspaceDevices(devs []protocol.DeviceSnapshot, workspaceID string) []protocol.DeviceSnapshot {
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		if devs == nil {
+			return []protocol.DeviceSnapshot{}
+		}
+		return devs
+	}
+	out := make([]protocol.DeviceSnapshot, 0, len(devs))
+	for _, d := range devs {
+		if d.WorkspaceID == "" || d.WorkspaceID == workspaceID {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func writeWSJSON(ctx context.Context, conn *websocket.Conn, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return conn.Write(wCtx, websocket.MessageText, raw)
+}
+
+func pingWS(ctx context.Context, conn *websocket.Conn, interval time.Duration) error {
+	timeout := 10 * time.Second
+	if interval > 0 && interval < timeout {
+		timeout = interval * 2
+	}
+	pCtx, cancel := context.WithTimeout(ctx, timeout)
+	err := conn.Ping(pCtx)
+	cancel()
+	if err != nil && ctx.Err() == nil {
+		_ = conn.CloseNow()
+	}
+	return err
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body == nil {
+		return errors.New("request body must not be empty")
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	dec := json.NewDecoder(limited)
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("request body must not be empty")
+		}
+		return fmt.Errorf("invalid JSON body: %w", err)
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{
+		"error": msg,
+	})
+}
+
+func randomHexID(prefix string, numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(buf), nil
+}
