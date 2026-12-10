@@ -38,7 +38,9 @@ aerotest/
 ├── go.work                           # Go Workspace: ./packages/protocol/go, ./apps/agent, ./apps/server
 ├── package.json                      # 前端根工程脚本与 pnpm@9.15.9 版本锁定
 ├── pnpm-workspace.yaml               # Workspace: packages/protocol/ts, apps/web
-├── Makefile                          # 统一构建、测试、开发联调与跨平台交叉编译入口
+├── Makefile                          # 统一构建、测试、开发联调、单文件内嵌构建与跨平台交叉编译入口
+├── Dockerfile                        # 多阶段零 CGO 构建 All-in-One 镜像（Server + 内嵌 Web + 内置 adb）
+├── docker-compose.yml                # 一键启动控制面 / Linux USB 直通全容器化编排模板
 ├── LICENSE                           # Apache-2.0 官方文本
 ├── THIRD_PARTY_LICENSES.md           # scrcpy-server、adb、前端依赖开源协议与版权声明
 ├── packages/
@@ -105,25 +107,40 @@ flowchart LR
 - **单二进制合体模式（默认 `--embed-agent=true`）**：`aerotest-server` 启动时在进程内创建 `LocalMemoryBridge` 并拉起 `agentcore`。控制指令走 Go 函数/Channel 直调，Scrcpy H.264 帧直接通过内存 Slice 送入 `RelaySession` 广播给前端 WebSocket，零本地 TCP 序列化损耗。
 - **独立分布式模式**：远端机器执行 `aerotest-agent --server ws(s)://<host>/api/v1/agent/control --token <agent_token>`；Server 可通过 `--embed-agent=false` 作为纯中心控制面运行，也可同时保留本机内置 Agent。
 
-### 3.2 智能双模鉴权（`AuthProvider` Open Core 扩展点）
-`apps/server/internal/auth` 定义统一的 `AuthProvider` 接口（校验 HTTP 请求身份、签发/验证用户凭证、校验 Agent 接入凭证）：
+### 3.2 智能双模鉴权与反向代理安全边界（`AuthProvider` Open Core 扩展点）
+`apps/server/internal/auth` 定义统一的 `AuthProvider` 接口（校验 HTTP 请求身份、签发/验证用户凭证、校验 Agent 接入凭证），所有请求注入 `Principal{UserID, Username, Role, WorkspaceID}`（社区版固定 `WorkspaceID = "default"`，为企业版多租户隔离预留零重构通道）。
 
-1. **本机极速模式（默认监听 `127.0.0.1` / `localhost` 且未显式开启 `--require-auth`）**：
-   - `GET /api/v1/auth/mode` 返回 `{"mode": "loopback", "authenticated": true, "user": {"id": "local", "name": "Local Developer", "role": "admin"}}`。
-   - 所有来自回环地址的请求自动注入本地管理员上下文，前端打开即进设备大厅，达成“10 秒即控真机”。内置 `LocalMemoryBridge` 免外部 Token 自动信任；若有外部独立 Agent 连入仍校验 `--agent-token`。
-2. **团队/服务器安全模式（监听 `0.0.0.0` 或显式传 `--require-auth`）**：
-   - **首次启动初始化**：若数据库尚无管理员账号，`GET /api/v1/auth/mode` 返回 `{"mode": "password", "setupRequired": true}`，前端引导创建初始管理员账号与密码（使用 `bcrypt` 哈希存储）；也可通过环境变量 `AEROTEST_ADMIN_USER` / `AEROTEST_ADMIN_PASSWORD` 非交互自动初始化。
-   - **会话鉴权**：登录成功后签发 `HMAC-SHA256` JWT（有效期默认 24h，HTTP 请求走 `Authorization: Bearer <token>`，浏览器 WebSocket 握手走同源 HttpOnly Cookie 或短期一次性 `ticket` 参数，避免长效 JWT 暴露在 URL 日志中）。
-   - **Agent 接入鉴权**：独立 Agent 连接 `/api/v1/agent/control` 时必须在 Header `Authorization: Bearer <agent_token>` 携带预共享或服务端签发的 `AEROTEST_AGENT_TOKEN`（若未配置，Server 在 `0.0.0.0` 模式首次启动自动生成随机高强度 Token 持久化至 SQLite 并输出到启动日志）。
-3. **Open Core 商业扩展边界**：后续 `ee/` 模块仅需实现 `AuthProvider` 接口即可无缝替换注入多租户 `TenantID`、OIDC/LDAP/飞书 SSO 与细粒度 RBAC，无需改动 `hub` 与 `relay` 代码。
+通过显式运行模式 `--mode=local | server` 兼顾本机零配置与集中反代安全：
+
+1. **本机单人模式（`--mode=local`，CLI/桌面端默认绑定 `127.0.0.1:8080` 时生效）**：
+   - `GET /api/v1/auth/mode` 返回 `{"mode": "loopback", "authenticated": true, "user": {"id": "local", "name": "Local Developer", "role": "admin", "workspaceId": "default"}}`。
+   - **防同机反代鉴权绕过铁律**：仅当同时满足 ① 运行于 `--mode=local`、② 底层 TCP `RemoteAddr` 为本机回环 IP、③ `Host`/`Origin` 为 `localhost` 或 `127.0.0.1`、④ **不包含任何 `X-Forwarded-*` 反向代理头** 时，才自动授予本机管理员上下文；若用户在桌面端一键开启“局域网共享”或前面挂载了同机 Nginx 反向代理，立即自动切换至密码鉴权校验，彻底杜绝外部流量借同机反代绕过登录。
+2. **集中 Web / Docker / 团队内网模式（`--mode=server`，Docker 镜像默认或监听 `0.0.0.0` 时自动启用）**：
+   - **无条件强制鉴权**：即便监听在 `127.0.0.1` 供本机 Nginx/Ingress `proxy_pass` 反代，也 100% 要求完整账号登录。
+   - **首次启动初始化**：若数据库尚无管理员账号，`GET /api/v1/auth/mode` 返回 `{"mode": "password", "setupRequired": true}`，前端引导创建初始管理员账号与密码（`bcrypt` 哈希存储）；在 Docker / 自动化私有部署中也支持通过环境变量 `AEROTEST_ADMIN_USER` / `AEROTEST_ADMIN_PASSWORD` 静默初始化。
+   - **内网 HTTP 与 HTTPS 反代自适应会话**：登录成功后签发 `HMAC-SHA256` JWT（HTTP API 支持 `Authorization: Bearer <token>` 与同源 HttpOnly Cookie 双读取；Cookie 的 `Secure` 属性仅在原生 TLS 或受信任代理 `TRUSTED_PROXIES` 传入 `X-Forwarded-Proto: https` 时置为 `true`，确保纯内网 `http://192.168.x.x:8080` 无证书访问时登录态 100% 正常生效；WebSocket 握手使用 30 秒一次性 `ws-ticket`）。
+   - **Agent 接入鉴权**：独立 Agent（或连接到集中 Server 的个人桌面端内置 Agent）连接 `/api/v1/agent/control` 时必须在 `Authorization: Bearer <agent_token>` 携带 `AEROTEST_AGENT_TOKEN`。
+3. **Open Core 商业扩展边界**：后续 `ee/` 模块仅需实现 `AuthProvider` 接口即可无缝注入企业多租户 `WorkspaceID`、OIDC/LDAP/SAML/企微飞书 SSO、细粒度设备分组 RBAC 与审计日志。
 
 ### 3.3 数据存储模型（`Store` 接口与 SQLite 表结构）
-默认采用纯 Go 驱动 `modernc.org/sqlite`（数据库文件默认位于 `~/.aerotest/data/aerotest.db`，开启 `PRAGMA journal_mode=WAL;` 与 `PRAGMA busy_timeout=5000;`）。M1 包含 4 张核心轻量表：
+默认采用纯 Go 驱动 `modernc.org/sqlite`（数据库文件默认位于 `~/.aerotest/data/aerotest.db`，Docker 容器内默认挂载 `/data/aerotest.db`，开启 `PRAGMA journal_mode=WAL;` 与 `PRAGMA busy_timeout=5000;`）。所有核心表从 M1 起内置 `workspace_id` 字段，后续企业私有化切换 PostgreSQL 仅需新增 `store/postgres` 实现：
 
 - `system_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`：持久化 JWT 签名密钥、默认 Agent Token 等系统配置。
-- `users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL)`：本地管理员与用户表。
-- `agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL, version TEXT NOT NULL, embedded INTEGER NOT NULL, last_seen_at INTEGER NOT NULL)`：已接入 Agent 节点记录。
-- `devices (serial TEXT PRIMARY KEY, agent_id TEXT NOT NULL, alias TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL, model TEXT NOT NULL, android_version TEXT NOT NULL, sdk_int INTEGER NOT NULL, abi TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, last_battery INTEGER NOT NULL, last_online_at INTEGER NOT NULL)`：持久化已知设备信息与用户自定义备注名，实时在线与锁状态由内存 `Hub` 权威维护（启动时所有设备初始在线态一律重置为 `OFFLINE`，杜绝脏状态残留）。
+- `users (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'default', username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL)`：本地管理员与用户表。
+- `agents (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, host TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL, version TEXT NOT NULL, embedded INTEGER NOT NULL, last_seen_at INTEGER NOT NULL)`：已接入 Agent 节点记录。
+- `devices (serial TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'default', agent_id TEXT NOT NULL, alias TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL, model TEXT NOT NULL, android_version TEXT NOT NULL, sdk_int INTEGER NOT NULL, abi TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, last_battery INTEGER NOT NULL, last_online_at INTEGER NOT NULL)`：持久化已知设备信息与用户自定义备注名，实时在线与锁状态由内存 `Hub` 权威维护（启动时所有设备初始在线态一律重置为 `OFFLINE`，杜绝脏状态残留）。
+
+### 3.4 五大全场景部署与跨网互访架构保障
+
+同一套单二进制内核原生支撑从个人桌面到企业离线内网的 5 种部署拓扑，无需修改任何业务代码：
+
+| 部署场景 | 运行拓扑与访问方式 | 核心工程保障机制 |
+| :--- | :--- | :--- |
+| **1. 个人桌面端自用（零配置）** | 桌面端/单二进制在本地以 `--mode=local --embed-agent=true` 启动并内置前端页面 | 免装 JDK/数据库，Loopback 安全免登，插上手机 10 秒即控；后续亦支持在桌面端一键切换“局域网密码共享” |
+| **2. 集中 Web 式 + 桌面端/多机贡献设备** | 服务器跑中心 `aerotest-server --embed-agent=false`；员工电脑打开桌面端（或跑 `aerotest-agent`）填入中心 Server 地址接入 | **纯出站反向 WS 中继**：员工电脑与机房机器**零入站端口暴露**，穿透跨 VLAN、办公 Wi-Fi AP 隔离与 VPN，所有人浏览器统一访问中心 Web URL 即可互控设备 |
+| **3. Docker / Compose 一键部署** | `aerotest-server` 编译时 `go:embed` 内嵌 `apps/web/dist`，提供单容器开箱即用镜像与 `docker-compose.yml` | ① **Linux 机房全容器化**：镜像内置 `adb`，挂载 `/dev/bus/usb` 一键纳管真机；<br>② **Mac/Win Docker 控制面**：由于 Mac/Win Docker VM 不支持 USB 直通，支持宿主机跑轻量 Agent 连容器，或容器设 `AEROTEST_ADB_SERVER_ADDR=host.docker.internal:5037` 直连宿主机 ADB |
+| **4. 办公内网 IP 互相访问（无 HTTPS 证书）** | 团队成员在浏览器通过 `http://192.168.x.x:8080` 直接互访 | ① 视频流检测到非 HTTPS 自动从 `WebCodecs` 无感切换 `JMuxer MSE`；<br>② 剪贴板面板内置非安全上下文文本框 + `execCommand` 兜底（不依赖受限的 `navigator.clipboard`）；<br>③ 动态适配非 `Secure` Cookie 与 `ws-ticket` |
+| **5. 企业纯内网离线私有化（Air-Gapped）** | 内网 K8s / Docker / 物理机集群 + Nginx/Ingress 反向代理，完全隔离公网 | ① **100% 零外部 CDN**：前端字体、图标、脚本全量本地打包；<br>② **离线二进制闭环**：`scrcpy-server` 内置 `go:embed`，Docker 镜像与离线包内置 `adb`（并支持 `AEROTEST_MIRROR_BASE_URL` 内网私有源）；<br>③ 全 WebSocket 连接内置 **`20s` 协议层保活心跳**，防止企业 Nginx/负载均衡默认 `60s` 空闲掐断长连接；<br>④ 预留 `RelayBroker` 与 `Store` 接口，平滑扩展至 PostgreSQL + Redis 多副本高可用集群 |
 
 ---
 
