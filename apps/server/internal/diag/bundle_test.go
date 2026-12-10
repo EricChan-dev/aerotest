@@ -149,3 +149,54 @@ func TestBuildDiagnosticBundle_StrictRedactionNoSecretsLeakAnywhere(t *testing.T
 		}
 	}
 }
+
+func TestRedactLogs_FourBlindSpotRegressions(t *testing.T) {
+	// 1. Entire Cookie:, Set-Cookie:, and Authorization: header values (including multi-segment cookies & Basic auth)
+	headerLogs := strings.Join([]string{
+		"Cookie: a=1; session_secret=xyz_cookie_tail; theme=dark",
+		"Set-Cookie: aerotest_session=set_cookie_val_999; Path=/; HttpOnly; SameSite=Lax",
+		"Authorization: Basic dXNlcjpzZWNyZXRfcGFzc3dvcmQ=",
+	}, "\n")
+	gotHeaders := RedactLogs(headerLogs)
+	for _, leak := range []string{"xyz_cookie_tail", "a=1", "theme=dark", "set_cookie_val_999", "HttpOnly", "dXNlcjpzZWNyZXRfcGFzc3dvcmQ="} {
+		if strings.Contains(gotHeaders, leak) {
+			t.Fatalf("header secret segment %q leaked in:\n%s", leak, gotHeaders)
+		}
+	}
+
+	// 2. Quoted slog.TextHandler values (`password="My Secret Pass"` / `api_key='sk-123'`)
+	quotedLine := `time=2026-12-10T17:00:00Z level=WARN msg="auth failed" password="My Secret Pass" api_key='sk-123'`
+	gotQuoted := RedactLogs(quotedLine)
+	for _, leak := range []string{"My Secret Pass", "Secret Pass", "sk-123"} {
+		if strings.Contains(gotQuoted, leak) {
+			t.Fatalf("quoted slog secret %q leaked in: %s", leak, gotQuoted)
+		}
+	}
+
+	// 3. Embedded JSON string fields AND URL userinfo (`https://user:secret@host` -> `https://user:***REDACTED***@host`)
+	jsonAndURLLine := `payload={"user":"alice","password": "json_secret_value", "agentToken": "agt_json_tok"} upstream=https://dbuser:url_secret_987@db.internal:5432/aerotest`
+	gotJSONAndURL := RedactLogs(jsonAndURLLine)
+	for _, leak := range []string{"json_secret_value", "agt_json_tok", "url_secret_987"} {
+		if strings.Contains(gotJSONAndURL, leak) {
+			t.Fatalf("embedded JSON or URL userinfo secret %q leaked in: %s", leak, gotJSONAndURL)
+		}
+	}
+	if !strings.Contains(gotJSONAndURL, "https://dbuser:***REDACTED***@db.internal:5432/aerotest") {
+		t.Fatalf("expected URL userinfo scrubbed to https://dbuser:***REDACTED***@db.internal:5432/aerotest, got: %s", gotJSONAndURL)
+	}
+	if !strings.Contains(gotJSONAndURL, `"user":"alice"`) {
+		t.Fatalf("expected benign JSON field preserved, got: %s", gotJSONAndURL)
+	}
+
+	// 4. Multi-secret single line: earlier `***REDACTED***` must NEVER short-circuit redaction of a second secret later on the same line
+	multiLine := strings.Join([]string{
+		`agentToken=agt_123 password="My Secret Pass"`,
+		`agentToken=agt_123 raw password leak -> SecondFreeformSecret777`,
+	}, "\n")
+	gotMulti := RedactLogs(multiLine)
+	for _, leak := range []string{"agt_123", "My Secret Pass", "SecondFreeformSecret777"} {
+		if strings.Contains(gotMulti, leak) {
+			t.Fatalf("second secret on same line %q leaked due to short-circuit in:\n%s", leak, gotMulti)
+		}
+	}
+}

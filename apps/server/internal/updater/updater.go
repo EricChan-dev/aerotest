@@ -404,12 +404,16 @@ func (m *Manager) resolveTargetItemLocked(ctx context.Context, req ApplyRequest)
 		}, nil
 	}
 
+	if m.resolveFeedURL() == "" {
+		return protocol.UpdateManifestItem{}, ErrNoFeedURL
+	}
+
 	m.mu.RLock()
 	cached := make([]protocol.UpdateManifestItem, len(m.items))
 	copy(cached, m.items)
 	m.mu.RUnlock()
 
-	if len(cached) == 0 && m.resolveFeedURL() != "" {
+	if len(cached) == 0 {
 		fetched, _, err := m.checkLocked(ctx)
 		if err != nil {
 			return protocol.UpdateManifestItem{}, err

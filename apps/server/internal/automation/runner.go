@@ -25,7 +25,7 @@ const (
 
 // DeviceController abstracts headless device inspection and automation execution for Runner and SyncGroupManager.
 type DeviceController interface {
-	GetDevice(workspaceID, serial string) (protocol.DeviceSnapshot, error)
+	GetDevice(ctx context.Context, workspaceID, serial string) (protocol.DeviceSnapshot, error)
 	DumpUIHierarchy(ctx context.Context, workspaceID, serial string) (protocol.UIHierarchyResult, error)
 	ExecuteAction(ctx context.Context, workspaceID, serial string, action protocol.AutomationActionPayload) (protocol.AutomationActionResult, error)
 	LaunchApp(ctx context.Context, workspaceID, serial, packageName string) error
@@ -151,7 +151,7 @@ func (r *Runner) StartRunInWorkspace(
 
 	devs := make([]protocol.DeviceSnapshot, 0, len(serials))
 	for _, ser := range serials {
-		d, dErr := r.ctrl.GetDevice(workspaceID, ser)
+		d, dErr := r.ctrl.GetDevice(ctx, workspaceID, ser)
 		if dErr != nil {
 			return nil, dErr
 		}
@@ -209,6 +209,10 @@ func (r *Runner) StartRunInWorkspace(
 		r.mu.Lock()
 		if r.closing {
 			r.mu.Unlock()
+			runCopy.Status = protocol.TestRunStatusFailed
+			runCopy.FinishedAt = time.Now().UnixMilli()
+			_ = r.store.UpdateTestRun(context.Background(), runCopy)
+			created[i] = runCopy
 			continue
 		}
 		r.wg.Add(1)
@@ -270,9 +274,8 @@ func (r *Runner) executeDeviceRun(
 
 	run.Steps = results
 	run.FinishedAt = time.Now().UnixMilli()
-	if ctx.Err() != nil && run.FailedSteps == 0 && len(results) < len(tc.Steps) {
-		run.Status = protocol.TestRunStatusFailed
-	} else if run.FailedSteps > 0 {
+	notAllCompleted := len(tc.Steps) == 0 || (run.PassedSteps+run.HealedSteps) < len(tc.Steps)
+	if run.FailedSteps > 0 || (ctx.Err() != nil && notAllCompleted) {
 		run.Status = protocol.TestRunStatusFailed
 	} else {
 		run.Status = protocol.TestRunStatusPassed

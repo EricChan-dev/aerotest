@@ -19,10 +19,28 @@ const RedactedPlaceholder = "***REDACTED***"
 
 var (
 	// sensitiveKeywordPattern matches any key or log line containing credentials, tokens, cookies, or secrets.
-	sensitiveKeywordPattern = regexp.MustCompile(`(?i)(token|secret|password|api[_-]?key|authorization|cookie|jwt)`)
+	sensitiveKeywordPattern = regexp.MustCompile(`(?i)(token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)`)
 
-	// inlineKeyValueSecretPattern scrubs key=value, key: value, and URL query param secrets inside strings.
-	inlineKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt)[a-z0-9_.-]*\s*[:=]\s*)(?:Bearer\s+)?([^\s"&',;]+)`)
+	// embeddedJSONDoubleQuotedSecretPattern scrubs `"password": "secret"`, `"agentToken": "..."`, `"Cookie": "a=1; b=2"`.
+	embeddedJSONDoubleQuotedSecretPattern = regexp.MustCompile(`(?i)("((?:[^"\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)(?:[^"\\]|\\.)*)"\s*:\s*)"((?:[^"\\]|\\.)*)"`)
+
+	// embeddedJSONSingleQuotedSecretPattern scrubs `'password': 'secret'`, `'api_key': 'sk-123'`.
+	embeddedJSONSingleQuotedSecretPattern = regexp.MustCompile(`(?i)('((?:[^'\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)(?:[^'\\]|\\.)*)'\s*:\s*)'((?:[^'\\]|\\.)*)'`)
+
+	// quotedDoubleKeyValueSecretPattern scrubs slog.TextHandler & logfmt double-quoted values (`password="My Secret Pass"`).
+	quotedDoubleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)"(?:[^"\\]|\\.)*"`)
+
+	// quotedSingleKeyValueSecretPattern scrubs single-quoted key=value secrets (`api_key='sk-123'`).
+	quotedSingleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)'(?:[^'\\]|\\.)*'`)
+
+	// httpSensitiveHeaderLinePattern scrubs entire Cookie:, Set-Cookie:, and Authorization: header values (including multi-segment cookies).
+	httpSensitiveHeaderLinePattern = regexp.MustCompile(`(?im)(^|[\s,;\[({])((?:set-cookie|cookie|authorization)\s*:\s*)([^\r\n]+)`)
+
+	// urlAuthorityPattern matches `<scheme>://<authority>` so userinfo credentials (`https://user:secret@host`) are scrubbed.
+	urlAuthorityPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s"'<>?#)]+)`)
+
+	// inlineKeyValueSecretPattern scrubs unquoted key=value, key: value, and URL query param secrets inside strings.
+	inlineKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?([^\s"&',;]+)`)
 
 	// bearerValuePattern scrubs standalone `Bearer <token>` sequences even when the field name is non-standard.
 	bearerValuePattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*`)
@@ -31,7 +49,10 @@ var (
 	jwtTokenPattern = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b`)
 
 	// prefixedTokenPattern scrubs AeroTest agent tokens (`agt_...`) and common LLM/cloud API keys (`sk-...`, `AIza...`).
-	prefixedTokenPattern = regexp.MustCompile(`\b(?:agt_[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{10,}|AIza[A-Za-z0-9_-]{16,})\b`)
+	prefixedTokenPattern = regexp.MustCompile(`\b(?:agt_[A-Za-z0-9_-]{3,}|sk-[A-Za-z0-9_-]{3,}|AIza[A-Za-z0-9_-]{12,})\b`)
+
+	// alreadyRedactedSuffixPattern checks whether a sensitive keyword match is already followed by an assignment to ***REDACTED***.
+	alreadyRedactedSuffixPattern = regexp.MustCompile(`^\s*["']?\s*[:=]\s*(?:(?i:bearer|basic)\s+)?["']?\*\*\*REDACTED\*\*\*`)
 )
 
 // BundleInput supplies control-plane metadata for building an in-memory desensitized diagnostic .zip archive.
@@ -178,29 +199,76 @@ func redactSingleLogLine(line string) string {
 		return line
 	}
 	scrubbed := RedactString(line)
-	// If any sensitive keyword header/field still remains with unparsed free-form text (e.g. `Cookie: a=1; b=2`),
-	// replace from the first sensitive keyword onward with `<keyword>=***REDACTED***`.
-	if loc := sensitiveKeywordPattern.FindStringIndex(scrubbed); loc != nil {
-		// Check whether every occurrence is already immediately followed by `=***REDACTED***` or `: ***REDACTED***`.
-		rem := scrubbed[loc[0]:]
-		if !strings.Contains(rem, RedactedPlaceholder) {
-			kw := scrubbed[loc[0]:loc[1]]
-			scrubbed = scrubbed[:loc[0]] + kw + "=" + RedactedPlaceholder
+	// Inspect EVERY sensitive keyword match on the line so an earlier `***REDACTED***` token
+	// never short-circuits redaction of a second unredacted secret later on the same line.
+	locs := sensitiveKeywordPattern.FindAllStringIndex(scrubbed, -1)
+	for _, loc := range locs {
+		identEnd := loc[1]
+		for identEnd < len(scrubbed) && isIdentifierContinuationByte(scrubbed[identEnd]) {
+			identEnd++
 		}
+		if alreadyRedactedSuffixPattern.MatchString(scrubbed[identEnd:]) {
+			continue
+		}
+		kw := scrubbed[loc[0]:identEnd]
+		scrubbed = scrubbed[:loc[0]] + kw + "=" + RedactedPlaceholder
+		break
 	}
 	return scrubbed
 }
 
-// RedactString scrubs inline key=value credentials, Bearer headers, JWTs, Agent tokens, and API keys from s.
+func isIdentifierContinuationByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' || b == '-' || b == '.'
+}
+
+// RedactString scrubs embedded JSON fields, quoted slog values, Cookie/Set-Cookie/Authorization headers,
+// URL userinfo credentials, inline key=value pairs, Bearer headers, JWTs, Agent tokens, and API keys from s.
 func RedactString(s string) string {
 	if s == "" {
 		return s
 	}
-	out := inlineKeyValueSecretPattern.ReplaceAllString(s, "${1}"+RedactedPlaceholder)
+	out := embeddedJSONDoubleQuotedSecretPattern.ReplaceAllString(s, `${1}"`+RedactedPlaceholder+`"`)
+	out = embeddedJSONSingleQuotedSecretPattern.ReplaceAllString(out, `${1}'`+RedactedPlaceholder+`'`)
+	out = quotedDoubleKeyValueSecretPattern.ReplaceAllString(out, `${1}"`+RedactedPlaceholder+`"`)
+	out = quotedSingleKeyValueSecretPattern.ReplaceAllString(out, `${1}'`+RedactedPlaceholder+`'`)
+	out = httpSensitiveHeaderLinePattern.ReplaceAllString(out, "${1}${2}"+RedactedPlaceholder)
+	out = scrubURLUserinfo(out)
+	out = inlineKeyValueSecretPattern.ReplaceAllString(out, "${1}"+RedactedPlaceholder)
 	out = bearerValuePattern.ReplaceAllString(out, "Bearer "+RedactedPlaceholder)
 	out = jwtTokenPattern.ReplaceAllString(out, RedactedPlaceholder)
 	out = prefixedTokenPattern.ReplaceAllString(out, RedactedPlaceholder)
 	return out
+}
+
+func scrubURLUserinfo(s string) string {
+	if !strings.Contains(s, "://") || !strings.Contains(s, "@") {
+		return s
+	}
+	return urlAuthorityPattern.ReplaceAllStringFunc(s, func(match string) string {
+		sepIdx := strings.Index(match, "://")
+		if sepIdx < 0 {
+			return match
+		}
+		schemePrefix := match[:sepIdx+3]
+		authority := match[sepIdx+3:]
+		atIdx := strings.LastIndexByte(authority, '@')
+		if atIdx < 0 {
+			return match
+		}
+		userinfo := authority[:atIdx]
+		hostPort := authority[atIdx+1:]
+		if hostPort == "" {
+			return match
+		}
+		if colonIdx := strings.IndexByte(userinfo, ':'); colonIdx >= 0 {
+			user := userinfo[:colonIdx]
+			return schemePrefix + user + ":" + RedactedPlaceholder + "@" + hostPort
+		}
+		return schemePrefix + RedactedPlaceholder + "@" + hostPort
+	})
 }
 
 func marshalRedactedJSON(v any) ([]byte, error) {
@@ -239,7 +307,7 @@ func scrubJSONValue(v any) any {
 		}
 		return out
 	case string:
-		return RedactString(val)
+		return RedactLogs(val)
 	default:
 		return val
 	}

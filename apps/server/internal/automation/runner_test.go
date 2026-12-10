@@ -34,7 +34,7 @@ func newMockDeviceController() *mockDeviceController {
 	}
 }
 
-func (m *mockDeviceController) GetDevice(workspaceID, serial string) (protocol.DeviceSnapshot, error) {
+func (m *mockDeviceController) GetDevice(_ context.Context, workspaceID, serial string) (protocol.DeviceSnapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.devices[serial]
@@ -243,6 +243,116 @@ func TestRunner_AutoWaitingSelfHealingAndFailureAbortScreenshot(t *testing.T) {
 	}
 	if gotFail.Steps[1].Status != protocol.StepStatusSkipped {
 		t.Fatalf("expected step 2 SKIPPED after abort, got %+v", gotFail.Steps[1])
+	}
+}
+
+func TestRunner_CanceledRunAlwaysMarksFailedNeverPassedOrStuckRunning(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "runner-cancel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctrl := newMockDeviceController()
+	const serial = "Qin2Pro1911000823"
+	ctrl.devices[serial] = protocol.DeviceSnapshot{
+		Serial:      serial,
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		Model:       "Qin 2 Pro",
+		Width:       576,
+		Height:      1440,
+		State:       protocol.DeviceStateIdle,
+	}
+
+	step1Done := make(chan struct{})
+	blockStep2 := make(chan struct{})
+	ctrl.dumpFn = func(ser string, call int) (protocol.UIHierarchyResult, error) {
+		if call == 1 {
+			return protocol.UIHierarchyResult{
+				Serial: ser,
+				Width:  576,
+				Height: 1440,
+				Root: protocol.UINode{
+					ClassName:  "android.widget.Button",
+					ResourceID: "com.shop:id/btn_step1",
+					Clickable:  true,
+					Enabled:    true,
+					Bounds:     protocol.UIBounds{Left: 10, Top: 10, Right: 100, Bottom: 80},
+				},
+			}, nil
+		}
+		select {
+		case <-step1Done:
+		default:
+			close(step1Done)
+		}
+		<-blockStep2
+		return protocol.UIHierarchyResult{}, fmt.Errorf("aborted")
+	}
+
+	tc := protocol.TestCase{
+		ID:          "tc_cancel_midflight",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		ProjectID:   protocol.DefaultProjectID,
+		Name:        "取消回放状态校验",
+		Steps: []protocol.TestStep{
+			{ID: "c1", Order: 1, Name: "Step 1 Pass", Type: protocol.StepTap, Strategy: protocol.LocatorID, Selector: "com.shop:id/btn_step1", TimeoutMs: 500},
+			{ID: "c2", Order: 2, Name: "Step 2 Canceled", Type: protocol.StepWaitMs, DurationMs: 5000},
+			{ID: "c3", Order: 3, Name: "Step 3 Skipped", Type: protocol.StepKeyEvent, KeyCode: 3},
+		},
+	}
+	if err := st.CreateOrUpdateTestCase(ctx, tc); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewRunner(RunnerConfig{
+		Store:        st,
+		Controller:   ctrl,
+		PollInterval: 20 * time.Millisecond,
+	})
+
+	runs, err := runner.StartRun(ctx, tc.ID, []string{serial})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("StartRun error=%v runs=%+v", err, runs)
+	}
+
+	// Also verify executeDeviceRun directly when ctx is already canceled before step 1 starts (0 FailedSteps, all Skipped!)
+	preCanceledCtx, preCancel := context.WithCancel(ctx)
+	preCancel()
+	preRun := protocol.TestRun{
+		ID:           "run_precanceled",
+		WorkspaceID:  protocol.DefaultWorkspaceID,
+		ProjectID:    protocol.DefaultProjectID,
+		CaseID:       tc.ID,
+		CaseName:     tc.Name,
+		DeviceSerial: serial,
+		Status:       protocol.TestRunStatusRunning,
+		TotalSteps:   len(tc.Steps),
+		StartedAt:    time.Now().UnixMilli(),
+	}
+	if err := st.CreateTestRun(ctx, preRun); err != nil {
+		t.Fatal(err)
+	}
+	runner.executeDeviceRun(preCanceledCtx, tc, ctrl.devices[serial], preRun)
+	gotPre, err := st.GetTestRun(ctx, protocol.DefaultWorkspaceID, preRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPre.Status != protocol.TestRunStatusFailed {
+		t.Fatalf("expected pre-canceled run (all steps SKIPPED, 0 FailedSteps) to be FAILED, got %q (%+v)", gotPre.Status, gotPre)
+	}
+
+	// Close runner while live run is waiting in Step 2 (StepWaitMs) -> must settle as FAILED, never RUNNING or PASSED
+	close(blockStep2)
+	_ = runner.Close()
+
+	gotLive, err := st.GetTestRun(ctx, protocol.DefaultWorkspaceID, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLive.Status != protocol.TestRunStatusFailed {
+		t.Fatalf("expected canceled in-flight run to settle as FAILED, got %q (%+v)", gotLive.Status, gotLive)
 	}
 }
 

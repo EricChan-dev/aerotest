@@ -194,7 +194,7 @@ func (m *SyncGroupManager) dispatchToSingleFollower(
 		Serial: serial,
 	}
 
-	dev, err := m.ctrl.GetDevice(grp.WorkspaceID, serial)
+	dev, err := m.ctrl.GetDevice(ctx, grp.WorkspaceID, serial)
 	if err != nil {
 		out.MatchedBy = protocol.SyncMatchedByNotFound
 		out.Error = err.Error()

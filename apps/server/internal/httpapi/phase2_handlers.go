@@ -98,20 +98,34 @@ func (c *hubDeviceController) resolveAuthorizedDevice(
 		return protocol.DeviceSnapshot{}, nil, hub.ErrDeviceOffline
 	}
 
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		if p, hasP := auth.PrincipalFromContext(ctx); hasP {
-			isAdmin := strings.EqualFold(strings.TrimSpace(p.Role), "admin")
-			isOwner := p.UserID != "" && dev.Lease.OwnerUserID == p.UserID
-			if !isOwner && !isAdmin {
-				return protocol.DeviceSnapshot{}, nil, &hub.DeviceBusyError{
-					Serial:      dev.Serial,
-					OwnerUserID: dev.Lease.OwnerUserID,
-					OwnerName:   dev.Lease.OwnerName,
-				}
+	if dev.State == protocol.DeviceStateBusy {
+		ownerID := ""
+		ownerName := ""
+		sessionID := ""
+		if dev.Lease != nil {
+			ownerID = dev.Lease.OwnerUserID
+			ownerName = dev.Lease.OwnerName
+			sessionID = dev.Lease.SessionID
+		}
+		p, hasP := auth.PrincipalFromContext(ctx)
+		if !hasP {
+			return protocol.DeviceSnapshot{}, nil, &hub.DeviceBusyError{
+				Serial:      dev.Serial,
+				OwnerUserID: ownerID,
+				OwnerName:   ownerName,
 			}
 		}
-		if dev.Lease.SessionID != "" {
-			c.server.hub.TouchLease(dev.Lease.SessionID)
+		isAdmin := strings.EqualFold(strings.TrimSpace(p.Role), "admin")
+		isOwner := p.UserID != "" && ownerID != "" && dev.Lease != nil && p.UserID == ownerID
+		if !isOwner && !isAdmin {
+			return protocol.DeviceSnapshot{}, nil, &hub.DeviceBusyError{
+				Serial:      dev.Serial,
+				OwnerUserID: ownerID,
+				OwnerName:   ownerName,
+			}
+		}
+		if sessionID != "" {
+			c.server.hub.TouchLease(sessionID)
 		}
 	}
 
@@ -122,8 +136,8 @@ func (c *hubDeviceController) resolveAuthorizedDevice(
 	return dev, ctrlSender, nil
 }
 
-func (c *hubDeviceController) GetDevice(workspaceID, serial string) (protocol.DeviceSnapshot, error) {
-	dev, _, err := c.resolveAuthorizedDevice(context.Background(), workspaceID, serial)
+func (c *hubDeviceController) GetDevice(ctx context.Context, workspaceID, serial string) (protocol.DeviceSnapshot, error) {
+	dev, _, err := c.resolveAuthorizedDevice(ctx, workspaceID, serial)
 	return dev, err
 }
 
@@ -771,23 +785,35 @@ func (s *Server) handleCheckUpdates(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type applyUpdateHTTPRequest struct {
+	Component string `json:"component"`
+	Version   string `json:"version,omitempty"`
+}
+
 func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	var req updater.ApplyRequest
+	var body applyUpdateHTTPRequest
 	if r.Body != nil && r.ContentLength != 0 {
-		if err := decodeJSONBody(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+		if err := decodeJSONBody(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
-	if strings.TrimSpace(req.Component) == "" {
+	comp := strings.TrimSpace(body.Component)
+	if comp == "" {
 		writeError(w, http.StatusBadRequest, "component is required")
 		return
 	}
 
-	st, err := s.updater.Apply(r.Context(), req)
+	// Enforce AEROTEST_UPDATE_FEED_URL trust boundary: never accept client-supplied downloadUrl or sha256 over HTTP.
+	st, err := s.updater.Apply(r.Context(), updater.ApplyRequest{
+		Component:   comp,
+		Version:     strings.TrimSpace(body.Version),
+		DownloadURL: "",
+		SHA256:      "",
+	})
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, updater.ErrItemNotFound) || errors.Is(err, updater.ErrNoFeedURL) {

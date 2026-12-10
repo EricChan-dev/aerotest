@@ -505,6 +505,261 @@ func TestPhase2_E2E_AutomationCRUDPlaybackSemanticSyncUpdaterAndDiagnostics(t *t
 	doJSON(http.MethodDelete, "/api/v1/elements/"+savedEl.ID, nil, http.StatusOK, nil)
 }
 
+func TestPhase2_Security_UpdateFeedTrustBoundaryAndBusyLease409(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	tmpHome := t.TempDir()
+	st, err := store.OpenSQLite(filepath.Join(tmpHome, "aerotest-sec.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const agentToken = "agt_phase2_sec_token_1122334455"
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store:         st,
+		Mode:          auth.ModeServer,
+		AgentToken:    agentToken,
+		AdminUser:     "admin",
+		AdminPassword: "AdminPassword!123",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create two non-admin users: Alice (owner of BUSY device) and Bob (competing caller)
+	now := time.Now().UnixMilli()
+	for _, u := range []store.User{
+		{ID: "usr_alice", WorkspaceID: protocol.DefaultWorkspaceID, Username: "alice", PasswordHash: "x", Role: "member", CreatedAt: now},
+		{ID: "usr_bob", WorkspaceID: protocol.DefaultWorkspaceID, Username: "bob", PasswordHash: "x", Role: "member", CreatedAt: now},
+	} {
+		if err := st.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adminTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_admin",
+		Username:    "admin",
+		Role:        "admin",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_alice",
+		Username:    "alice",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_bob",
+		Username:    "bob",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMgr := relay.NewManager(relay.ManagerConfig{})
+	defer rMgr.Close()
+
+	// Untrusted attacker server: must NEVER receive any request from /api/v1/system/update/apply!
+	var evilHits int
+	var evilMu sync.Mutex
+	evilPayload := []byte("malicious-jar-payload")
+	evilSum := sha256.Sum256(evilPayload)
+	evilSHA := hex.EncodeToString(evilSum[:])
+	evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		evilMu.Lock()
+		evilHits++
+		evilMu.Unlock()
+		_, _ = w.Write(evilPayload)
+	}))
+	defer evilSrv.Close()
+
+	// Start with AEROTEST_UPDATE_FEED_URL explicitly unset
+	t.Setenv("AEROTEST_UPDATE_FEED_URL", "")
+
+	srv, err := httpapi.NewServer(httpapi.Config{
+		Version: "0.2.0",
+		Auth:    authProv,
+		Hub:     h,
+		Relay:   rMgr,
+		Store:   st,
+		HomeDir: tmpHome,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	doAuthReq := func(token, method, path string, body any) (*http.Response, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, ts.URL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, raw
+	}
+
+	// 1A. Unconfigured AEROTEST_UPDATE_FEED_URL: client-supplied downloadUrl/sha256 MUST be ignored & rejected (400)
+	resp, raw := doAuthReq(adminTok, http.MethodPost, "/api/v1/system/update/apply", map[string]any{
+		"component":   protocol.UpdateComponentScrcpyServer,
+		"version":     "v9.9-evil",
+		"downloadUrl": evilSrv.URL + "/evil.jar",
+		"sha256":      evilSHA,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when feed URL is unconfigured, got %d body=%s", resp.StatusCode, string(raw))
+	}
+
+	// 1B. Configured trusted feed listing ONLY v2.8: client requesting unlisted v9.9-evil with injected downloadUrl MUST be rejected (400)
+	trustedFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]protocol.UpdateManifestItem{
+			{
+				Component:   protocol.UpdateComponentWeb,
+				Version:     "0.2.1",
+				DownloadURL: "https://updates.aerotest.invalid/web-0.2.1.zip",
+				SHA256:      evilSHA,
+			},
+		})
+	}))
+	defer trustedFeed.Close()
+	t.Setenv("AEROTEST_UPDATE_FEED_URL", trustedFeed.URL+"/feed.json")
+
+	resp2, raw2 := doAuthReq(adminTok, http.MethodPost, "/api/v1/system/update/apply", map[string]any{
+		"component":   protocol.UpdateComponentScrcpyServer,
+		"version":     "v9.9-evil",
+		"downloadUrl": evilSrv.URL + "/evil.jar",
+		"sha256":      evilSHA,
+	})
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when component/version is unlisted in trusted feed, got %d body=%s", resp2.StatusCode, string(raw2))
+	}
+
+	evilMu.Lock()
+	gotHits := evilHits
+	evilMu.Unlock()
+	if gotHits != 0 {
+		t.Fatalf("SECURITY FAILURE: attacker downloadUrl was contacted %d time(s)!", gotHits)
+	}
+
+	// 2. Busy-Lease Fail-Closed 409 Check on POST /api/v1/test-cases/{id}/run
+	// Register an online device and acquire an exclusive lease for Alice
+	const busySerial = "Busy_Device_01"
+	_, err = h.RegisterAgent(ctx, protocol.AgentInfo{
+		ID:          "ag_sec",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		Name:        "Sec Agent",
+		Host:        "127.0.0.1",
+		OS:          "darwin",
+		Arch:        "arm64",
+		Version:     "0.2.0",
+	}, []protocol.DeviceSnapshot{
+		{
+			Serial:      busySerial,
+			WorkspaceID: protocol.DefaultWorkspaceID,
+			Platform:    protocol.PlatformAndroid,
+			Brand:       "Google",
+			Model:       "Pixel 8",
+			Width:       1080,
+			Height:      2400,
+			Battery:     88,
+		},
+	}, func(_ context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+		return protocol.ControlAckPayload{OK: true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	aliceSess, _, err := h.AcquireLease(ctx, hub.AcquireLeaseReq{
+		WorkspaceID:   protocol.DefaultWorkspaceID,
+		Serial:        busySerial,
+		OwnerUserID:   "usr_alice",
+		OwnerName:     "alice",
+		OwnerRole:     "member",
+		QualityPreset: protocol.QualityHD,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	devBefore, _ := h.GetDevice(protocol.DefaultWorkspaceID, busySerial)
+	if devBefore.State != protocol.DeviceStateBusy || devBefore.Lease == nil {
+		t.Fatalf("expected BUSY device leased by Alice, got %+v", devBefore)
+	}
+	aliceLastActiveBefore := devBefore.Lease.LastActiveAt
+	time.Sleep(15 * time.Millisecond)
+
+	// Create a TestCase
+	var tc protocol.TestCase
+	tcResp, tcRaw := doAuthReq(aliceTok, http.MethodPost, "/api/v1/test-cases", map[string]any{
+		"name": "Lease Isolation Check",
+		"steps": []map[string]any{
+			{"order": 1, "name": "Wakeup", "type": "keyEvent", "keyCode": 224},
+		},
+	})
+	if tcResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create test case failed: %d %s", tcResp.StatusCode, string(tcRaw))
+	}
+	_ = json.Unmarshal(tcRaw, &tc)
+
+	// Bob attempts POST /api/v1/test-cases/{id}/run on Alice's BUSY device -> MUST return 409 DEVICE_BUSY immediately!
+	bobRunResp, bobRunRaw := doAuthReq(bobTok, http.MethodPost, "/api/v1/test-cases/"+tc.ID+"/run", map[string]any{
+		"serials": []string{busySerial},
+	})
+	if bobRunResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for Bob on Alice's BUSY device, got %d body=%s", bobRunResp.StatusCode, string(bobRunRaw))
+	}
+	var errPayload map[string]any
+	_ = json.Unmarshal(bobRunRaw, &errPayload)
+	if errPayload["code"] != "DEVICE_BUSY" {
+		t.Fatalf("expected error code DEVICE_BUSY, got %+v", errPayload)
+	}
+
+	// Verify ZERO TestRuns were created in SQLite and Alice's lease LastActiveAt was NOT touched!
+	runsInDB, err := st.ListTestRuns(ctx, protocol.DefaultWorkspaceID, tc.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runsInDB) != 0 {
+		t.Fatalf("expected 0 TestRuns created when rejected with 409 DEVICE_BUSY, got %+v", runsInDB)
+	}
+	devAfter, _ := h.GetDevice(protocol.DefaultWorkspaceID, busySerial)
+	if devAfter.Lease == nil || devAfter.Lease.SessionID != aliceSess.SessionID || devAfter.Lease.LastActiveAt != aliceLastActiveBefore {
+		t.Fatalf("expected Alice's lease untouched (want LastActiveAt=%d), got %+v", aliceLastActiveBefore, devAfter.Lease)
+	}
+}
+
 func TestPhase2_LiveQin2Pro_WakeupAndAssertFrameLayoutPlayback(t *testing.T) {
 	const qinSerial = "Qin2Pro1911000823"
 
