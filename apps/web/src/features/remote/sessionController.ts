@@ -62,6 +62,12 @@ export interface WebSocketLike {
   close(code?: number, reason?: string): void;
 }
 
+export interface SessionInputObserver {
+  onTouch?: (ev: TouchEventPayload) => void;
+  onKey?: (keyCode: number, action: KeyAction) => void;
+  onText?: (text: string) => void;
+}
+
 export interface RemoteSessionControllerOptions {
   sessionId: string;
   serial: string;
@@ -125,6 +131,7 @@ export class RemoteSessionController {
   private bytesInWindow = 0;
   private windowStartedAtMs = 0;
   private readonly pendingPings = new Map<number, number>();
+  private readonly inputObservers = new Set<SessionInputObserver>();
 
   private disposed = false;
   private releasedOnServer = false;
@@ -178,6 +185,16 @@ export class RemoteSessionController {
       onTouch: (ev) => this.sendTouch(ev),
       onScroll: (ev) => this.sendScroll(ev),
     });
+  }
+
+  addInputObserver(observer: SessionInputObserver): () => void {
+    if (this.disposed) {
+      return () => {};
+    }
+    this.inputObservers.add(observer);
+    return () => {
+      this.inputObservers.delete(observer);
+    };
   }
 
   getCodedSize(): { width: number; height: number } | null {
@@ -414,6 +431,16 @@ export class RemoteSessionController {
         break;
       }
 
+      case FrameType.VideoJpeg: {
+        this.framesInWindow++;
+        const prevEngine = this.decoder.engineName;
+        this.decoder.onJpegFrame?.(payload);
+        if (this.decoder.engineName !== prevEngine) {
+          this.emitStats();
+        }
+        break;
+      }
+
       case FrameType.ClipboardEvent: {
         try {
           const text = decodeClipboardEvent(header, payload);
@@ -449,6 +476,13 @@ export class RemoteSessionController {
 
   sendTouch(ev: TouchEventPayload): void {
     this.sendBinary(encodeTouchFrame(this.nowUs(), ev));
+    for (const obs of this.inputObservers) {
+      try {
+        obs.onTouch?.(ev);
+      } catch {
+        // Observer errors must never delay or disrupt live control transmission
+      }
+    }
   }
 
   sendScroll(ev: ScrollEventPayload): void {
@@ -467,6 +501,13 @@ export class RemoteSessionController {
         metaState,
       })
     );
+    for (const obs of this.inputObservers) {
+      try {
+        obs.onKey?.(Number(keyCode), action);
+      } catch {
+        // Ignore observer errors
+      }
+    }
   }
 
   sendText(text: string): void {
@@ -474,6 +515,13 @@ export class RemoteSessionController {
       return;
     }
     this.sendBinary(encodeTextInjectFrame(this.nowUs(), text));
+    for (const obs of this.inputObservers) {
+      try {
+        obs.onText?.(text);
+      } catch {
+        // Ignore observer errors
+      }
+    }
   }
 
   setClipboard(text: string, paste = true): void {
@@ -549,6 +597,7 @@ export class RemoteSessionController {
 
     this.stopStatsInterval();
     this.pendingPings.clear();
+    this.inputObservers.clear();
 
     if (typeof window !== "undefined") {
       window.removeEventListener("pagehide", this.handlePageHide);

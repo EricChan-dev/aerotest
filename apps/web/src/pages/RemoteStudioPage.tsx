@@ -1,8 +1,14 @@
 import {
   AndroidKeyCode,
+  type AuthUser,
   type DeviceCommandType,
+  KeyAction,
   type QualityPresetName,
   type ScreenMeta,
+  type SyncDispatchRequest,
+  type SyncGroup,
+  type TestStep,
+  TouchAction,
   type UIHierarchyResult,
 } from "@aerotest/protocol";
 import { AlertTriangle, ArrowLeft, Keyboard, Loader2 } from "lucide-react";
@@ -17,7 +23,24 @@ import {
   findUINodeById,
   InspectorOverlay,
 } from "../components/InspectorOverlay";
+import {
+  RecorderDrawer,
+  type RecorderMode,
+} from "../components/RecorderDrawer";
+import {
+  type SyncActionLogEntry,
+  SyncGroupPanel,
+} from "../components/SyncGroupPanel";
 import { UIInspectorPanel } from "../components/UIInspectorPanel";
+import { WebViewPanel } from "../components/WebViewPanel";
+import {
+  buildRecordedTouchStep,
+  classifyTouchGesture,
+  clampNorm,
+  extractSemanticBindingAtPoint,
+  nextDraftStepId,
+  UI_SETTLE_REFRESH_MS,
+} from "../features/automation/recorderEngine";
 import {
   RemoteSessionController,
   type SessionConnectionState,
@@ -32,6 +55,8 @@ import {
 } from "../features/workspace/studioTabs";
 import {
   type CreateSessionResponse,
+  deleteSyncGroup,
+  dispatchSyncAction,
   fetchUIHierarchy,
   releaseSession,
 } from "../lib/api";
@@ -39,6 +64,7 @@ import { useDeviceStore } from "../stores/deviceStore";
 
 export interface RemoteStudioPageProps {
   activeSession: CreateSessionResponse;
+  currentUser?: AuthUser | null;
   onExit: () => void;
   extensionTabs?: StudioTabDescriptor[];
 }
@@ -59,6 +85,7 @@ const KEY_CODE_MAP: Record<string, number> = {
 
 export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   activeSession,
+  currentUser = null,
   onExit,
   extensionTabs,
 }) => {
@@ -98,7 +125,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     height: number;
   }>({ width: 920, height: 740 });
 
-  // M2 UI Hierarchy Inspector shared state (synced between right panel & screen overlay)
+  // M2 UI Hierarchy Inspector shared state (synced between right panel, screen overlay & non-blocking recorder/sync)
   const [uiHierarchy, setUiHierarchy] = useState<UIHierarchyResult | null>(null);
   const [uiLoading, setUiLoading] = useState(false);
   const [uiError, setUiError] = useState<string | null>(null);
@@ -106,11 +133,27 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
+  // Phase 2: Non-Blocking 12px-Debounced Semantic Recorder & 1-to-N Semantic Sync State
+  const [recorderMode, setRecorderMode] = useState<RecorderMode>("idle");
+  const [recordedSteps, setRecordedSteps] = useState<TestStep[]>([]);
+  const [activeSyncGroup, setActiveSyncGroup] = useState<SyncGroup | null>(null);
+  const [syncLogs, setSyncLogs] = useState<SyncActionLogEntry[]>([]);
+
+  const uiHierarchyRef = useRef<UIHierarchyResult | null>(null);
+  uiHierarchyRef.current = uiHierarchy;
+  const recorderModeRef = useRef<RecorderMode>("idle");
+  recorderModeRef.current = recorderMode;
+  const activeSyncGroupRef = useRef<SyncGroup | null>(null);
+  activeSyncGroupRef.current = activeSyncGroup;
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bgFetchInFlightRef = useRef(false);
+
   const [hudStats, setHudStats] = useState<SessionHudStats>({
     fps: 0,
     kbps: 0,
     rttMs: null,
-    engineName: "WebCodecs GPU",
+    engineName:
+      device.platform === "ios" ? "MJPEG Canvas" : "WebCodecs GPU",
     qualityPreset: activeSession.qualityPreset || "hd",
     codedWidth: 0,
     codedHeight: 0,
@@ -126,6 +169,49 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     setHoveredNodeId(null);
     setSelectedNodeId(null);
   }, [device.serial]);
+
+  const refreshHierarchySilently = useCallback(async () => {
+    if (bgFetchInFlightRef.current || !device.serial) {
+      return;
+    }
+    const targetSerial = device.serial;
+    bgFetchInFlightRef.current = true;
+    try {
+      const res = await fetchUIHierarchy(targetSerial);
+      if (targetSerial === sessionDeviceRef.current.serial) {
+        uiHierarchyRef.current = res;
+        setUiHierarchy(res);
+      }
+    } catch {
+      // Background semantic cache refresh is best-effort and never interrupts user interaction
+    } finally {
+      bgFetchInFlightRef.current = false;
+    }
+  }, [device.serial]);
+
+  const scheduleBackgroundHierarchyRefresh = useCallback(() => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+    }
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      void refreshHierarchySilently();
+    }, UI_SETTLE_REFRESH_MS);
+  }, [refreshHierarchySilently]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      if (activeSyncGroupRef.current) {
+        const gid = activeSyncGroupRef.current.id;
+        activeSyncGroupRef.current = null;
+        void deleteSyncGroup(gid).catch(() => {});
+      }
+    };
+  }, []);
 
   // Measure stage container responsively with ResizeObserver
   useEffect(() => {
@@ -183,6 +269,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     const decoder = createVideoDecoderEngine({
       canvas: canvasEl,
       video: videoEl,
+      preferJpeg: currentDevice.platform === "ios",
       onFrameRendered: () => {
         if (controllerRef.current === ctrl) {
           setHasFirstFrame(true);
@@ -236,11 +323,236 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
     controllerRef.current = ctrl;
     setControllerInstance(ctrl);
+
+    // Attach zero-delay input observer for 12px-debounced Recorder & 1-to-N Semantic Sync
+    let activeTouch: {
+      pointerId: number;
+      downX: number;
+      downY: number;
+      lastX: number;
+      lastY: number;
+      screenW: number;
+      screenH: number;
+      downAtMs: number;
+    } | null = null;
+
+    const fireSyncDispatch = (
+      summary: string,
+      req: SyncDispatchRequest
+    ) => {
+      const grp = activeSyncGroupRef.current;
+      if (!grp) {
+        return;
+      }
+      void dispatchSyncAction(grp.id, req)
+        .then((outcomes) => {
+          setSyncLogs((prev) => [
+            {
+              id: Date.now() + Math.random(),
+              actionSummary: summary,
+              outcomes,
+              ts: Date.now(),
+            },
+            ...prev.slice(0, 24),
+          ]);
+        })
+        .catch(() => undefined);
+    };
+
+    const detachObserver = ctrl.addInputObserver({
+      onTouch: (ev) => {
+        const isRecording = recorderModeRef.current === "recording";
+        const hasSync = Boolean(activeSyncGroupRef.current);
+        if (!isRecording && !hasSync) {
+          if (
+            ev.action === TouchAction.Up ||
+            ev.action === TouchAction.Cancel
+          ) {
+            activeTouch = null;
+          }
+          return;
+        }
+
+        if (ev.action === TouchAction.Down) {
+          activeTouch = {
+            pointerId: ev.pointerId,
+            downX: ev.x,
+            downY: ev.y,
+            lastX: ev.x,
+            lastY: ev.y,
+            screenW: ev.screenWidth,
+            screenH: ev.screenHeight,
+            downAtMs: Date.now(),
+          };
+          return;
+        }
+
+        if (ev.action === TouchAction.Move) {
+          if (activeTouch && activeTouch.pointerId === ev.pointerId) {
+            activeTouch.lastX = ev.x;
+            activeTouch.lastY = ev.y;
+            if (ev.screenWidth > 0) {
+              activeTouch.screenW = ev.screenWidth;
+            }
+            if (ev.screenHeight > 0) {
+              activeTouch.screenH = ev.screenHeight;
+            }
+          }
+          return;
+        }
+
+        if (ev.action === TouchAction.Cancel) {
+          activeTouch = null;
+          return;
+        }
+
+        if (ev.action === TouchAction.Up) {
+          const downX = activeTouch ? activeTouch.downX : ev.x;
+          const downY = activeTouch ? activeTouch.downY : ev.y;
+          const upX = ev.x;
+          const upY = ev.y;
+          const sw = ev.screenWidth || activeTouch?.screenW || 1080;
+          const sh = ev.screenHeight || activeTouch?.screenH || 1920;
+          const durationMs = activeTouch
+            ? Math.max(0, Date.now() - activeTouch.downAtMs)
+            : 40;
+          activeTouch = null;
+
+          const cachedHier = uiHierarchyRef.current;
+
+          if (isRecording) {
+            setRecordedSteps((prev) => [
+              ...prev,
+              buildRecordedTouchStep({
+                order: prev.length + 1,
+                downX,
+                downY,
+                upX,
+                upY,
+                screenWidth: sw,
+                screenHeight: sh,
+                durationMs,
+                hierarchy: cachedHier,
+              }),
+            ]);
+          }
+
+          if (hasSync) {
+            const gesture = classifyTouchGesture(
+              downX,
+              downY,
+              upX,
+              upY,
+              durationMs
+            );
+            const binding = extractSemanticBindingAtPoint(
+              cachedHier,
+              downX,
+              downY,
+              sw,
+              sh
+            );
+            const normX = clampNorm(downX / Math.max(1, sw));
+            const normY = clampNorm(downY / Math.max(1, sh));
+            const endNormX = clampNorm(upX / Math.max(1, sw));
+            const endNormY = clampNorm(upY / Math.max(1, sh));
+
+            if (gesture === "swipe") {
+              fireSyncDispatch(`滑动 ${binding.labelHint}`, {
+                action: "swipe",
+                target: binding.target,
+                normX,
+                normY,
+                endNormX,
+                endNormY,
+                durationMs: Math.min(3000, Math.max(180, durationMs)),
+              });
+            } else if (gesture === "longPress") {
+              fireSyncDispatch(`长按 ${binding.labelHint}`, {
+                action: "longPress",
+                target: binding.target,
+                normX,
+                normY,
+                durationMs: Math.min(4000, Math.max(600, durationMs)),
+              });
+            } else {
+              fireSyncDispatch(`点击 ${binding.labelHint}`, {
+                action: "tap",
+                target: binding.target,
+                normX,
+                normY,
+              });
+            }
+          }
+
+          scheduleBackgroundHierarchyRefresh();
+        }
+      },
+      onKey: (keyCode, action) => {
+        if (action === KeyAction.Up) {
+          return;
+        }
+        const isRecording = recorderModeRef.current === "recording";
+        const hasSync = Boolean(activeSyncGroupRef.current);
+        if (!isRecording && !hasSync) {
+          return;
+        }
+        if (isRecording) {
+          setRecordedSteps((prev) => [
+            ...prev,
+            {
+              id: nextDraftStepId(),
+              order: prev.length + 1,
+              name: `按键 KeyCode ${keyCode}`,
+              type: "keyEvent",
+              keyCode,
+              onError: "abort",
+            },
+          ]);
+        }
+        if (hasSync) {
+          fireSyncDispatch(`按键 KeyCode ${keyCode}`, {
+            action: "keyEvent",
+            keyCode,
+          });
+        }
+        scheduleBackgroundHierarchyRefresh();
+      },
+      onText: (text) => {
+        const isRecording = recorderModeRef.current === "recording";
+        const hasSync = Boolean(activeSyncGroupRef.current);
+        if (!isRecording && !hasSync) {
+          return;
+        }
+        if (isRecording) {
+          setRecordedSteps((prev) => [
+            ...prev,
+            {
+              id: nextDraftStepId(),
+              order: prev.length + 1,
+              name: `输入 "${text.slice(0, 16)}"`,
+              type: "inputText",
+              text,
+              onError: "abort",
+            },
+          ]);
+        }
+        if (hasSync) {
+          fireSyncDispatch(`输入 "${text.slice(0, 16)}"`, {
+            action: "inputText",
+            text,
+          });
+        }
+        scheduleBackgroundHierarchyRefresh();
+      },
+    });
+
     void ctrl.connect().catch(() => {
       // Connection error state is surfaced via onStateChange("error", ...)
     });
 
     return () => {
+      detachObserver();
       if (controllerRef.current === ctrl) {
         controllerRef.current = null;
         setControllerInstance(null);
@@ -266,6 +578,11 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   }, [activeSession.sessionId, activeSession.qualityPreset]);
 
   const handleExplicitExit = useCallback(() => {
+    if (activeSyncGroupRef.current) {
+      const gid = activeSyncGroupRef.current.id;
+      activeSyncGroupRef.current = null;
+      void deleteSyncGroup(gid).catch(() => {});
+    }
     serverReleasedRef.current = true;
     if (controllerRef.current) {
       const ctrl = controllerRef.current;
@@ -276,6 +593,31 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     }
     onExit();
   }, [activeSession.sessionId, onExit]);
+
+  const handleStartRecording = useCallback(() => {
+    setRecorderMode("recording");
+    if (!uiHierarchyRef.current) {
+      void refreshHierarchySilently();
+    }
+  }, [refreshHierarchySilently]);
+
+  const handleQuickRecordToggle = useCallback(() => {
+    setPanelOpen(true);
+    setActiveRightTab("recorder");
+    if (recorderModeRef.current === "idle") {
+      handleStartRecording();
+    }
+  }, [handleStartRecording]);
+
+  const handleSyncGroupChange = useCallback(
+    (grp: SyncGroup | null) => {
+      setActiveSyncGroup(grp);
+      if (grp && !uiHierarchyRef.current) {
+        void refreshHierarchySilently();
+      }
+    },
+    [refreshHierarchySilently]
+  );
 
   const handleCaptureUIHierarchy = useCallback(async () => {
     if (uiLoading || !device.serial) {
@@ -359,7 +701,9 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     isDeviceUnplugged ||
     ((connectionState === "closed" || connectionState === "error") &&
       Boolean(disconnectReason));
-  const isWebCodecs = hudStats.engineName === "WebCodecs GPU";
+  const isCanvasEngine =
+    hudStats.engineName === "WebCodecs GPU" ||
+    hudStats.engineName === "MJPEG Canvas";
   const isInspectorTabActive = panelOpen && activeRightTab === "inspector";
 
   const resolvedExtensionTabs = useMemo<StudioTabDescriptor[]>(() => {
@@ -386,6 +730,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
               pickMode={inspectorPickMode}
               hoveredNodeId={hoveredNodeId}
               selectedNodeId={selectedNodeId}
+              platform={device.platform || "android"}
               onCapture={() => void handleCaptureUIHierarchy()}
               onTogglePickMode={setInspectorPickMode}
               onHoverNode={setHoveredNodeId}
@@ -394,11 +739,63 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
           ),
         };
       }
+      if (slot.id === "webview" && !slot.render) {
+        return {
+          ...slot,
+          disabled: false,
+          render: () => (
+            <WebViewPanel
+              serial={device.serial}
+              platform={device.platform || "android"}
+              disabled={isDeviceUnplugged}
+            />
+          ),
+        };
+      }
+      if (slot.id === "recorder" && !slot.render) {
+        return {
+          ...slot,
+          disabled: false,
+          badge:
+            recordedSteps.length > 0 ? String(recordedSteps.length) : undefined,
+          render: () => (
+            <RecorderDrawer
+              mode={recorderMode}
+              steps={recordedSteps}
+              platform={device.platform || "android"}
+              defaultCaseName={`${formatDeviceDisplayName(device)} 回归测试`}
+              onStart={handleStartRecording}
+              onPause={() => setRecorderMode("paused")}
+              onResume={() => setRecorderMode("recording")}
+              onStop={() => setRecorderMode("idle")}
+              onChangeSteps={setRecordedSteps}
+            />
+          ),
+        };
+      }
+      if (slot.id === "sync" && !slot.render) {
+        return {
+          ...slot,
+          disabled: false,
+          badge: activeSyncGroup
+            ? `${activeSyncGroup.followerSerials.length}台`
+            : undefined,
+          render: () => (
+            <SyncGroupPanel
+              masterDevice={device}
+              currentUser={currentUser}
+              activeGroup={activeSyncGroup}
+              recentLogs={syncLogs}
+              onGroupChange={handleSyncGroupChange}
+            />
+          ),
+        };
+      }
       return slot;
     });
   }, [
     extensionTabs,
-    device.serial,
+    device,
     isDeviceUnplugged,
     uiHierarchy,
     uiLoading,
@@ -407,6 +804,13 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     hoveredNodeId,
     selectedNodeId,
     handleCaptureUIHierarchy,
+    recorderMode,
+    recordedSteps,
+    handleStartRecording,
+    currentUser,
+    activeSyncGroup,
+    syncLogs,
+    handleSyncGroupChange,
   ]);
 
   return (
@@ -416,6 +820,16 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         stats={hudStats}
         connectionState={connectionState}
         panelOpen={panelOpen}
+        recorderMode={recorderMode}
+        recordedStepsCount={recordedSteps.length}
+        activeSyncFollowersCount={
+          activeSyncGroup ? activeSyncGroup.followerSerials.length : 0
+        }
+        onQuickRecordAction={handleQuickRecordToggle}
+        onOpenSyncPanel={() => {
+          setPanelOpen(true);
+          setActiveRightTab("sync");
+        }}
         onSelectQuality={(preset: QualityPresetName) =>
           controllerRef.current?.setQuality(preset)
         }
@@ -494,7 +908,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                     <canvas
                       ref={canvasRef}
                       className={
-                        isWebCodecs
+                        isCanvasEngine
                           ? "block h-full w-full pointer-events-none"
                           : "hidden"
                       }
@@ -504,7 +918,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                       muted
                       playsInline
                       className={
-                        !isWebCodecs
+                        !isCanvasEngine
                           ? "block h-full w-full object-fill pointer-events-none"
                           : "hidden"
                       }
@@ -515,7 +929,9 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/85 text-slate-200">
                         <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
                         <span className="text-xs font-medium">
-                          正在同步首帧 H.264 画面...
+                          {device.platform === "ios"
+                            ? "正在同步首帧 iOS WDA 画面..."
+                            : "正在同步首帧 H.264 画面..."}
                         </span>
                       </div>
                     )}

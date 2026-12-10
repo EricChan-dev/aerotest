@@ -11,10 +11,13 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { DeviceCard } from "../components/DeviceCard";
+import { IOSWDAModal } from "../components/IOSWDAModal";
 import {
+  type DevicePlatformFilter,
   type DeviceStateFilter,
+  getEffectivePlatform,
   selectOrderedDevices,
   useDeviceStore,
 } from "../stores/deviceStore";
@@ -34,6 +37,12 @@ const FILTER_PILLS: Array<{ value: DeviceStateFilter; label: string }> = [
   { value: "OFFLINE", label: "已离线" },
 ];
 
+const PLATFORM_PILLS: Array<{ value: DevicePlatformFilter; label: string }> = [
+  { value: "ALL", label: "全部平台" },
+  { value: "android", label: "Android" },
+  { value: "ios", label: "iOS" },
+];
+
 export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
   currentUser,
   connectingSerial,
@@ -46,11 +55,17 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
     loading,
     searchQuery,
     stateFilter,
+    platformFilter,
     loadDevices,
     renameAlias,
     setSearchQuery,
     setStateFilter,
+    setPlatformFilter,
   } = useDeviceStore();
+
+  const [wdaModalDevice, setWdaModalDevice] = useState<DeviceSnapshot | null>(
+    null
+  );
 
   const allDevices = useMemo(() => Object.values(devices), [devices]);
 
@@ -58,9 +73,16 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
     let idle = 0;
     let busy = 0;
     let offline = 0;
+    let androidCount = 0;
+    let iosCount = 0;
     const onlineAgents = new Set<string>();
 
     for (const d of allDevices) {
+      if (getEffectivePlatform(d) === "ios") {
+        iosCount++;
+      } else {
+        androidCount++;
+      }
       if (d.state === "IDLE") {
         idle++;
         onlineAgents.add(d.agentId || "local-embedded");
@@ -77,14 +99,28 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
       idle,
       busy,
       offline,
+      androidCount,
+      iosCount,
       onlineNodes: onlineAgents.size,
     };
   }, [allDevices]);
 
   const filteredDevices = useMemo(
-    () => selectOrderedDevices(devices, searchQuery, stateFilter),
-    [devices, searchQuery, stateFilter]
+    () =>
+      selectOrderedDevices(devices, searchQuery, stateFilter, platformFilter),
+    [devices, searchQuery, stateFilter, platformFilter]
   );
+
+  const countForPlatform = (p: DevicePlatformFilter): number => {
+    switch (p) {
+      case "ALL":
+        return kpis.total;
+      case "android":
+        return kpis.androidCount;
+      case "ios":
+        return kpis.iosCount;
+    }
+  };
 
   const countForFilter = (f: DeviceStateFilter): number => {
     switch (f) {
@@ -192,7 +228,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索型号、备注名、序列号、Android 版本或占用人..."
+            placeholder="搜索型号、备注名、序列号、Android/iOS 版本或占用人..."
             aria-label="搜索设备"
             className="h-8 w-full rounded-lg border border-subtle bg-canvas pl-9 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-blue-500 focus:outline-none"
           />
@@ -209,6 +245,34 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center rounded-lg border border-subtle bg-canvas p-0.5"
+            role="group"
+            aria-label="设备平台筛选"
+          >
+            {PLATFORM_PILLS.map((pill) => {
+              const active = platformFilter === pill.value;
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  data-testid={`platform-filter-${pill.value}`}
+                  onClick={() => setPlatformFilter(pill.value)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                    active
+                      ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  <span className="rounded bg-slate-500/10 px-1.5 py-0.2 font-mono text-[10px] tabular-nums">
+                    {countForPlatform(pill.value)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div
             className="inline-flex items-center rounded-lg border border-subtle bg-canvas p-0.5"
             role="group"
@@ -258,10 +322,10 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
             <Cable className="h-7 w-7" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-[var(--text-primary)]">
-            暂未发现已接入的 Android 真机
+            暂未发现已接入的 Android 真机（同时支持 iOS 真机）
           </h2>
           <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-[var(--text-muted)]">
-            请通过 USB 数据线将 Android 手机接入当前机器或远端 Agent 节点，开启「开发者选项 → USB 调试」并在手机弹窗中点击授权。
+            请通过 USB 数据线将 Android 或 iPhone 真机接入当前机器或远端 Agent 节点：Android 开启「USB 调试」并点击授权，iOS 点击「信任此电脑」即可免 iproxy 自动上线。
           </p>
           <div className="mt-5 flex items-center gap-2 rounded-xl border border-subtle bg-canvas px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
             <Terminal className="h-4 w-4 text-blue-500" />
@@ -281,6 +345,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
             onClick={() => {
               setSearchQuery("");
               setStateFilter("ALL");
+              setPlatformFilter("ALL");
             }}
             className="mt-3 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-blue-600 hover:border-blue-500/40 dark:text-blue-400"
           >
@@ -300,10 +365,16 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
               connecting={connectingSerial === dev.serial}
               onConnect={onStartRemote}
               onRenameAlias={renameAlias}
+              onConfigureWDA={(d) => setWdaModalDevice(d)}
             />
           ))}
         </section>
       )}
+      <IOSWDAModal
+        device={wdaModalDevice}
+        onClose={() => setWdaModalDevice(null)}
+        onConfigured={() => void loadDevices()}
+      />
     </main>
   );
 };

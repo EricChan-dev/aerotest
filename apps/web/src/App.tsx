@@ -2,13 +2,14 @@ import type { DeviceSnapshot } from "@aerotest/protocol";
 import { Loader2 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { formatDeviceDisplayName } from "./components/DeviceCard";
-import { HeaderBar } from "./components/HeaderBar";
+import { HeaderBar, type TopWorkspaceNav } from "./components/HeaderBar";
 import {
   ApiError,
   type CreateSessionResponse,
   createSession,
 } from "./lib/api";
 import { AuthPage } from "./pages/AuthPage";
+import { AutomationPage } from "./pages/AutomationPage";
 import { DeviceHubPage } from "./pages/DeviceHubPage";
 import { RemoteStudioPage } from "./pages/RemoteStudioPage";
 import { useAuthStore } from "./stores/authStore";
@@ -30,6 +31,7 @@ export const App: React.FC = () => {
 
   const [activeSession, setActiveSession] =
     useState<CreateSessionResponse | null>(null);
+  const [activeNav, setActiveNav] = useState<TopWorkspaceNav>("hub");
   const [connectingSerial, setConnectingSerial] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -108,6 +110,8 @@ export const App: React.FC = () => {
         user={user}
         wsConnected={wsConnected}
         activeDeviceLabel={activeDeviceLabel}
+        activeNav={activeNav}
+        onNavigate={setActiveNav}
         onBackToHub={activeSession ? handleExitRemote : undefined}
         onLogout={mode === "password" ? () => void handleLogout() : undefined}
       />
@@ -124,8 +128,11 @@ export const App: React.FC = () => {
       ) : activeSession ? (
         <RemoteStudioPage
           activeSession={activeSession}
+          currentUser={user}
           onExit={handleExitRemote}
         />
+      ) : activeNav === "automation" ? (
+        <AutomationPage currentUser={user} />
       ) : (
         <DeviceHubPage
           currentUser={user}

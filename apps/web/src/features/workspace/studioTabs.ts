@@ -6,6 +6,9 @@ export type StudioTabId =
   | "control"
   | "apps"
   | "inspector"
+  | "webview"
+  | "recorder"
+  | "sync"
   | "logcat"
   | (string & {});
 
@@ -33,4 +36,7 @@ export const DEFAULT_STUDIO_EXTENSION_SLOTS: StudioTabDescriptor[] = [
   { id: "control", label: "远控面板" },
   { id: "apps", label: "应用管理" },
   { id: "inspector", label: "UI 检视" },
+  { id: "webview", label: "WebView" },
+  { id: "recorder", label: "录制器" },
+  { id: "sync", label: "1控N同步" },
 ];

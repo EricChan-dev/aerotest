@@ -1,6 +1,7 @@
 import type { UIHierarchyResult, UINode } from "@aerotest/protocol";
 import {
   AlertCircle,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { extractNodeSemanticBinding } from "../features/automation/recorderEngine";
+import { saveElement } from "../lib/api";
 import { copyTextToClipboard } from "../lib/clipboard";
 import {
   collectAncestorIds,
@@ -30,6 +33,7 @@ export interface UIInspectorPanelProps {
   pickMode: boolean;
   hoveredNodeId: string | null;
   selectedNodeId: string | null;
+  platform?: string;
   onCapture: () => void;
   onTogglePickMode: (enabled: boolean) => void;
   onHoverNode: (nodeId: string | null) => void;
@@ -106,6 +110,7 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
   pickMode,
   hoveredNodeId,
   selectedNodeId,
+  platform = "android",
   onCapture,
   onTogglePickMode,
   onHoverNode,
@@ -119,6 +124,8 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
     key: string;
     status: "copied" | "failed";
   } | null>(null);
+  const [savingElement, setSavingElement] = useState(false);
+  const [savedElementOk, setSavedElementOk] = useState<string | null>(null);
 
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -210,6 +217,42 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
       setCopyFeedback(null);
       copyTimerRef.current = null;
     }, 1600);
+  };
+
+  const handleSaveToElementLibrary = async () => {
+    if (!selectedNode || savingElement) {
+      return;
+    }
+    setSavingElement(true);
+    setSavedElementOk(null);
+    try {
+      const w = Math.max(1, hierarchy?.width || 1080);
+      const h = Math.max(1, hierarchy?.height || 1920);
+      const cx = (selectedNode.bounds.left + selectedNode.bounds.right) / 2 / w;
+      const cy = (selectedNode.bounds.top + selectedNode.bounds.bottom) / 2 / h;
+      const binding = extractNodeSemanticBinding(selectedNode, cx, cy);
+      const elName =
+        selectedNode.text.trim() ||
+        selectedNode.contentDesc.trim() ||
+        formatShortResourceId(selectedNode.resourceId) ||
+        formatShortClassName(selectedNode.className);
+      const effectivePlatform =
+        hierarchy?.dumpSource === "wda" ? "ios" : platform;
+      const saved = await saveElement({
+        projectId: "default",
+        name: elName,
+        platform: effectivePlatform,
+        strategy: binding.strategy,
+        selector: binding.selector,
+        semantic: binding.target,
+      });
+      setSavedElementOk(`已存入元素库: ${saved.name}`);
+      setTimeout(() => setSavedElementOk(null), 2000);
+    } catch {
+      setSavedElementOk("存入元素库失败");
+    } finally {
+      setSavingElement(false);
+    }
   };
 
   const locatorItems: LocatorItem[] = useMemo(() => {
@@ -406,10 +449,16 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                   hierarchy.dumpSource === "uiautomator"
                     ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    : hierarchy.dumpSource === "wda"
+                      ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 }`}
               >
-                {hierarchy.dumpSource === "uiautomator" ? "UIA2" : "ActivityView"}
+                {hierarchy.dumpSource === "uiautomator"
+                  ? "UIA2"
+                  : hierarchy.dumpSource === "wda"
+                    ? "WDA XCUITest"
+                    : "ActivityView"}
               </span>
               <span className="font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
                 {totalNodes} 节点
@@ -500,11 +549,28 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
                 <span className="truncate font-mono text-xs font-semibold text-[var(--text-primary)]">
                   {formatShortClassName(selectedNode.className)}
                 </span>
-                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                  [{selectedNode.bounds.left},{selectedNode.bounds.top}][
-                  {selectedNode.bounds.right},{selectedNode.bounds.bottom}]
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingElement}
+                    onClick={() => void handleSaveToElementLibrary()}
+                    data-testid="save-node-to-library-btn"
+                    className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-600 hover:text-white dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white disabled:opacity-50"
+                  >
+                    <BookmarkPlus className="h-2.5 w-2.5" />
+                    <span>{savingElement ? "保存中..." : "存入元素库"}</span>
+                  </button>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                    [{selectedNode.bounds.left},{selectedNode.bounds.top}][
+                    {selectedNode.bounds.right},{selectedNode.bounds.bottom}]
+                  </span>
+                </div>
               </div>
+              {savedElementOk && (
+                <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {savedElementOk}
+                </div>
+              )}
 
               {/* Boolean Flags Row */}
               <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">

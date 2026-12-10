@@ -102,7 +102,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   const codedH = screenMeta?.codedHeight || 0;
   const rotationDeg = ((screenMeta?.rotation ?? 0) % 4) * 90;
 
-  const isWideInspector = activeTab === "inspector";
+  const isWideInspector =
+    activeTab === "inspector" ||
+    activeTab === "webview" ||
+    activeTab === "recorder" ||
+    activeTab === "sync";
 
   return (
     <aside
@@ -351,8 +355,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-[var(--text-muted)]">系统 / SDK</dt>
                 <dd className="font-medium text-[var(--text-primary)] tabular-nums">
-                  Android {device.androidVersion || "--"} · API{" "}
-                  {device.sdkInt || "--"}
+                  {device.platform === "ios" ? (
+                    <>iOS {device.androidVersion || "--"}</>
+                  ) : (
+                    <>
+                      Android {device.androidVersion || "--"} · API{" "}
+                      {device.sdkInt || "--"}
+                    </>
+                  )}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">

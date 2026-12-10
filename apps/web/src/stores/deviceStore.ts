@@ -1,8 +1,18 @@
-import type { DeviceSnapshot, DeviceState, HubEvent } from "@aerotest/protocol";
+import type {
+  DevicePlatform,
+  DeviceSnapshot,
+  DeviceState,
+  HubEvent,
+} from "@aerotest/protocol";
 import { create } from "zustand";
 import * as api from "../lib/api";
 
 export type DeviceStateFilter = "ALL" | DeviceState;
+export type DevicePlatformFilter = "ALL" | DevicePlatform;
+
+export function getEffectivePlatform(dev: DeviceSnapshot): DevicePlatform {
+  return dev.platform === "ios" ? "ios" : "android";
+}
 
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 5000;
@@ -14,6 +24,7 @@ export interface DeviceStoreState {
   wsConnected: boolean;
   searchQuery: string;
   stateFilter: DeviceStateFilter;
+  platformFilter: DevicePlatformFilter;
 
   loadDevices: () => Promise<void>;
   connectEvents: () => void;
@@ -21,6 +32,7 @@ export interface DeviceStoreState {
   renameAlias: (serial: string, alias: string) => Promise<DeviceSnapshot>;
   setSearchQuery: (query: string) => void;
   setStateFilter: (filter: DeviceStateFilter) => void;
+  setPlatformFilter: (filter: DevicePlatformFilter) => void;
   reset: () => void;
 }
 
@@ -33,11 +45,16 @@ const STATE_SORT_WEIGHT: Record<DeviceState, number> = {
 export function selectOrderedDevices(
   devicesMap: Record<string, DeviceSnapshot>,
   searchQuery: string,
-  stateFilter: DeviceStateFilter
+  stateFilter: DeviceStateFilter,
+  platformFilter: DevicePlatformFilter = "ALL"
 ): DeviceSnapshot[] {
   const q = searchQuery.trim().toLowerCase();
   const list = Object.values(devicesMap).filter((dev) => {
     if (stateFilter !== "ALL" && dev.state !== stateFilter) {
+      return false;
+    }
+    const plat = getEffectivePlatform(dev);
+    if (platformFilter !== "ALL" && plat !== platformFilter) {
       return false;
     }
     if (!q) {
@@ -48,6 +65,7 @@ export function selectOrderedDevices(
       dev.brand,
       dev.model,
       dev.serial,
+      plat,
       dev.androidVersion,
       dev.agentId,
       dev.lease?.ownerName ?? "",
@@ -118,6 +136,7 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => ({
   wsConnected: false,
   searchQuery: "",
   stateFilter: "ALL",
+  platformFilter: "ALL",
 
   loadDevices: async () => {
     set({ loading: true, error: null });
@@ -290,6 +309,9 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => ({
 
   setStateFilter: (filter: DeviceStateFilter) => set({ stateFilter: filter }),
 
+  setPlatformFilter: (filter: DevicePlatformFilter) =>
+    set({ platformFilter: filter }),
+
   reset: () => {
     get().disconnect();
     set({
@@ -299,6 +321,7 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => ({
       wsConnected: false,
       searchQuery: "",
       stateFilter: "ALL",
+      platformFilter: "ALL",
     });
   },
 }));

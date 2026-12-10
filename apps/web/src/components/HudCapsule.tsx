@@ -1,22 +1,30 @@
 import type { QualityPresetName } from "@aerotest/protocol";
 import {
   Activity,
+  CircleDot,
   Cpu,
   Gauge,
   LogOut,
   PanelRightClose,
   PanelRightOpen,
+  RadioTower,
 } from "lucide-react";
 import React from "react";
 import type {
   SessionConnectionState,
   SessionHudStats,
 } from "../features/remote/sessionController";
+import type { RecorderMode } from "./RecorderDrawer";
 
 export interface HudCapsuleProps {
   stats: SessionHudStats;
   connectionState: SessionConnectionState;
   panelOpen: boolean;
+  recorderMode?: RecorderMode;
+  recordedStepsCount?: number;
+  activeSyncFollowersCount?: number;
+  onQuickRecordAction?: () => void;
+  onOpenSyncPanel?: () => void;
   onSelectQuality: (preset: QualityPresetName) => void;
   onTogglePanel: () => void;
   onExit: () => void;
@@ -42,6 +50,11 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
   stats,
   connectionState,
   panelOpen,
+  recorderMode = "idle",
+  recordedStepsCount = 0,
+  activeSyncFollowersCount = 0,
+  onQuickRecordAction,
+  onOpenSyncPanel,
   onSelectQuality,
   onTogglePanel,
   onExit,
@@ -103,17 +116,32 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
             stats.engineName === "WebCodecs GPU"
               ? "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300"
-              : "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+              : stats.engineName === "MJPEG Canvas"
+                ? "border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300"
+                : "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300"
           }`}
           title={
             stats.engineName === "WebCodecs GPU"
               ? "浏览器硬件加速 WebCodecs H.264 零缓冲直解"
-              : "JMuxer MediaSource 低延迟兼容解码 (支持非 HTTPS 局域网)"
+              : stats.engineName === "MJPEG Canvas"
+                ? "iOS WDA createImageBitmap 零泄漏 Canvas 渲染引擎"
+                : "JMuxer MediaSource 低延迟兼容解码 (支持非 HTTPS 局域网)"
           }
         >
           <Cpu className="h-3 w-3" />
           {stats.engineName}
         </span>
+
+        {activeSyncFollowersCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenSyncPanel}
+            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+          >
+            <RadioTower className="h-3 w-3 animate-pulse" />
+            <span>1控{activeSyncFollowersCount} 语义同步中</span>
+          </button>
+        )}
 
         {connectionState === "connecting" && (
           <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
@@ -122,8 +150,40 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
         )}
       </div>
 
-      {/* Right Controls: Quality Preset + Panel Toggle + Exit */}
+      {/* Right Controls: Recorder Quick Switch + Quality Preset + Panel Toggle + Exit */}
       <div className="flex items-center gap-2">
+        {onQuickRecordAction && (
+          <button
+            type="button"
+            onClick={onQuickRecordAction}
+            data-testid="hud-record-btn"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+              recorderMode === "recording"
+                ? "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                : recorderMode === "paused"
+                  ? "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  : "border-subtle bg-surface text-[var(--text-secondary)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
+            }`}
+          >
+            <CircleDot
+              className={`h-3.5 w-3.5 ${
+                recorderMode === "recording"
+                  ? "animate-pulse text-rose-500"
+                  : recorderMode === "paused"
+                    ? "text-amber-500"
+                    : ""
+              }`}
+            />
+            <span>
+              {recorderMode === "recording"
+                ? `录制中 (${recordedStepsCount})`
+                : recorderMode === "paused"
+                  ? `已暂停 (${recordedStepsCount})`
+                  : "语义录制"}
+            </span>
+          </button>
+        )}
+
         <div
           className="inline-flex items-center rounded-lg border border-subtle bg-canvas p-0.5"
           role="group"

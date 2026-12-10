@@ -2,17 +2,23 @@ import type { AuthUser } from "@aerotest/protocol";
 import {
   ChevronLeft,
   Cpu,
+  FlaskConical,
+  LayoutGrid,
   LogOut,
   Moon,
   Radio,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { useThemeStore } from "../stores/themeStore";
 import type { SidecarStatus } from "../types/desktop";
 import { DesktopHostModal } from "./DesktopHostModal";
+import { UpdaterDiagModal } from "./UpdaterDiagModal";
+
+export type TopWorkspaceNav = "hub" | "automation";
 
 export interface HeaderBarProps {
   version?: string;
@@ -21,6 +27,8 @@ export interface HeaderBarProps {
   user: AuthUser | null;
   wsConnected: boolean;
   activeDeviceLabel?: string | null;
+  activeNav?: TopWorkspaceNav;
+  onNavigate?: (nav: TopWorkspaceNav) => void;
   onBackToHub?: () => void;
   onLogout?: () => void;
 }
@@ -32,6 +40,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   user,
   wsConnected,
   activeDeviceLabel,
+  activeNav = "hub",
+  onNavigate,
   onBackToHub,
   onLogout,
 }) => {
@@ -45,6 +55,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     null
   );
   const [desktopModalOpen, setDesktopModalOpen] = useState<boolean>(false);
+  const [updaterModalOpen, setUpdaterModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!desktopBridge) {
@@ -108,6 +119,40 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               {version}
             </span>
           </div>
+
+          {authenticated && !activeDeviceLabel && onNavigate && (
+            <nav
+              aria-label="主工作区导航"
+              className="ml-2 inline-flex items-center rounded-lg border border-subtle bg-canvas/80 p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="nav-tab-hub"
+                onClick={() => onNavigate("hub")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all ${
+                  activeNav === "hub"
+                    ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>设备中心</span>
+              </button>
+              <button
+                type="button"
+                data-testid="nav-tab-automation"
+                onClick={() => onNavigate("automation")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all ${
+                  activeNav === "automation"
+                    ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                <span>自动化与报告</span>
+              </button>
+            </nav>
+          )}
 
           {activeDeviceLabel && (
             <div className="flex items-center gap-2 pl-2 before:mr-1 before:h-4 before:w-px before:bg-[var(--border-subtle)]">
@@ -197,6 +242,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </div>
           )}
 
+          {authenticated && (
+            <button
+              type="button"
+              data-testid="open-updater-diag-btn"
+              onClick={() => setUpdaterModalOpen(true)}
+              title="打开系统热更新与一键脱敏诊断中心"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+              <span className="hidden sm:inline">热更新与诊断</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -244,6 +302,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         onClose={() => setDesktopModalOpen(false)}
         bridge={desktopBridge}
         initialStatus={desktopStatus}
+      />
+    )}
+    {authenticated && (
+      <UpdaterDiagModal
+        open={updaterModalOpen}
+        onClose={() => setUpdaterModalOpen(false)}
       />
     )}
     </>

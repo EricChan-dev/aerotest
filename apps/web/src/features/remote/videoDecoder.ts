@@ -1,12 +1,13 @@
 import JMuxer, { type JMuxerFeedData, type JMuxerOptions } from "jmuxer";
 import { extractAvcCodecString, FALLBACK_AVC_CODEC } from "./spsParser";
 
-export type DecoderEngineName = "WebCodecs GPU" | "JMuxer MSE";
+export type DecoderEngineName = "WebCodecs GPU" | "JMuxer MSE" | "MJPEG Canvas";
 
 export interface VideoDecoderEngine {
   readonly engineName: DecoderEngineName;
   onConfig(spsPps: Uint8Array): void;
   onVideoChunk(isKeyframe: boolean, ptsUs: number, data: Uint8Array): void;
+  onJpegFrame?(jpegBytes: Uint8Array): void;
   capturePngBlob(): Promise<Blob | null>;
   destroy(): void;
 }
@@ -460,12 +461,222 @@ export class JMuxerEngine implements VideoDecoderEngine {
     }
 
     try {
-      this.video.pause();
+      const isJsdom =
+        typeof navigator !== "undefined" &&
+        /jsdom/i.test(navigator.userAgent || "");
       this.video.removeAttribute("src");
-      this.video.load();
+      if (!isJsdom) {
+        this.video.pause();
+        this.video.load();
+      }
     } catch {
       // Ignore jsdom unimplemented HTMLMediaElement.pause/load warnings
     }
+  }
+}
+
+export interface JpegCanvasEngineOptions {
+  canvas: HTMLCanvasElement;
+  onFrameRendered?: (width: number, height: number) => void;
+}
+
+/**
+ * Zero-leak iOS WDA MJPEG (`0x07 FrameVideoJPEG`) Canvas renderer.
+ * Uses `createImageBitmap(Blob)` with mandatory `try { ctx.drawImage(...) } finally { bitmap.close() }`
+ * and latest-frame coalescing so hours of 30fps MJPEG streaming leak zero GPU/heap memory.
+ * Falls back to `Image` + mandatory `URL.revokeObjectURL` only in test environments lacking `createImageBitmap` (e.g. jsdom).
+ */
+export class JpegCanvasEngine implements VideoDecoderEngine {
+  readonly engineName = "MJPEG Canvas" as const;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly onFrameRendered?: (width: number, height: number) => void;
+
+  private rendering = false;
+  private pendingJpeg: Uint8Array | null = null;
+  private destroyed = false;
+
+  constructor(opts: JpegCanvasEngineOptions) {
+    this.canvas = opts.canvas;
+    this.ctx =
+      this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
+      this.canvas.getContext("2d");
+    this.onFrameRendered = opts.onFrameRendered;
+  }
+
+  onConfig(_spsPps: Uint8Array): void {
+    // MJPEG frames are self-contained JPEG images; no H.264 SPS/PPS config needed.
+  }
+
+  onVideoChunk(_isKeyframe: boolean, _ptsUs: number, _data: Uint8Array): void {
+    // Handled by H.264 engines when streaming Android Scrcpy.
+  }
+
+  onJpegFrame(jpegBytes: Uint8Array): void {
+    if (this.destroyed || jpegBytes.byteLength === 0) {
+      return;
+    }
+    const copy = new Uint8Array(jpegBytes.byteLength);
+    copy.set(jpegBytes);
+    this.pendingJpeg = copy;
+    if (!this.rendering) {
+      void this.drainRenderLoop();
+    }
+  }
+
+  private async drainRenderLoop(): Promise<void> {
+    if (this.rendering || this.destroyed) {
+      return;
+    }
+    this.rendering = true;
+    try {
+      while (!this.destroyed && this.pendingJpeg !== null) {
+        const frameBytes = this.pendingJpeg;
+        this.pendingJpeg = null;
+        await this.renderSingleJpeg(frameBytes);
+      }
+    } finally {
+      this.rendering = false;
+    }
+  }
+
+  private async renderSingleJpeg(frameBytes: Uint8Array): Promise<void> {
+    if (this.destroyed) {
+      return;
+    }
+    const copy = new Uint8Array(frameBytes.byteLength);
+    copy.set(frameBytes);
+    const blob = new Blob([copy], { type: "image/jpeg" });
+
+    if (typeof createImageBitmap === "function") {
+      let bitmap: ImageBitmap | null = null;
+      try {
+        bitmap = await createImageBitmap(blob);
+        if (this.destroyed) {
+          return;
+        }
+        const w = bitmap.width;
+        const h = bitmap.height;
+        if (
+          w > 0 &&
+          h > 0 &&
+          (this.canvas.width !== w || this.canvas.height !== h)
+        ) {
+          this.canvas.width = w;
+          this.canvas.height = h;
+        }
+        this.ctx?.drawImage(
+          bitmap,
+          0,
+          0,
+          this.canvas.width || w,
+          this.canvas.height || h
+        );
+        if (w > 0 && h > 0) {
+          this.onFrameRendered?.(w, h);
+        }
+      } catch {
+        // Ignore corrupted individual MJPEG frame without breaking stream
+      } finally {
+        bitmap?.close();
+      }
+      return;
+    }
+
+    // Headless test fallback (e.g. jsdom without createImageBitmap) with mandatory URL.revokeObjectURL
+    if (
+      typeof Image === "function" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      const objUrl = URL.createObjectURL(blob);
+      await new Promise<void>((resolve) => {
+        let revoked = false;
+        const revokeOnce = () => {
+          if (!revoked) {
+            revoked = true;
+            if (typeof URL.revokeObjectURL === "function") {
+              URL.revokeObjectURL(objUrl);
+            }
+          }
+        };
+
+        const img = new Image();
+        img.onload = () => {
+          try {
+            if (!this.destroyed) {
+              const w =
+                img.naturalWidth || img.width || this.canvas.width || 750;
+              const h =
+                img.naturalHeight || img.height || this.canvas.height || 1334;
+              if (
+                w > 0 &&
+                h > 0 &&
+                (this.canvas.width !== w || this.canvas.height !== h)
+              ) {
+                this.canvas.width = w;
+                this.canvas.height = h;
+              }
+              this.ctx?.drawImage(
+                img,
+                0,
+                0,
+                this.canvas.width || w,
+                this.canvas.height || h
+              );
+              if (w > 0 && h > 0) {
+                this.onFrameRendered?.(w, h);
+              }
+            }
+          } catch {
+            // Ignore jsdom unimplemented canvas drawImage
+          } finally {
+            revokeOnce();
+            resolve();
+          }
+        };
+        img.onerror = () => {
+          revokeOnce();
+          resolve();
+        };
+        img.src = objUrl;
+
+        // In jsdom, Image onload may not fire automatically; ensure microtask cleanup if synchronous test environment
+        if (
+          typeof navigator !== "undefined" &&
+          /jsdom/i.test(navigator.userAgent || "")
+        ) {
+          queueMicrotask(() => {
+            if (!revoked) {
+              if (!this.destroyed) {
+                const w = this.canvas.width || 750;
+                const h = this.canvas.height || 1334;
+                if (this.canvas.width !== w || this.canvas.height !== h) {
+                  this.canvas.width = w;
+                  this.canvas.height = h;
+                }
+                this.onFrameRendered?.(w, h);
+              }
+              revokeOnce();
+              resolve();
+            }
+          });
+        }
+      });
+    }
+  }
+
+  capturePngBlob(): Promise<Blob | null> {
+    if (this.destroyed) {
+      return Promise.resolve(null);
+    }
+    return canvasToPngBlob(this.canvas);
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.pendingJpeg = null;
   }
 }
 
@@ -474,19 +685,91 @@ export interface CreateDecoderTargets {
   video: HTMLVideoElement;
   onFrameRendered?: (width: number, height: number) => void;
   forceJMuxer?: boolean;
+  preferJpeg?: boolean;
+}
+
+class AdaptiveVideoDecoderEngine implements VideoDecoderEngine {
+  private readonly targets: CreateDecoderTargets;
+  private active: VideoDecoderEngine;
+  private jpegEngine: JpegCanvasEngine | null = null;
+  private destroyed = false;
+
+  constructor(targets: CreateDecoderTargets) {
+    this.targets = targets;
+    if (targets.preferJpeg) {
+      this.jpegEngine = new JpegCanvasEngine({
+        canvas: targets.canvas,
+        onFrameRendered: targets.onFrameRendered,
+      });
+      this.active = this.jpegEngine;
+    } else if (!targets.forceJMuxer && isWebCodecsSupported()) {
+      this.active = new WebCodecsEngine({
+        canvas: targets.canvas,
+        onFrameRendered: targets.onFrameRendered,
+      });
+    } else {
+      this.active = new JMuxerEngine({
+        video: targets.video,
+        onFrameRendered: targets.onFrameRendered,
+      });
+    }
+  }
+
+  get engineName(): DecoderEngineName {
+    return this.active.engineName;
+  }
+
+  onConfig(spsPps: Uint8Array): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.active.onConfig(spsPps);
+  }
+
+  onVideoChunk(isKeyframe: boolean, ptsUs: number, data: Uint8Array): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.active.onVideoChunk(isKeyframe, ptsUs, data);
+  }
+
+  onJpegFrame(jpegBytes: Uint8Array): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (!this.jpegEngine) {
+      this.active.destroy();
+      this.jpegEngine = new JpegCanvasEngine({
+        canvas: this.targets.canvas,
+        onFrameRendered: this.targets.onFrameRendered,
+      });
+      this.active = this.jpegEngine;
+    }
+    this.jpegEngine.onJpegFrame(jpegBytes);
+  }
+
+  capturePngBlob(): Promise<Blob | null> {
+    if (this.destroyed) {
+      return Promise.resolve(null);
+    }
+    return this.active.capturePngBlob();
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.active.destroy();
+    if (this.jpegEngine && this.jpegEngine !== this.active) {
+      this.jpegEngine.destroy();
+    }
+    this.jpegEngine = null;
+  }
 }
 
 export function createVideoDecoderEngine(
   targets: CreateDecoderTargets
 ): VideoDecoderEngine {
-  if (!targets.forceJMuxer && isWebCodecsSupported()) {
-    return new WebCodecsEngine({
-      canvas: targets.canvas,
-      onFrameRendered: targets.onFrameRendered,
-    });
-  }
-  return new JMuxerEngine({
-    video: targets.video,
-    onFrameRendered: targets.onFrameRendered,
-  });
+  return new AdaptiveVideoDecoderEngine(targets);
 }

@@ -3,9 +3,24 @@ import type {
   AuthModeResponse,
   AuthUser,
   DeviceSnapshot,
+  FollowerSyncOutcome,
+  IOSDDIStatus,
+  IOSWDAStatus,
+  Project,
   QualityConfig,
   QualityPresetName,
+  SavedElement,
+  SyncDispatchRequest,
+  SyncGroup,
+  TestCase,
+  TestRun,
+  TestStep,
   UIHierarchyResult,
+  UpdateComponent,
+  UpdateManifestItem,
+  UpdateStatus,
+  WebViewEvalResult,
+  WebViewTarget,
 } from "@aerotest/protocol";
 
 export interface AuthSessionResponse {
@@ -430,4 +445,350 @@ export async function buildDeviceShellWsUrl(
     `/api/v1/devices/${encodeURIComponent(serial)}/shell`,
     explicitMode
   );
+}
+
+// --- Phase 2: WebView CDP / WebKit Inspector & iOS WDA/DDI ---
+
+export async function listWebViews(serial: string): Promise<WebViewTarget[]> {
+  const resp = await requestJson<{ targets?: WebViewTarget[] }>(
+    `/api/v1/devices/${encodeURIComponent(serial)}/webviews`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.targets) ? resp.targets : [];
+}
+
+export interface EvalWebViewRequest {
+  socketName?: string;
+  targetId: string;
+  expression: string;
+}
+
+export async function evalWebView(
+  serial: string,
+  req: EvalWebViewRequest
+): Promise<WebViewEvalResult> {
+  return requestJson<WebViewEvalResult>(
+    `/api/v1/devices/${encodeURIComponent(serial)}/webviews/eval`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export async function buildWebViewCdpWsUrl(
+  serial: string,
+  socketName: string,
+  targetId: string,
+  explicitMode?: "loopback" | "password"
+): Promise<string> {
+  const qs = new URLSearchParams();
+  if (socketName.trim()) {
+    qs.set("socket", socketName.trim());
+  }
+  qs.set("targetId", targetId.trim());
+  const path = `/api/v1/devices/${encodeURIComponent(serial)}/webview/cdp?${qs.toString()}`;
+  return buildAuthenticatedWsUrl(path, explicitMode);
+}
+
+export interface ConfigureIOSWDARequest {
+  wdaUrl?: string;
+  mjpegPort?: number;
+}
+
+export async function configureIOSWDA(
+  serial: string,
+  req?: ConfigureIOSWDARequest
+): Promise<IOSWDAStatus> {
+  return requestJson<IOSWDAStatus>(
+    `/api/v1/devices/${encodeURIComponent(serial)}/ios/wda`,
+    {
+      method: "POST",
+      body: req !== undefined ? JSON.stringify(req) : undefined,
+    }
+  );
+}
+
+export async function getIOSDDIStatus(serial: string): Promise<IOSDDIStatus> {
+  return requestJson<IOSDDIStatus>(
+    `/api/v1/devices/${encodeURIComponent(serial)}/ios/ddi`,
+    { method: "GET" }
+  );
+}
+
+export async function ensureIOSDDI(
+  serial: string,
+  req: { downloadUrl: string; sha256: string }
+): Promise<IOSDDIStatus> {
+  return requestJson<IOSDDIStatus>(
+    `/api/v1/devices/${encodeURIComponent(serial)}/ios/ddi`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+// --- Phase 2: Projects, Element Library, Test Cases & Test Runs ---
+
+export async function listProjects(): Promise<Project[]> {
+  const resp = await requestJson<{ projects?: Project[] }>("/api/v1/projects", {
+    method: "GET",
+  });
+  return Array.isArray(resp.projects) ? resp.projects : [];
+}
+
+export async function createProject(req: {
+  id?: string;
+  name: string;
+  description?: string;
+}): Promise<Project> {
+  return requestJson<Project>("/api/v1/projects", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function listElements(projectId?: string): Promise<SavedElement[]> {
+  const qs =
+    projectId && projectId.trim().length > 0
+      ? `?projectId=${encodeURIComponent(projectId.trim())}`
+      : "";
+  const resp = await requestJson<{ elements?: SavedElement[] }>(
+    `/api/v1/elements${qs}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.elements) ? resp.elements : [];
+}
+
+export async function saveElement(
+  req: Partial<SavedElement> & { name: string }
+): Promise<SavedElement> {
+  return requestJson<SavedElement>("/api/v1/elements", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function deleteElement(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/elements/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function listTestCases(projectId?: string): Promise<TestCase[]> {
+  const qs =
+    projectId && projectId.trim().length > 0
+      ? `?projectId=${encodeURIComponent(projectId.trim())}`
+      : "";
+  const resp = await requestJson<{ testCases?: TestCase[] }>(
+    `/api/v1/test-cases${qs}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.testCases) ? resp.testCases : [];
+}
+
+export async function getTestCase(id: string): Promise<TestCase> {
+  return requestJson<TestCase>(`/api/v1/test-cases/${encodeURIComponent(id)}`, {
+    method: "GET",
+  });
+}
+
+export interface UpsertTestCaseInput {
+  id?: string;
+  projectId?: string;
+  name: string;
+  description?: string;
+  platform?: string;
+  steps: TestStep[];
+}
+
+export async function createTestCase(
+  req: UpsertTestCaseInput
+): Promise<TestCase> {
+  return requestJson<TestCase>("/api/v1/test-cases", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function updateTestCase(
+  id: string,
+  req: UpsertTestCaseInput
+): Promise<TestCase> {
+  return requestJson<TestCase>(`/api/v1/test-cases/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function deleteTestCase(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/test-cases/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function runTestCase(
+  id: string,
+  serials: string[]
+): Promise<TestRun[]> {
+  const resp = await requestJson<{ runs?: TestRun[] }>(
+    `/api/v1/test-cases/${encodeURIComponent(id)}/run`,
+    {
+      method: "POST",
+      body: JSON.stringify({ serials }),
+    }
+  );
+  return Array.isArray(resp.runs) ? resp.runs : [];
+}
+
+export async function listTestRuns(opts?: {
+  caseId?: string;
+  limit?: number;
+}): Promise<TestRun[]> {
+  const params = new URLSearchParams();
+  if (opts?.caseId?.trim()) {
+    params.set("caseId", opts.caseId.trim());
+  }
+  if (opts?.limit && opts.limit > 0) {
+    params.set("limit", String(opts.limit));
+  }
+  const qs = params.toString();
+  const resp = await requestJson<{ runs?: TestRun[] }>(
+    `/api/v1/test-runs${qs ? `?${qs}` : ""}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.runs) ? resp.runs : [];
+}
+
+export async function getTestRun(id: string): Promise<TestRun> {
+  return requestJson<TestRun>(`/api/v1/test-runs/${encodeURIComponent(id)}`, {
+    method: "GET",
+  });
+}
+
+// --- Phase 2: 1-to-N Element-Semantic Multi-Device Sync ---
+
+export async function listSyncGroups(): Promise<SyncGroup[]> {
+  const resp = await requestJson<{ groups?: SyncGroup[] }>(
+    "/api/v1/sync-groups",
+    { method: "GET" }
+  );
+  return Array.isArray(resp.groups) ? resp.groups : [];
+}
+
+export async function createSyncGroup(req: {
+  masterSerial: string;
+  followerSerials: string[];
+  coordinateFallback: boolean;
+}): Promise<SyncGroup> {
+  return requestJson<SyncGroup>("/api/v1/sync-groups", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function deleteSyncGroup(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/sync-groups/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function dispatchSyncAction(
+  groupId: string,
+  req: SyncDispatchRequest
+): Promise<FollowerSyncOutcome[]> {
+  const resp = await requestJson<{ outcomes?: FollowerSyncOutcome[] }>(
+    `/api/v1/sync-groups/${encodeURIComponent(groupId)}/dispatch`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+  return Array.isArray(resp.outcomes) ? resp.outcomes : [];
+}
+
+// --- Phase 2: System Hot Updater & Desensitized Diagnostic Bundle ---
+
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  return requestJson<UpdateStatus>("/api/v1/system/update/status", {
+    method: "GET",
+  });
+}
+
+export interface CheckUpdatesResponse {
+  items: UpdateManifestItem[];
+  status: UpdateStatus;
+}
+
+export async function checkUpdates(): Promise<CheckUpdatesResponse> {
+  const resp = await requestJson<{
+    items?: UpdateManifestItem[];
+    status: UpdateStatus;
+  }>("/api/v1/system/update/check", {
+    method: "POST",
+  });
+  return {
+    items: Array.isArray(resp.items) ? resp.items : [],
+    status: resp.status,
+  };
+}
+
+export async function applyUpdate(req: {
+  component: UpdateComponent | string;
+  version?: string;
+  downloadUrl?: string;
+  sha256?: string;
+}): Promise<UpdateStatus> {
+  return requestJson<UpdateStatus>("/api/v1/system/update/apply", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function getDiagnosticsBundleUrl(): string {
+  return "/api/v1/diagnostics/bundle.zip";
+}
+
+export async function downloadDiagnosticsBundle(): Promise<Blob> {
+  const headers = new Headers();
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  const res = await fetch(getDiagnosticsBundleUrl(), {
+    method: "GET",
+    credentials: "include",
+    headers,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw createApiErrorFromBody(res.status, res.statusText, parseJsonSafe(text));
+  }
+  const blob = await res.blob();
+
+  if (
+    typeof document !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement("a");
+      anchor.href = objUrl;
+      anchor.download = `aerotest-diagnostics-${Math.floor(Date.now() / 1000)}.zip`;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } finally {
+      if (typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(objUrl);
+      }
+    }
+  }
+
+  return blob;
 }
