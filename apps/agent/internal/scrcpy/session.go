@@ -40,6 +40,15 @@ type ADBTransport interface {
 	OpenShellStream(ctx context.Context, serial string, cmd string) (net.Conn, error)
 }
 
+// DeviceServiceDialer is an optional extension of ADBTransport implemented by *adb.Client.
+// When available, Scrcpy dials `localabstract:scrcpy_<scid>` directly over the ADB 5037
+// Smart Socket (`host:transport:<serial>` -> `localabstract:scrcpy_<scid>`), requiring zero
+// ephemeral host `adb forward` ports and working seamlessly across container boundaries
+// (e.g. `AEROTEST_ADB_SERVER_ADDR=host.docker.internal:5037`).
+type DeviceServiceDialer interface {
+	DialDeviceService(ctx context.Context, serial string, service string) (net.Conn, error)
+}
+
 // SessionConfig configures a single device's Scrcpy v2.7 streaming and control session.
 type SessionConfig struct {
 	SessionID      string
@@ -522,12 +531,19 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		return nil, fmt.Errorf("push server jar to %s: %w", s.serial, err)
 	}
 
-	localPort, err := s.allocateAndForwardPort(parentCtx, abstractName)
-	if err != nil {
-		return nil, err
+	directDialer, useDirectService := s.adb.(DeviceServiceDialer)
+	var localPort int
+	if !useDirectService {
+		localPort, err = s.allocateAndForwardPort(parentCtx, abstractName)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	procCtx, procCancel := context.WithCancel(s.ctx)
+	stopParentWatch := context.AfterFunc(parentCtx, procCancel)
+	defer stopParentWatch()
+
 	shellLog := &cappedLogBuffer{}
 	shellDone := make(chan struct{})
 
@@ -543,6 +559,18 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	cleanupFailed := func() {
 		proc.stop(s.adb, s.serial)
 	}
+
+	hsDeadline := time.Now().Add(s.handshakeTimeout)
+	if dl, ok := parentCtx.Deadline(); ok && dl.Before(hsDeadline) {
+		hsDeadline = dl
+	}
+	hsRem := time.Until(hsDeadline)
+	if hsRem <= 0 {
+		cleanupFailed()
+		return nil, fmt.Errorf("scrcpy handshake deadline exceeded before launch on %s", s.serial)
+	}
+	hsTimer := time.AfterFunc(hsRem+50*time.Millisecond, procCancel)
+	defer hsTimer.Stop()
 
 	launchCmd := buildScrcpyLaunchCommand(remoteJarPath, scidHex, spec)
 	shellConn, err := s.adb.OpenShellStream(procCtx, s.serial, launchCmd)
@@ -560,9 +588,16 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	}()
 
 	targetAddr := fmt.Sprintf("127.0.0.1:%d", localPort)
-	hsDeadline := time.Now().Add(s.handshakeTimeout)
-	if dl, ok := parentCtx.Deadline(); ok && dl.Before(hsDeadline) {
-		hsDeadline = dl
+	targetService := "localabstract:" + abstractName
+
+	dialScrcpyStream := func(timeout time.Duration) (net.Conn, error) {
+		if useDirectService {
+			// Pass procCtx (which carries no deadline) so trackedConn stays open for the lifetime
+			// of encoderProc without leaving a short dial deadline on the upgraded stream.
+			return directDialer.DialDeviceService(procCtx, s.serial, targetService)
+		}
+		d := net.Dialer{Timeout: timeout}
+		return d.DialContext(parentCtx, "tcp", targetAddr)
 	}
 
 	// Step 1: Retry dialing videoConn until scrcpy-server writes the 0x00 dummy byte.
@@ -588,8 +623,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		if rem := time.Until(hsDeadline); rem < dialTimeout {
 			dialTimeout = rem
 		}
-		dialer := net.Dialer{Timeout: dialTimeout}
-		vc, dialErr := dialer.DialContext(parentCtx, "tcp", targetAddr)
+		vc, dialErr := dialScrcpyStream(dialTimeout)
 		if dialErr != nil {
 			if isChanClosed(shellDone) {
 				logTail := shellLog.String()
@@ -610,6 +644,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		_ = vc.SetReadDeadline(time.Now().Add(readWait))
 		var dummy [1]byte
 		_, readErr := io.ReadFull(vc, dummy[:])
+		_ = vc.SetReadDeadline(time.Time{})
 		if readErr != nil {
 			_ = vc.Close()
 			if isChanClosed(shellDone) {
@@ -632,7 +667,11 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		// Step 2 (CRITICAL): Immediately dial controlConn BEFORE reading 64-byte device meta!
 		// Scrcpy v2.7 DesktopConnection.open() blocks in localServerSocket.accept() for controlSocket
 		// right after sending the single dummy byte on videoSocket. There is NO dummy byte on controlConn.
-		cc, ctrlDialErr := dialer.DialContext(parentCtx, "tcp", targetAddr)
+		ctrlDialTimeout := 300 * time.Millisecond
+		if rem := time.Until(hsDeadline); rem > ctrlDialTimeout {
+			ctrlDialTimeout = rem
+		}
+		cc, ctrlDialErr := dialScrcpyStream(ctrlDialTimeout)
 		if ctrlDialErr != nil {
 			_ = vc.Close()
 			cleanupFailed()
@@ -642,6 +681,13 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		videoConn = vc
 		controlConn = cc
 		break
+	}
+
+	if !hsTimer.Stop() {
+		_ = videoConn.Close()
+		_ = controlConn.Close()
+		cleanupFailed()
+		return nil, fmt.Errorf("timed out waiting for scrcpy dual-socket handshake (log: %s)", shellLog.String())
 	}
 
 	proc.videoConn = videoConn
@@ -714,6 +760,14 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		logTail := shellLog.String()
 		cleanupFailed()
 		return nil, fmt.Errorf("encoder stream closed before first frame: %v (log: %s)", firstErr, logTail)
+	}
+
+	if !stopParentWatch() {
+		cleanupFailed()
+		if err := parentCtx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, procCtx.Err()
 	}
 
 	return proc, nil

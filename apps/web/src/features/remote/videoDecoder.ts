@@ -327,7 +327,11 @@ export class JMuxerEngine implements VideoDecoderEngine {
       debug: false,
     };
     const factory = opts.createMuxer ?? ((o: JMuxerOptions) => new JMuxer(o));
-    this.muxer = factory(muxerOpts);
+    try {
+      this.muxer = factory(muxerOpts);
+    } catch {
+      this.muxer = null;
+    }
 
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.handleVisibilityChange);

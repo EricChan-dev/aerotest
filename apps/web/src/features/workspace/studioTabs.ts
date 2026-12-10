@@ -25,13 +25,12 @@ export interface StudioTabDescriptor {
 }
 
 /**
- * Default extensible workspace tabs for Remote Studio.
- * M2 (Apps / UI Inspector / Logcat & Shell) and Phase 2/3 automation plugins
- * can register custom `render` implementations directly into this registry.
+ * Default extensible workspace tabs for Remote Studio right-hand panel.
+ * Live Logcat & ADB Shell live in the dedicated BottomDebugDock below the phone stage.
+ * Phase 2/3 automation plugins can register additional custom `render` tabs into this registry.
  */
 export const DEFAULT_STUDIO_EXTENSION_SLOTS: StudioTabDescriptor[] = [
   { id: "control", label: "远控面板" },
-  { id: "apps", label: "应用管理", badge: "M2", disabled: true },
-  { id: "inspector", label: "UI 检视", badge: "M2", disabled: true },
-  { id: "logcat", label: "Logcat", badge: "M2", disabled: true },
+  { id: "apps", label: "应用管理" },
+  { id: "inspector", label: "UI 检视" },
 ];

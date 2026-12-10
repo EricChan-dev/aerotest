@@ -16,7 +16,7 @@ build: build-server build-agent
 build-web:
 	pnpm --filter @aerotest/web build
 	mkdir -p apps/server/internal/webdist/dist
-	find apps/server/internal/webdist/dist -mindepth 1 ! -name '.keep' -exec rm -rf {} +
+	find apps/server/internal/webdist/dist -mindepth 1 -maxdepth 1 ! -name '.keep' -exec rm -rf {} +
 	cp -R apps/web/dist/. apps/server/internal/webdist/dist/
 
 build-server: build-web
@@ -29,4 +29,4 @@ build-agent:
 
 clean:
 	rm -rf bin dist packages/protocol/ts/dist apps/web/dist
-	find apps/server/internal/webdist/dist -mindepth 1 ! -name '.keep' -exec rm -rf {} +
+	find apps/server/internal/webdist/dist -mindepth 1 -maxdepth 1 ! -name '.keep' -exec rm -rf {} +

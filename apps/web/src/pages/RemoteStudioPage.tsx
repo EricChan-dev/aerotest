@@ -3,13 +3,21 @@ import {
   type DeviceCommandType,
   type QualityPresetName,
   type ScreenMeta,
+  type UIHierarchyResult,
 } from "@aerotest/protocol";
 import { AlertTriangle, ArrowLeft, Keyboard, Loader2 } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppsPanel } from "../components/AppsPanel";
+import { BottomDebugDock } from "../components/BottomDebugDock";
 import { ControlPanel } from "../components/ControlPanel";
 import { formatDeviceDisplayName } from "../components/DeviceCard";
 import { DeviceDock } from "../components/DeviceDock";
 import { HudCapsule } from "../components/HudCapsule";
+import {
+  findUINodeById,
+  InspectorOverlay,
+} from "../components/InspectorOverlay";
+import { UIInspectorPanel } from "../components/UIInspectorPanel";
 import {
   RemoteSessionController,
   type SessionConnectionState,
@@ -17,8 +25,16 @@ import {
 } from "../features/remote/sessionController";
 import { computeStageRect } from "../features/remote/touchMapper";
 import { createVideoDecoderEngine } from "../features/remote/videoDecoder";
-import type { StudioTabDescriptor } from "../features/workspace/studioTabs";
-import { type CreateSessionResponse, releaseSession } from "../lib/api";
+import {
+  DEFAULT_STUDIO_EXTENSION_SLOTS,
+  type StudioTabDescriptor,
+  type StudioTabId,
+} from "../features/workspace/studioTabs";
+import {
+  type CreateSessionResponse,
+  fetchUIHierarchy,
+  releaseSession,
+} from "../lib/api";
 import { useDeviceStore } from "../stores/deviceStore";
 
 export interface RemoteStudioPageProps {
@@ -59,6 +75,8 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const controllerRef = useRef<RemoteSessionController | null>(null);
   const mountedSessionIdRef = useRef<string | null>(null);
   const serverReleasedRef = useRef(false);
+  const sessionDeviceRef = useRef(activeSession.device);
+  sessionDeviceRef.current = activeSession.device;
 
   const [controllerInstance, setControllerInstance] =
     useState<RemoteSessionController | null>(null);
@@ -68,6 +86,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const [screenMeta, setScreenMeta] = useState<ScreenMeta | null>(null);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [activeRightTab, setActiveRightTab] = useState<StudioTabId>("control");
   const [directKeyboardEnabled, setDirectKeyboardEnabled] = useState(true);
   const [stageFocused, setStageFocused] = useState(false);
   const [incomingClipboard, setIncomingClipboard] = useState("");
@@ -77,7 +96,15 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const [containerSize, setContainerSize] = useState<{
     width: number;
     height: number;
-  }>({ width: 920, height: 780 });
+  }>({ width: 920, height: 740 });
+
+  // M2 UI Hierarchy Inspector shared state (synced between right panel & screen overlay)
+  const [uiHierarchy, setUiHierarchy] = useState<UIHierarchyResult | null>(null);
+  const [uiLoading, setUiLoading] = useState(false);
+  const [uiError, setUiError] = useState<string | null>(null);
+  const [inspectorPickMode, setInspectorPickMode] = useState(true);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   const [hudStats, setHudStats] = useState<SessionHudStats>({
     fps: 0,
@@ -91,6 +118,14 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     physicalHeight: device.height || 1440,
     rotation: 0,
   });
+
+  // Reset UI inspector snapshot when switching to a different device serial
+  useEffect(() => {
+    setUiHierarchy(null);
+    setUiError(null);
+    setHoveredNodeId(null);
+    setSelectedNodeId(null);
+  }, [device.serial]);
 
   // Measure stage container responsively with ResizeObserver
   useEffect(() => {
@@ -125,7 +160,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
     window.addEventListener("resize", updateRect);
     return () => window.removeEventListener("resize", updateRect);
-  }, [panelOpen]);
+  }, [panelOpen, activeRightTab]);
 
   // StrictMode-safe RemoteSessionController lifecycle
   useEffect(() => {
@@ -137,16 +172,21 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     }
 
     const currentSessionId = activeSession.sessionId;
+    const currentDevice = sessionDeviceRef.current;
     mountedSessionIdRef.current = currentSessionId;
     serverReleasedRef.current = false;
     setHasFirstFrame(false);
     setDisconnectReason(null);
 
+    let ctrl: RemoteSessionController | null = null;
+
     const decoder = createVideoDecoderEngine({
       canvas: canvasEl,
       video: videoEl,
       onFrameRendered: () => {
-        setHasFirstFrame(true);
+        if (controllerRef.current === ctrl) {
+          setHasFirstFrame(true);
+        }
       },
     });
 
@@ -156,27 +196,39 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       qualityPreset: activeSession.qualityPreset || "hd",
     }));
 
-    const ctrl = new RemoteSessionController({
+    ctrl = new RemoteSessionController({
       sessionId: currentSessionId,
-      serial: activeSession.device.serial,
-      deviceModel: formatDeviceDisplayName(activeSession.device),
+      serial: currentDevice.serial,
+      deviceModel: formatDeviceDisplayName(currentDevice),
       initialQualityPreset: activeSession.qualityPreset || "hd",
       decoder,
       touchElement: touchEl,
       onStateChange: (st, reason) => {
+        if (controllerRef.current !== ctrl) {
+          return;
+        }
         setConnectionState(st);
         if ((st === "closed" || st === "error") && reason !== "disposed") {
           setDisconnectReason(reason ?? "远控流连接已断开");
         }
       },
       onScreenMeta: (meta) => {
+        if (controllerRef.current !== ctrl) {
+          return;
+        }
         setScreenMeta(meta);
         setHasFirstFrame(true);
       },
       onStats: (stats) => {
+        if (controllerRef.current !== ctrl) {
+          return;
+        }
         setHudStats(stats);
       },
       onClipboard: (text) => {
+        if (controllerRef.current !== ctrl) {
+          return;
+        }
         setIncomingClipboard(text);
         setIncomingClipboardAt(Date.now());
       },
@@ -191,12 +243,13 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     return () => {
       if (controllerRef.current === ctrl) {
         controllerRef.current = null;
+        setControllerInstance(null);
       }
       mountedSessionIdRef.current = null;
 
       // Dispose local timers/decoder/socket immediately WITHOUT firing DELETE during
       // React 19 <StrictMode> synchronous unmount->remount cycle.
-      ctrl.dispose(false);
+      ctrl?.dispose(false);
 
       // On genuine unmount (where remount did not immediately reclaim currentSessionId),
       // release the exclusive session lease on the server cleanly.
@@ -210,11 +263,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         }
       });
     };
-  }, [
-    activeSession.sessionId,
-    activeSession.device,
-    activeSession.qualityPreset,
-  ]);
+  }, [activeSession.sessionId, activeSession.qualityPreset]);
 
   const handleExplicitExit = useCallback(() => {
     serverReleasedRef.current = true;
@@ -228,8 +277,41 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     onExit();
   }, [activeSession.sessionId, onExit]);
 
+  const handleCaptureUIHierarchy = useCallback(async () => {
+    if (uiLoading || !device.serial) {
+      return;
+    }
+    const targetSerial = device.serial;
+    setUiLoading(true);
+    setUiError(null);
+    try {
+      const res = await fetchUIHierarchy(targetSerial);
+      if (targetSerial !== device.serial) {
+        return;
+      }
+      setUiHierarchy(res);
+      setHoveredNodeId(null);
+      setSelectedNodeId((prev) => {
+        if (prev && findUINodeById(res.root, prev)) {
+          return prev;
+        }
+        return res.root.id;
+      });
+      setInspectorPickMode(true);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "抓取设备 UI 控件层级树失败";
+      setUiError(msg);
+    } finally {
+      setUiLoading(false);
+    }
+  }, [device.serial, uiLoading]);
+
   const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!directKeyboardEnabled || e.nativeEvent.isComposing) {
+      return;
+    }
+    if (activeRightTab === "inspector" && inspectorPickMode) {
       return;
     }
     const ctrl = controllerRef.current;
@@ -267,10 +349,10 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
   // Reserve space inside stageContainer for bezel border, dock, and breathing margin
   const maxStageW = Math.max(200, containerSize.width - 120);
-  const maxStageH = Math.max(260, containerSize.height - 44);
+  const maxStageH = Math.max(220, containerSize.height - 44);
   const fittedStage = computeStageRect(maxStageW, maxStageH, aspectW, aspectH);
   const screenW = Math.max(180, Math.round(fittedStage.width || 288));
-  const screenH = Math.max(260, Math.round(fittedStage.height || 640));
+  const screenH = Math.max(220, Math.round(fittedStage.height || 640));
 
   const isDeviceUnplugged = device.state === "OFFLINE";
   const isStreamInterrupted =
@@ -278,6 +360,54 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     ((connectionState === "closed" || connectionState === "error") &&
       Boolean(disconnectReason));
   const isWebCodecs = hudStats.engineName === "WebCodecs GPU";
+  const isInspectorTabActive = panelOpen && activeRightTab === "inspector";
+
+  const resolvedExtensionTabs = useMemo<StudioTabDescriptor[]>(() => {
+    const base = extensionTabs ?? DEFAULT_STUDIO_EXTENSION_SLOTS;
+    return base.map((slot) => {
+      if (slot.id === "apps" && !slot.render) {
+        return {
+          ...slot,
+          disabled: false,
+          render: () => (
+            <AppsPanel serial={device.serial} disabled={isDeviceUnplugged} />
+          ),
+        };
+      }
+      if (slot.id === "inspector" && !slot.render) {
+        return {
+          ...slot,
+          disabled: false,
+          render: () => (
+            <UIInspectorPanel
+              hierarchy={uiHierarchy}
+              loading={uiLoading}
+              error={uiError}
+              pickMode={inspectorPickMode}
+              hoveredNodeId={hoveredNodeId}
+              selectedNodeId={selectedNodeId}
+              onCapture={() => void handleCaptureUIHierarchy()}
+              onTogglePickMode={setInspectorPickMode}
+              onHoverNode={setHoveredNodeId}
+              onSelectNode={setSelectedNodeId}
+            />
+          ),
+        };
+      }
+      return slot;
+    });
+  }, [
+    extensionTabs,
+    device.serial,
+    isDeviceUnplugged,
+    uiHierarchy,
+    uiLoading,
+    uiError,
+    inspectorPickMode,
+    hoveredNodeId,
+    selectedNodeId,
+    handleCaptureUIHierarchy,
+  ]);
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] w-full flex-col overflow-hidden bg-canvas">
@@ -318,98 +448,138 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         </div>
       )}
 
-      {/* Main Split Workbench: Center Phone Stage + Hardware Dock | Right Control Panel */}
+      {/* Main Split Workbench: Left (Center Phone Stage + Hardware Dock + BottomDebugDock) | Right Panel */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Center Responsive Screen Stage */}
-        <div
-          ref={stageContainerRef}
-          className="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
-        >
-          <div className="flex items-center gap-3.5">
-            {/* Tactile Rounded Phone Bezel */}
-            <div
-              className={`relative rounded-[28px] border-[6px] bg-black shadow-2xl transition-shadow ${
-                stageFocused && directKeyboardEnabled
-                  ? "border-blue-500/80 ring-4 ring-blue-500/20"
-                  : "border-slate-800 dark:border-slate-700"
-              }`}
-            >
-              {/* Interactive Touch & Keyboard Surface */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Center Responsive Screen Stage */}
+          <div
+            ref={stageContainerRef}
+            className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
+          >
+            <div className="flex items-center gap-3.5">
+              {/* Tactile Rounded Phone Bezel */}
               <div
-                ref={touchSurfaceRef}
-                tabIndex={0}
-                role="application"
-                aria-label={`${formatDeviceDisplayName(device)} 远控触控画布`}
-                onFocus={() => setStageFocused(true)}
-                onBlur={() => setStageFocused(false)}
-                onMouseDown={() => touchSurfaceRef.current?.focus()}
-                onKeyDown={handleStageKeyDown}
-                style={{
-                  width: `${screenW}px`,
-                  height: `${screenH}px`,
-                  touchAction: "none",
-                }}
-                className="relative cursor-crosshair overflow-hidden rounded-[22px] bg-slate-950 outline-none select-none"
+                className={`relative rounded-[28px] border-[6px] bg-black shadow-2xl transition-shadow ${
+                  isInspectorTabActive && inspectorPickMode
+                    ? "border-cyan-500/80 ring-4 ring-cyan-500/20"
+                    : stageFocused && directKeyboardEnabled
+                      ? "border-blue-500/80 ring-4 ring-blue-500/20"
+                      : "border-slate-800 dark:border-slate-700"
+                }`}
               >
-                <canvas
-                  ref={canvasRef}
-                  className={
-                    isWebCodecs
-                      ? "block h-full w-full pointer-events-none"
-                      : "hidden"
-                  }
-                />
-                <video
-                  ref={videoRef}
-                  muted
-                  playsInline
-                  className={
-                    !isWebCodecs
-                      ? "block h-full w-full object-fill pointer-events-none"
-                      : "hidden"
-                  }
-                />
+                <div
+                  style={{
+                    width: `${screenW}px`,
+                    height: `${screenH}px`,
+                  }}
+                  className="relative overflow-hidden rounded-[22px]"
+                >
+                  {/* Interactive Touch & Keyboard Surface */}
+                  <div
+                    ref={touchSurfaceRef}
+                    tabIndex={0}
+                    role="application"
+                    aria-label={`${formatDeviceDisplayName(device)} 远控触控画布`}
+                    onFocus={() => setStageFocused(true)}
+                    onBlur={() => setStageFocused(false)}
+                    onMouseDown={() => touchSurfaceRef.current?.focus()}
+                    onKeyDown={handleStageKeyDown}
+                    style={{
+                      width: `${screenW}px`,
+                      height: `${screenH}px`,
+                      touchAction: "none",
+                    }}
+                    className="relative cursor-crosshair overflow-hidden rounded-[22px] bg-slate-950 outline-none select-none"
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      className={
+                        isWebCodecs
+                          ? "block h-full w-full pointer-events-none"
+                          : "hidden"
+                      }
+                    />
+                    <video
+                      ref={videoRef}
+                      muted
+                      playsInline
+                      className={
+                        !isWebCodecs
+                          ? "block h-full w-full object-fill pointer-events-none"
+                          : "hidden"
+                      }
+                    />
 
-                {/* First-frame handshake overlay */}
-                {!hasFirstFrame && !isStreamInterrupted && (
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/85 text-slate-200">
-                    <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
-                    <span className="text-xs font-medium">
-                      正在同步首帧 H.264 画面...
-                    </span>
+                    {/* First-frame handshake overlay */}
+                    {!hasFirstFrame && !isStreamInterrupted && (
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/85 text-slate-200">
+                        <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
+                        <span className="text-xs font-medium">
+                          正在同步首帧 H.264 画面...
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  {/* Interactive Screen-Linked UI Hierarchy Inspector Overlay */}
+                  {isInspectorTabActive && (
+                    <InspectorOverlay
+                      hierarchy={uiHierarchy}
+                      stageWidth={screenW}
+                      stageHeight={screenH}
+                      fallbackWidth={
+                        screenMeta?.physicalWidth || device.width || 576
+                      }
+                      fallbackHeight={
+                        screenMeta?.physicalHeight || device.height || 1440
+                      }
+                      pickMode={inspectorPickMode}
+                      hoveredNodeId={hoveredNodeId}
+                      selectedNodeId={selectedNodeId}
+                      onHoverNode={setHoveredNodeId}
+                      onSelectNode={setSelectedNodeId}
+                    />
+                  )}
+                </div>
+
+                {/* Subtle Direct Keyboard Focus Indicator Badge */}
+                {directKeyboardEnabled &&
+                  stageFocused &&
+                  !(isInspectorTabActive && inspectorPickMode) && (
+                    <div className="pointer-events-none absolute -bottom-7 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-blue-500/30 bg-surface/90 px-2.5 py-0.5 text-[10px] font-medium text-blue-600 shadow-sm dark:text-blue-400">
+                      <Keyboard className="h-3 w-3" />
+                      <span>键盘直输已激活</span>
+                    </div>
+                  )}
               </div>
 
-              {/* Subtle Direct Keyboard Focus Indicator Badge */}
-              {directKeyboardEnabled && stageFocused && (
-                <div className="pointer-events-none absolute -bottom-7 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-blue-500/30 bg-surface/90 px-2.5 py-0.5 text-[10px] font-medium text-blue-600 shadow-sm dark:text-blue-400">
-                  <Keyboard className="h-3 w-3" />
-                  <span>键盘直输已激活</span>
-                </div>
-              )}
+              {/* Vertical Hardware Button Dock Right Beside Bezel */}
+              <DeviceDock
+                disabled={connectionState !== "connected" || isDeviceUnplugged}
+                onSendKey={(keyCode: AndroidKeyCode) =>
+                  controllerRef.current?.sendKey(keyCode)
+                }
+                onSendDeviceCommand={(cmd: DeviceCommandType) =>
+                  controllerRef.current?.sendDeviceCommand(cmd)
+                }
+                onScreenshot={async () => {
+                  const blob = await controllerRef.current?.downloadScreenshot(
+                    formatDeviceDisplayName(device)
+                  );
+                  return Boolean(blob);
+                }}
+              />
             </div>
-
-            {/* Vertical Hardware Button Dock Right Beside Bezel */}
-            <DeviceDock
-              disabled={connectionState !== "connected" || isDeviceUnplugged}
-              onSendKey={(keyCode: AndroidKeyCode) =>
-                controllerRef.current?.sendKey(keyCode)
-              }
-              onSendDeviceCommand={(cmd: DeviceCommandType) =>
-                controllerRef.current?.sendDeviceCommand(cmd)
-              }
-              onScreenshot={async () => {
-                const blob = await controllerRef.current?.downloadScreenshot(
-                  formatDeviceDisplayName(device)
-                );
-                return Boolean(blob);
-              }}
-            />
           </div>
+
+          {/* Bottom Collapsible Live Logcat + Interactive ADB Shell Dock */}
+          <BottomDebugDock
+            serial={device.serial}
+            disabled={isDeviceUnplugged}
+          />
         </div>
 
-        {/* Collapsible Right-Hand Efficiency Panel (320px) */}
+        {/* Collapsible Right-Hand Efficiency Panel (320px Control/Apps | 440px UI Inspector) */}
         {panelOpen && (
           <ControlPanel
             device={device}
@@ -424,7 +594,9 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
             onPushClipboard={(txt, autoPaste) =>
               controllerRef.current?.setClipboard(txt, autoPaste)
             }
-            extensionTabs={extensionTabs}
+            extensionTabs={resolvedExtensionTabs}
+            activeTab={activeRightTab}
+            onTabChange={setActiveRightTab}
           />
         )}
       </div>

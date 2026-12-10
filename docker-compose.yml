@@ -26,14 +26,14 @@ services:
       # AEROTEST_AGENT_TOKEN: "replace-with-strong-shared-agent-secret"
       # -----------------------------------------------------------------------
       AEROTEST_EMBED_AGENT: "${AEROTEST_EMBED_AGENT:-true}"
-      AEROTEST_ADB_SERVER_ADDR: "${AEROTEST_ADB_SERVER_ADDR:-host.docker.internal:5037}"
+      AEROTEST_ADB_SERVER_ADDR: "${AEROTEST_ADB_SERVER_ADDR-host.docker.internal:5037}"
       AEROTEST_AGENT_TOKEN: "${AEROTEST_AGENT_TOKEN:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
     # -------------------------------------------------------------------------
     # Mode B (Linux Bare-Metal USB Direct Passthrough):
-    # Uncomment `privileged` and `devices` below (and set AEROTEST_ADB_SERVER_ADDR="")
+    # Uncomment `privileged` and `devices` below (and set AEROTEST_ADB_SERVER_ADDR="127.0.0.1:5037" or "")
     # on a Linux host so the built-in `adb` inside the container directly claims USB phones.
     # -------------------------------------------------------------------------
     # privileged: true

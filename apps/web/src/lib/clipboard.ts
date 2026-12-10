@@ -49,3 +49,5 @@ export async function copyTextToHostClipboard(text: string): Promise<boolean> {
     }
   }
 }
+
+export const copyTextToClipboard = copyTextToHostClipboard;

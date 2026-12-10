@@ -862,6 +862,138 @@ func TestSession_FluentFallbackCapAndStopCancelsInFlightQualityUpdate(t *testing
 	}
 }
 
+type mockDirectServiceADB struct {
+	mu            sync.Mutex
+	forwardCalls  int
+	removeCalls   int
+	dialCount     int
+	abstractNames []string
+}
+
+func (m *mockDirectServiceADB) PushFile(ctx context.Context, serial, localPath, remotePath string, perm uint32) error {
+	return nil
+}
+
+func (m *mockDirectServiceADB) ForwardLocalAbstract(ctx context.Context, serial string, localPort int, abstractName string) error {
+	m.mu.Lock()
+	m.forwardCalls++
+	m.mu.Unlock()
+	return fmt.Errorf("ForwardLocalAbstract should never be called when DeviceServiceDialer is implemented")
+}
+
+func (m *mockDirectServiceADB) RemoveForward(ctx context.Context, serial string, localPort int) error {
+	m.mu.Lock()
+	m.removeCalls++
+	m.mu.Unlock()
+	return fmt.Errorf("RemoveForward should never be called when DeviceServiceDialer is implemented")
+}
+
+func (m *mockDirectServiceADB) OpenShellStream(ctx context.Context, serial string, cmd string) (net.Conn, error) {
+	c1, c2 := net.Pipe()
+	go func() {
+		<-ctx.Done()
+		_ = c2.Close()
+	}()
+	return c1, nil
+}
+
+func (m *mockDirectServiceADB) DialDeviceService(ctx context.Context, serial string, service string) (net.Conn, error) {
+	m.mu.Lock()
+	m.dialCount++
+	attempt := m.dialCount
+	m.abstractNames = append(m.abstractNames, service)
+	m.mu.Unlock()
+
+	if !strings.HasPrefix(service, "localabstract:scrcpy_") {
+		return nil, fmt.Errorf("unexpected service %q", service)
+	}
+
+	// Simulate first dial failing with ECONNREFUSED before scrcpy-server binds localabstract.
+	if attempt == 1 {
+		return nil, fmt.Errorf("adb %q failed: connection refused", service)
+	}
+
+	clientSide, serverSide := net.Pipe()
+	go func() {
+		defer serverSide.Close()
+		if attempt == 2 {
+			// Video socket: send 1 dummy byte 0x00, wait for control socket dial (attempt == 3)
+			_, _ = serverSide.Write([]byte{0x00})
+			var devMeta [64]byte
+			copy(devMeta[:], "DockerCrossContainerPhone")
+			_, _ = serverSide.Write(devMeta[:])
+			var codecMeta [12]byte
+			binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+			binary.BigEndian.PutUint32(codecMeta[4:8], 576)
+			binary.BigEndian.PutUint32(codecMeta[8:12], 1440)
+			_, _ = serverSide.Write(codecMeta[:])
+			_ = writeMockScrcpyFrame(serverSide, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+			_ = writeMockScrcpyFrame(serverSide, false, true, 16666, []byte{0x00, 0x00, 0x00, 0x01, 0x65, 0x88})
+			<-ctx.Done()
+			return
+		}
+		// Control socket: drain downstream bytes until ctx canceled
+		_, _ = io.Copy(io.Discard, serverSide)
+	}()
+	return clientSide, nil
+}
+
+func TestSession_DirectDeviceServiceDialer_NoPortForward(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	directADB := &mockDirectServiceADB{}
+	pipe := newMemStreamPipe("ses_direct_localabstract")
+
+	// Use a short-lived startup context to verify videoConn/controlConn outlive StartSession's parentCtx!
+	startCtx, cancelStart := context.WithTimeout(context.Background(), 2*time.Second)
+	sess, err := StartSession(startCtx, SessionConfig{
+		SessionID:         "ses_direct_localabstract",
+		Serial:            "CrossContainerPhone",
+		SDKInt:            29,
+		PhysicalWidth:     576,
+		PhysicalHeight:    1440,
+		Quality:           protocol.QualityConfig{MaxSize: 720, BitRate: 3_000_000, MaxFPS: 60},
+		ADB:               directADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 10 * time.Millisecond,
+		HandshakeTimeout:  2 * time.Second,
+		FirstFrameWait:    100 * time.Millisecond,
+	})
+	cancelStart()
+	if err != nil {
+		t.Fatalf("StartSession via DeviceServiceDialer failed: %v", err)
+	}
+
+	// Verify SCREEN_META + VIDEO_CONFIG + VIDEO_KEYFRAME arrive cleanly even after startCtx is canceled
+	for i := 0; i < 3; i++ {
+		select {
+		case raw := <-pipe.upCh:
+			if _, _, decErr := protocol.DecodeFrame(raw); decErr != nil {
+				t.Fatalf("DecodeFrame failed: %v", decErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for frame %d over direct localabstract", i)
+		}
+	}
+
+	if err := sess.Stop(); err != nil {
+		t.Fatalf("Stop() failed: %v", err)
+	}
+
+	directADB.mu.Lock()
+	defer directADB.mu.Unlock()
+	if directADB.forwardCalls != 0 || directADB.removeCalls != 0 {
+		t.Fatalf("expected zero forward/remove calls, got forward=%d remove=%d", directADB.forwardCalls, directADB.removeCalls)
+	}
+	if directADB.dialCount != 3 {
+		t.Fatalf("expected 3 DialDeviceService calls (1 retry + video + control), got %d", directADB.dialCount)
+	}
+}
+
 func TestSession_RealHardware_Qin2ProStream(t *testing.T) {
 	const qinSerial = "Qin2Pro1911000823"
 

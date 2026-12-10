@@ -1,5 +1,6 @@
 import type { DeviceSnapshot, ScreenMeta } from "@aerotest/protocol";
 import {
+  AlertCircle,
   Check,
   ClipboardCheck,
   ClipboardCopy,
@@ -31,6 +32,8 @@ export interface ControlPanelProps {
   onSendText: (text: string) => void;
   onPushClipboard: (text: string, autoPaste: boolean) => void;
   extensionTabs?: StudioTabDescriptor[];
+  activeTab?: StudioTabId;
+  onTabChange?: (tab: StudioTabId) => void;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
@@ -45,8 +48,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onSendText,
   onPushClipboard,
   extensionTabs = DEFAULT_STUDIO_EXTENSION_SLOTS,
+  activeTab: controlledTab,
+  onTabChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<StudioTabId>("control");
+  const [internalTab, setInternalTab] = useState<StudioTabId>("control");
+  const activeTab = controlledTab ?? internalTab;
+
+  const handleSelectTab = (nextTab: StudioTabId) => {
+    if (controlledTab === undefined) {
+      setInternalTab(nextTab);
+    }
+    onTabChange?.(nextTab);
+  };
   const [textInput, setTextInput] = useState("");
   const [outboundClipboard, setOutboundClipboard] = useState("");
   const [autoPasteOnPhone, setAutoPasteOnPhone] = useState(true);
@@ -89,9 +102,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   const codedH = screenMeta?.codedHeight || 0;
   const rotationDeg = ((screenMeta?.rotation ?? 0) % 4) * 90;
 
+  const isWideInspector = activeTab === "inspector";
+
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-subtle bg-surface">
-      {/* Extensible Studio Module Tab Strip (M1 Control + M2/Phase 2/3 Hooks) */}
+    <aside
+      data-testid="studio-right-panel"
+      className={`flex h-full shrink-0 flex-col border-l border-subtle bg-surface transition-[width] duration-150 ${
+        isWideInspector ? "w-[440px]" : "w-80"
+      }`}
+    >
+      {/* Extensible Studio Module Tab Strip (M1 Control + M2 Apps / UI Inspector + Phase 2/3 Hooks) */}
       <div className="flex items-center gap-1 border-b border-subtle bg-canvas/60 px-2.5 py-1.5 overflow-x-auto">
         {extensionTabs.map((tab) => {
           const isCurrent = tab.id === activeTab;
@@ -100,13 +120,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               key={tab.id}
               type="button"
               disabled={tab.disabled}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               title={
                 tab.disabled && tab.badge
                   ? `${tab.label}将在 ${tab.badge} 里程碑开放接入`
                   : tab.label
               }
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 isCurrent
                   ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
                   : tab.disabled
@@ -126,7 +146,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </div>
 
       {activeTab !== "control" && activeExtension?.render ? (
-        <div className="flex-1 overflow-y-auto p-3.5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5">
           {activeExtension.render({
             device,
             sessionId,
@@ -238,6 +258,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       <Check className="h-3 w-3 text-emerald-500" />
                       <span className="text-emerald-600 dark:text-emerald-400">
                         已复制
+                      </span>
+                    </>
+                  ) : copiedHostStatus === "failed" ? (
+                    <>
+                      <AlertCircle className="h-3 w-3 text-rose-500" />
+                      <span className="text-rose-600 dark:text-rose-400">
+                        复制失败
                       </span>
                     </>
                   ) : (
