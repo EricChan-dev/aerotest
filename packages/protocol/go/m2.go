@@ -24,6 +24,7 @@ const (
 const (
 	UIDumpSourceUIAutomator     = "uiautomator"
 	UIDumpSourceDumpsysActivity = "dumpsys_activity"
+	UIDumpSourceWDA             = "wda"
 )
 
 var (

@@ -45,6 +45,7 @@ type activeRawStream struct {
 	cancel    context.CancelFunc
 	pipe      protocol.StreamPipe
 	conn      net.Conn
+	extraStop func()
 	closeOnce sync.Once
 }
 
@@ -52,6 +53,9 @@ func (s *activeRawStream) stop() {
 	s.closeOnce.Do(func() {
 		if s.cancel != nil {
 			s.cancel()
+		}
+		if s.extraStop != nil {
+			s.extraStop()
 		}
 		if s.conn != nil {
 			_ = s.conn.Close()
@@ -166,17 +170,23 @@ func (r *Runtime) handleM2Control(ctx context.Context, env protocol.ControlEnvel
 			ack, fErr := failAck(errors.New("device.ui.dump requires non-empty serial"))
 			return ack, true, fErr
 		}
-		tools, err := r.requireDeviceTools()
-		if err != nil {
-			ack, fErr := failAck(err)
-			return ack, true, fErr
-		}
 		devSnap, err := r.resolveOnlineDevice(ctx, serial)
 		if err != nil {
 			ack, fErr := failAck(err)
 			return ack, true, fErr
 		}
-		res, err := tools.DumpUIHierarchy(ctx, serial, devSnap.Width, devSnap.Height)
+		var res protocol.UIHierarchyResult
+		if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+			wdaClient := r.newWDAClient(devSnap.Serial, devSnap.WDAURL)
+			res, err = wdaClient.DumpUIHierarchy(ctx, devSnap.Width, devSnap.Height)
+		} else {
+			tools, tErr := r.requireDeviceTools()
+			if tErr != nil {
+				ack, fErr := failAck(tErr)
+				return ack, true, fErr
+			}
+			res, err = tools.DumpUIHierarchy(ctx, devSnap.Serial, devSnap.Width, devSnap.Height)
+		}
 		if err != nil {
 			ack, fErr := failAck(err)
 			return ack, true, fErr

@@ -5,6 +5,7 @@ import {
   decodeScreenMeta,
   encodeDeviceCommandFrame,
   encodeFrame,
+  encodeJpegFrame,
   encodeKeyFrame,
   encodePingFrame,
   encodeScrollFrame,
@@ -161,6 +162,13 @@ describe("12-byte binary protocol cross-language compatibility", () => {
     expect(cmdDecoded.header.type).toBe(FrameType.DeviceCommand);
     expect(cmdDecoded.header.flags).toBe(DeviceCommandType.Rotate);
     expect(cmdDecoded.payload.byteLength).toBe(0);
+
+    const jpegBytes = new Uint8Array([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
+    const jpegFrame = encodeJpegFrame(12_345, jpegBytes);
+    const jpegDecoded = decodeFrame(jpegFrame);
+    expect(jpegDecoded.header.type).toBe(FrameType.VideoJpeg);
+    expect(jpegDecoded.header.timestampUs).toBe(12_345);
+    expect(Array.from(jpegDecoded.payload)).toEqual([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
   });
 
   it("handles ArrayBuffer inputs and non-zero byteOffset Uint8Array subarrays", () => {

@@ -1,5 +1,8 @@
 export type DeviceState = "OFFLINE" | "IDLE" | "BUSY";
 
+export type DevicePlatform = "android" | "ios";
+export type DeviceConnectionType = "usb" | "wifi";
+
 export interface LeaseInfo {
   sessionId: string;
   leaseId: string;
@@ -14,6 +17,9 @@ export interface DeviceSnapshot {
   workspaceId: string;
   agentId: string;
   alias: string;
+  platform?: DevicePlatform;
+  connectionType?: DeviceConnectionType;
+  wdaUrl?: string;
   brand: string;
   model: string;
   androidVersion: string;
@@ -75,6 +81,7 @@ export enum FrameType {
   ScreenMeta = 0x04,
   ClipboardEvent = 0x05,
   Pong = 0x06,
+  VideoJpeg = 0x07,
 
   TouchEvent = 0x10,
   ScrollEvent = 0x11,
@@ -201,7 +208,7 @@ export interface UINode {
   children?: UINode[];
 }
 
-export type UIDumpSource = "uiautomator" | "dumpsys_activity";
+export type UIDumpSource = "uiautomator" | "dumpsys_activity" | "wda";
 
 export interface UIHierarchyResult {
   serial: string;
@@ -211,4 +218,42 @@ export interface UIHierarchyResult {
   dumpSource: UIDumpSource;
   capturedAt: number;
   root: UINode;
+}
+
+export interface WebViewTarget {
+  id: string;
+  socketName: string;
+  packageName?: string;
+  type: string;
+  title: string;
+  url: string;
+  devtoolsFrontendUrl?: string;
+  webSocketDebuggerUrl?: string;
+  inspectable: boolean;
+}
+
+export interface WebViewEvalResult {
+  result: string;
+  type?: string;
+  isError: boolean;
+}
+
+export interface IOSWDAStatus {
+  serial: string;
+  wdaUrl: string;
+  mjpegPort: number;
+  reachable: boolean;
+  sessionId?: string;
+  osVersion?: string;
+  message?: string;
+}
+
+export interface IOSDDIStatus {
+  serial: string;
+  productVersion: string;
+  ready: boolean;
+  source?: string;
+  path?: string;
+  coreDevice?: boolean;
+  message?: string;
 }

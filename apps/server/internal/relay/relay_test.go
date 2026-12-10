@@ -964,3 +964,96 @@ func TestManager_EvictDeviceRawStreams(t *testing.T) {
 	}
 }
 
+func TestRelaySession_JPEGFirstFrameReplayAndSlowConsumerDrop(t *testing.T) {
+	sess := NewRelaySession("ses_ios_jpeg_1", SessionOptions{
+		ViewerQueueSize: 4,
+	})
+	defer sess.Close()
+
+	meta := protocol.EncodeScreenMetaFrame(100, protocol.ScreenMeta{
+		CodedWidth:     750,
+		CodedHeight:    1334,
+		PhysicalWidth:  750,
+		PhysicalHeight: 1334,
+	})
+	jpeg1 := protocol.EncodeJPEGFrame(200, []byte{0xff, 0xd8, 0x01, 0xff, 0xd9})
+	jpeg2 := protocol.EncodeJPEGFrame(300, []byte{0xff, 0xd8, 0x02, 0xff, 0xd9})
+
+	sess.IngestUpstreamFrame(meta)
+	sess.IngestUpstreamFrame(jpeg1)
+	sess.IngestUpstreamFrame(jpeg2)
+
+	// 1. Late-joining viewer immediately receives lastScreenMeta + latest 0x07 JPEG frame (jpeg2, NOT stale jpeg1!)
+	gate := make(chan struct{})
+	close(gate)
+	outCh := make(chan []byte, 32)
+	vp := &gatedViewerPipe{
+		sessionID: "ses_ios_jpeg_1",
+		gate:      gate,
+		outCh:     outCh,
+		blockInCh: make(chan struct{}),
+	}
+
+	vCtx, vCancel := context.WithCancel(context.Background())
+	defer vCancel()
+	go func() {
+		_ = sess.AttachViewer(vCtx, vp)
+	}()
+
+	waitForCondition(t, time.Second, func() bool { return sess.ViewerCount() == 1 })
+
+	first := <-outCh
+	second := <-outCh
+	if !bytes.Equal(first, meta) {
+		t.Fatalf("first replayed frame mismatch: got %x, want ScreenMeta", first)
+	}
+	if !bytes.Equal(second, jpeg2) {
+		t.Fatalf("second replayed frame mismatch: got %x, want latest jpeg2 %x", second, jpeg2)
+	}
+
+	// 2. Slow consumer backpressure: pause viewer reads, flood 10 JPEG frames + 1 Pong, then ungate
+	slowGate := make(chan struct{})
+	slowOut := make(chan []byte, 32)
+	slowVP := &gatedViewerPipe{
+		sessionID: "ses_ios_jpeg_1",
+		gate:      slowGate,
+		outCh:     slowOut,
+		blockInCh: make(chan struct{}),
+	}
+	slowCtx, slowCancel := context.WithCancel(context.Background())
+	defer slowCancel()
+	go func() {
+		_ = sess.AttachViewer(slowCtx, slowVP)
+	}()
+	waitForCondition(t, time.Second, func() bool { return sess.ViewerCount() == 2 })
+
+	pong := protocol.EncodePongFrame(9999)
+	sess.IngestUpstreamFrame(pong)
+	var lastJPEG []byte
+	for i := 3; i <= 12; i++ {
+		lastJPEG = protocol.EncodeJPEGFrame(uint64(i*100), []byte{0xff, 0xd8, byte(i), 0xff, 0xd9})
+		sess.IngestUpstreamFrame(lastJPEG)
+	}
+
+	close(slowGate)
+	waitForCondition(t, time.Second, func() bool { return len(slowOut) >= 3 })
+
+	var sawPong, sawLatestJPEG bool
+	for len(slowOut) > 0 {
+		f := <-slowOut
+		if bytes.Equal(f, pong) {
+			sawPong = true
+		}
+		if bytes.Equal(f, lastJPEG) {
+			sawLatestJPEG = true
+		}
+	}
+	if !sawPong {
+		t.Fatal("expected Pong control frame to survive slow-consumer JPEG dropping")
+	}
+	if !sawLatestJPEG {
+		t.Fatal("expected newest self-contained 0x07 JPEG keyframe to be delivered after slow-consumer drop")
+	}
+}
+
+

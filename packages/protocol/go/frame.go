@@ -28,6 +28,7 @@ const (
 	FrameScreenMeta     FrameType = 0x04
 	FrameClipboardEvent FrameType = 0x05
 	FramePong           FrameType = 0x06
+	FrameVideoJPEG      FrameType = 0x07
 
 	// Downstream: Web -> Server -> Agent
 	FrameTouchEvent    FrameType = 0x10
@@ -75,6 +76,10 @@ func DecodeFrame(raw []byte) (FrameHeader, []byte, error) {
 
 func EncodeVideoFrame(frameType FrameType, flags uint16, ptsUs uint64, annexBNALU []byte) []byte {
 	return EncodeFrame(frameType, flags, ptsUs, annexBNALU)
+}
+
+func EncodeJPEGFrame(ptsUs uint64, jpegBytes []byte) []byte {
+	return EncodeFrame(FrameVideoJPEG, 0, ptsUs, jpegBytes)
 }
 
 type ScreenMeta struct {

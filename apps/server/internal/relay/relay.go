@@ -100,7 +100,7 @@ func (v *viewerSlot) drainStaleVideoFramesLocked() {
 		if err != nil {
 			continue
 		}
-		if hdr.Type == protocol.FrameVideoPFrame || hdr.Type == protocol.FrameVideoKeyframe {
+		if hdr.Type == protocol.FrameVideoPFrame || hdr.Type == protocol.FrameVideoKeyframe || hdr.Type == protocol.FrameVideoJPEG {
 			removedVideo = true
 			continue
 		}
@@ -132,7 +132,7 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 			v.staleQueue = true
 		}
 
-	case protocol.FrameVideoKeyframe:
+	case protocol.FrameVideoKeyframe, protocol.FrameVideoJPEG:
 		if v.staleQueue || len(v.queue) >= v.maxDepth {
 			v.drainStaleVideoFramesLocked()
 			v.staleQueue = false
@@ -191,6 +191,7 @@ type RelaySession struct {
 
 	lastScreenMeta  []byte
 	lastVideoConfig []byte
+	lastJPEGFrame   []byte
 	gopCache        [][]byte
 	gopBytes        int
 	gopComplete     bool
@@ -345,14 +346,14 @@ func (s *RelaySession) runAgentReadLoop(ctx context.Context, pipe protocol.Strea
 	}
 }
 
-// IngestUpstreamFrame copies raw into an immutable slice, updates ScreenMeta / SPS+PPS / GOP caches,
+// IngestUpstreamFrame copies raw into an immutable slice, updates ScreenMeta / SPS+PPS / GOP / JPEG caches,
 // and fans the frame out to all attached viewers with slow-consumer keyframe jumping.
 func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 	hdr, _, err := protocol.DecodeFrame(raw)
 	if err != nil {
 		return
 	}
-	if hdr.Type < protocol.FrameVideoConfig || hdr.Type > protocol.FramePong {
+	if hdr.Type < protocol.FrameVideoConfig || hdr.Type > protocol.FrameVideoJPEG {
 		return
 	}
 
@@ -371,6 +372,7 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 
 	case protocol.FrameVideoConfig:
 		s.lastVideoConfig = frame
+		s.lastJPEGFrame = nil
 		// Reset prior GOP slices when codec parameters change; a fresh keyframe immediately follows.
 		clear(s.gopCache)
 		s.gopCache = s.gopCache[:0]
@@ -378,6 +380,7 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 		s.gopComplete = false
 
 	case protocol.FrameVideoKeyframe:
+		s.lastJPEGFrame = nil
 		clear(s.gopCache)
 		s.gopCache = s.gopCache[:0]
 		s.gopBytes = 0
@@ -396,6 +399,9 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 		} else {
 			s.gopComplete = false
 		}
+
+	case protocol.FrameVideoJPEG:
+		s.lastJPEGFrame = frame
 	}
 
 	for _, viewer := range s.viewers {
@@ -438,7 +444,10 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 			break
 		}
 	}
-	if !s.gopComplete {
+	if s.lastJPEGFrame != nil && len(vSlot.queue) < vSlot.maxDepth {
+		vSlot.queue = append(vSlot.queue, s.lastJPEGFrame)
+	}
+	if !s.gopComplete && s.lastJPEGFrame == nil {
 		// GOP cache is either not yet populated or was truncated at MaxGOPFrames / MaxGOPBytes:
 		// display the clean replayed prefix immediately and skip discontinuous mid-GOP P-frames until the next IDR keyframe.
 		vSlot.droppingPFrames = true
@@ -619,6 +628,7 @@ func (s *RelaySession) Close() error {
 		}
 		s.lastScreenMeta = nil
 		s.lastVideoConfig = nil
+		s.lastJPEGFrame = nil
 		clear(s.gopCache)
 		s.gopCache = nil
 		s.gopBytes = 0

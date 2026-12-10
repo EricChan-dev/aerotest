@@ -207,6 +207,9 @@ func (s *Server) registerRoutes() {
 
 	// M2 App Management, UI Hierarchy Inspector, Live Logcat & Interactive Shell endpoints
 	s.registerM2Routes()
+
+	// Phase 2 WebView CDP/WebKit Inspector & iOS WDA/DDI endpoints
+	s.registerWebViewAndIOSRoutes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.

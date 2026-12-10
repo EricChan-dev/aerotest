@@ -163,6 +163,8 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 			if strings.TrimSpace(d.WorkspaceID) == "" {
 				d.WorkspaceID = protocol.DefaultWorkspaceID
 			}
+			d.Platform = d.EffectivePlatform()
+			d.ConnectionType = d.EffectiveConnectionType()
 			d.State = protocol.DeviceStateOffline
 			d.Lease = nil
 			h.devices[d.Serial] = d
@@ -265,11 +267,16 @@ func (h *Hub) RegisterAgent(
 		if strings.TrimSpace(d.WorkspaceID) == "" {
 			d.WorkspaceID = info.WorkspaceID
 		}
+		d.Platform = d.EffectivePlatform()
+		d.ConnectionType = d.EffectiveConnectionType()
 		d.LastOnlineAt = nowMillis
 
 		if prev, ok := h.devices[d.Serial]; ok {
 			if d.Alias == "" && prev.Alias != "" {
 				d.Alias = prev.Alias
+			}
+			if d.WDAURL == "" && prev.WDAURL != "" {
+				d.WDAURL = prev.WDAURL
 			}
 			if prev.State == protocol.DeviceStateBusy && prev.Lease != nil {
 				if sess, activeOK := h.sessions[prev.Lease.SessionID]; activeOK && prev.AgentID == agentID {
@@ -434,6 +441,8 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	if strings.TrimSpace(dev.WorkspaceID) == "" {
 		dev.WorkspaceID = protocol.DefaultWorkspaceID
 	}
+	dev.Platform = dev.EffectivePlatform()
+	dev.ConnectionType = dev.EffectiveConnectionType()
 	nowMillis := h.nowFn().UnixMilli()
 	dev.LastOnlineAt = nowMillis
 
@@ -445,6 +454,9 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	if prev, ok := h.devices[dev.Serial]; ok {
 		if dev.Alias == "" && prev.Alias != "" {
 			dev.Alias = prev.Alias
+		}
+		if dev.WDAURL == "" && prev.WDAURL != "" {
+			dev.WDAURL = prev.WDAURL
 		}
 		if dev.AgentID == "" {
 			dev.AgentID = prev.AgentID

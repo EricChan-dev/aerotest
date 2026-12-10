@@ -13,6 +13,7 @@ import (
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/deps"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/ios"
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/scrcpy"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 )
@@ -22,6 +23,7 @@ const (
 	DefaultBatteryRefreshInterval = 15 * time.Second
 	DefaultHeartbeatInterval      = 15 * time.Second
 	DefaultTrackRetryInterval     = 2 * time.Second
+	DefaultIOSPollInterval        = 5 * time.Second
 	controlSendTimeout            = 5 * time.Second
 	deviceInspectTimeout          = 20 * time.Second
 )
@@ -45,10 +47,17 @@ type ActiveSession interface {
 	Stop() error
 }
 
+// IOSDiscoveryProvider abstracts dual-stack iOS physical device discovery (usbmuxd + macOS xctrace).
+type IOSDiscoveryProvider interface {
+	DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnapshot, error)
+}
+
 // SessionStartParams describes parameters passed to SessionStarterFunc when starting a session.
 type SessionStartParams struct {
 	SessionID      string
 	Serial         string
+	Platform       string
+	WDAURL         string
 	SDKInt         int
 	PhysicalWidth  uint16
 	PhysicalHeight uint16
@@ -76,29 +85,41 @@ type Config struct {
 	ADBAddr     string
 	HomeDir     string
 
-	Bridge         protocol.AgentBridge
-	Deps           *deps.Manager
-	ADB            ADBProvider
-	SessionStarter SessionStarterFunc
+	Bridge            protocol.AgentBridge
+	Deps              *deps.Manager
+	ADB               ADBProvider
+	IOS               IOSDiscoveryProvider
+	IOSUSBMux         *ios.USBMuxClient
+	IOSDDIManager     *ios.DDIManager
+	IOSWebKitProxyURL string
+	SessionStarter    SessionStarterFunc
 
 	BatteryRefreshInterval time.Duration
 	HeartbeatInterval      time.Duration
 	TrackRetryInterval     time.Duration
+	IOSPollInterval        time.Duration
 }
 
-// Runtime orchestrates ADB hotplug discovery, 15s low-frequency battery polling,
-// Scrcpy v2.7 streaming sessions, and Server <-> Agent control signaling.
+// Runtime orchestrates Android ADB + iOS dual-stack hotplug discovery, 15s low-frequency battery polling,
+// Scrcpy v2.7 & WDA MJPEG streaming sessions, WebView CDP bridges, and Server <-> Agent control signaling.
 type Runtime struct {
 	info                   protocol.AgentInfo
 	bridge                 protocol.AgentBridge
 	deps                   *deps.Manager
 	adb                    ADBProvider
+	ios                    IOSDiscoveryProvider
+	usbmux                 *ios.USBMuxClient
+	ddi                    *ios.DDIManager
+	wdaEndpoints           *ios.EndpointRegistry
+	iosWebKitProxyURL      string
 	startSession           SessionStarterFunc
 	batteryRefreshInterval time.Duration
 	heartbeatInterval      time.Duration
 	trackRetryInterval     time.Duration
+	iosPollInterval        time.Duration
 
 	mu         sync.Mutex
+	syncMu     sync.Mutex
 	stopping   bool
 	runCtx     context.Context
 	rawStates  map[string]string
@@ -157,11 +178,29 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	}
 
 	adbProvider := cfg.ADB
+	usingDefaultRealProviders := adbProvider == nil
 	if adbProvider == nil {
 		adbProvider = adb.NewClientWithConfig(adb.Config{
 			Addr: cfg.ADBAddr,
 			Deps: depsMgr,
 		})
+	}
+
+	usbmuxClient := cfg.IOSUSBMux
+	if usbmuxClient == nil && (usingDefaultRealProviders || cfg.IOS != nil) {
+		usbmuxClient = ios.NewUSBMuxClient("")
+	}
+
+	iosProvider := cfg.IOS
+	if iosProvider == nil && usingDefaultRealProviders {
+		iosProvider = ios.NewDiscoverer(ios.DiscoverConfig{
+			USBMux: usbmuxClient,
+		})
+	}
+
+	ddiMgr := cfg.IOSDDIManager
+	if ddiMgr == nil {
+		ddiMgr = ios.NewDDIManager(ios.DDIConfig{HomeDir: cfg.HomeDir})
 	}
 
 	batInterval := cfg.BatteryRefreshInterval
@@ -175,6 +214,10 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	retryInterval := cfg.TrackRetryInterval
 	if retryInterval <= 0 {
 		retryInterval = DefaultTrackRetryInterval
+	}
+	iosInterval := cfg.IOSPollInterval
+	if iosInterval <= 0 {
+		iosInterval = DefaultIOSPollInterval
 	}
 
 	rt := &Runtime{
@@ -192,9 +235,15 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		bridge:                 cfg.Bridge,
 		deps:                   depsMgr,
 		adb:                    adbProvider,
+		ios:                    iosProvider,
+		usbmux:                 usbmuxClient,
+		ddi:                    ddiMgr,
+		wdaEndpoints:           ios.NewEndpointRegistry(),
+		iosWebKitProxyURL:      strings.TrimSpace(cfg.IOSWebKitProxyURL),
 		batteryRefreshInterval: batInterval,
 		heartbeatInterval:      hbInterval,
 		trackRetryInterval:     retryInterval,
+		iosPollInterval:        iosInterval,
 		rawStates:              make(map[string]string),
 		inspecting:             make(map[string]bool),
 		devices:                make(map[string]protocol.DeviceSnapshot),
@@ -205,7 +254,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	if cfg.SessionStarter != nil {
 		rt.startSession = cfg.SessionStarter
 	} else {
-		rt.startSession = rt.defaultStartScrcpySession
+		rt.startSession = rt.defaultStartDeviceSession
 	}
 
 	return rt, nil
@@ -243,10 +292,17 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// Perform non-fatal initial device scan before registering with the Server.
 	r.discoverInitialDevices(runCtx)
 
+	registeredCh := make(chan struct{})
+	var regOnce sync.Once
+	markRegistered := func() {
+		regOnce.Do(func() { close(registeredCh) })
+	}
+
 	obs, hasConnectObserver := r.bridge.(ConnectObserver)
 	if hasConnectObserver {
 		obs.SetOnConnected(func(connCtx context.Context) {
 			_ = r.sendRegister(connCtx)
+			markRegistered()
 		})
 	}
 
@@ -259,12 +315,27 @@ func (r *Runtime) Run(ctx context.Context) error {
 
 	if !hasConnectObserver {
 		_ = r.sendRegister(runCtx)
+		markRegistered()
+	} else {
+		// Wait briefly for in-process/fast bridge registration so initial hotplug upserts follow agent.register.
+		regTimer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-runCtx.Done():
+			regTimer.Stop()
+		case <-registeredCh:
+			regTimer.Stop()
+		case <-regTimer.C:
+		}
 	}
 
 	r.wg.Add(3)
 	go r.trackDevicesLoop(runCtx)
 	go r.batteryRefreshLoop(runCtx)
 	go r.heartbeatLoop(runCtx)
+	if r.ios != nil {
+		r.wg.Add(1)
+		go r.trackIOSDevicesLoop(runCtx)
+	}
 
 	var runErr error
 	select {
@@ -361,6 +432,9 @@ func (r *Runtime) HandleControl(ctx context.Context, env protocol.ControlEnvelop
 		if ack, handled, err := r.handleM2Control(ctx, env); handled {
 			return ack, err
 		}
+		if ack, handled, err := r.handlePhase2Control(ctx, env); handled {
+			return ack, err
+		}
 		return failAck(fmt.Errorf("unsupported control type %q", env.Type))
 	}
 }
@@ -386,6 +460,7 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 	if err != nil {
 		return err
 	}
+	serial = devSnap.Serial
 
 	// Tear down any stale session sharing the same sessionID or device serial before opening the new one.
 	for _, stale := range r.removeConflictingSessions(sessionID, serial) {
@@ -436,6 +511,8 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 	sess, startErr := r.startSession(ctx, SessionStartParams{
 		SessionID:      sessionID,
 		Serial:         serial,
+		Platform:       devSnap.EffectivePlatform(),
+		WDAURL:         devSnap.WDAURL,
 		SDKInt:         devSnap.SDKInt,
 		PhysicalWidth:  uint16(devSnap.Width),
 		PhysicalHeight: uint16(devSnap.Height),
@@ -549,6 +626,15 @@ func (r *Runtime) stopAllSessions() {
 func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error) {
 	r.mu.Lock()
 	snap, ok := r.devices[serial]
+	if !ok {
+		for k, cand := range r.devices {
+			if strings.EqualFold(k, serial) && cand.EffectivePlatform() == protocol.PlatformIOS {
+				snap = cand
+				ok = true
+				break
+			}
+		}
+	}
 	r.mu.Unlock()
 	if ok {
 		return snap, nil
@@ -558,19 +644,49 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	inspected, err := r.adb.InspectDevice(iCtx, serial)
 	cancel()
-	if err != nil {
-		return protocol.DeviceSnapshot{}, fmt.Errorf("device %q is offline or unavailable: %w", serial, err)
+	if err == nil {
+		inspected = r.enrichDeviceSnapshot(inspected)
+		r.mu.Lock()
+		r.rawStates[serial] = "device"
+		r.devices[serial] = inspected
+		r.mu.Unlock()
+		return inspected, nil
 	}
-	inspected = r.enrichDeviceSnapshot(inspected)
 
-	r.mu.Lock()
-	r.rawStates[serial] = "device"
-	r.devices[serial] = inspected
-	r.mu.Unlock()
-	return inspected, nil
+	if r.ios != nil {
+		iosCtx, iosCancel := context.WithTimeout(ctx, 6*time.Second)
+		iosList, iosErr := r.ios.DiscoverDevices(iosCtx)
+		iosCancel()
+		if iosErr == nil {
+			for _, cand := range iosList {
+				if strings.EqualFold(cand.Serial, serial) {
+					cand = r.enrichDeviceSnapshot(cand)
+					r.mu.Lock()
+					r.devices[cand.Serial] = cand
+					r.mu.Unlock()
+					return cand, nil
+				}
+			}
+		}
+	}
+
+	return protocol.DeviceSnapshot{}, fmt.Errorf("device %q is offline or unavailable: %w", serial, err)
 }
 
-func (r *Runtime) defaultStartScrcpySession(ctx context.Context, params SessionStartParams) (ActiveSession, error) {
+func (r *Runtime) defaultStartDeviceSession(ctx context.Context, params SessionStartParams) (ActiveSession, error) {
+	if strings.EqualFold(params.Platform, protocol.PlatformIOS) {
+		wdaClient := r.newWDAClient(params.Serial, params.WDAURL)
+		return ios.StartSession(ctx, ios.SessionConfig{
+			SessionID:      params.SessionID,
+			Serial:         params.Serial,
+			PhysicalWidth:  params.PhysicalWidth,
+			PhysicalHeight: params.PhysicalHeight,
+			Quality:        params.Quality,
+			Client:         wdaClient,
+			Pipe:           params.Pipe,
+			OnExit:         params.OnExit,
+		})
+	}
 	return scrcpy.StartSession(ctx, scrcpy.SessionConfig{
 		SessionID:      params.SessionID,
 		Serial:         params.Serial,
@@ -666,7 +782,10 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 		r.rawStates[k] = v
 	}
 
-	for serial := range r.devices {
+	for serial, existing := range r.devices {
+		if existing.EffectivePlatform() == protocol.PlatformIOS {
+			continue
+		}
 		if raw[serial] != "device" {
 			delete(r.devices, serial)
 			offlineSerials = append(offlineSerials, serial)
@@ -713,10 +832,12 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 	}
 
 	for _, serial := range offlineSerials {
+		r.syncMu.Lock()
 		_ = r.emitControl(ctx, protocol.CtrlDeviceOffline, protocol.DeviceOfflinePayload{
 			AgentID: r.info.ID,
 			Serial:  serial,
 		})
+		r.syncMu.Unlock()
 	}
 
 	for _, serial := range serialsToInspect {
@@ -741,15 +862,18 @@ func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
 	}
 	snap = r.enrichDeviceSnapshot(snap)
 
+	r.syncMu.Lock()
 	r.mu.Lock()
 	if r.rawStates[serial] != "device" {
 		r.mu.Unlock()
+		r.syncMu.Unlock()
 		return
 	}
 	r.devices[serial] = snap
 	r.mu.Unlock()
 
 	_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, snap)
+	r.syncMu.Unlock()
 }
 
 func (r *Runtime) batteryRefreshLoop(ctx context.Context) {
@@ -771,7 +895,10 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 	var retryInspect []string
 	r.mu.Lock()
 	serials := make([]string, 0, len(r.devices))
-	for serial := range r.devices {
+	for serial, snap := range r.devices {
+		if snap.EffectivePlatform() == protocol.PlatformIOS {
+			continue
+		}
 		serials = append(serials, serial)
 	}
 	if !r.stopping && ctx.Err() == nil {
@@ -805,6 +932,7 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 			continue
 		}
 
+		r.syncMu.Lock()
 		var updated *protocol.DeviceSnapshot
 		r.mu.Lock()
 		if snap, ok := r.devices[serial]; ok {
@@ -822,6 +950,7 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 		if updated != nil {
 			_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, *updated)
 		}
+		r.syncMu.Unlock()
 	}
 }
 
@@ -848,6 +977,9 @@ func (r *Runtime) heartbeatLoop(ctx context.Context) {
 }
 
 func (r *Runtime) sendRegister(ctx context.Context) error {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+
 	r.mu.Lock()
 	r.info.LastSeenAt = time.Now().UnixMilli()
 	info := r.info
@@ -875,6 +1007,13 @@ func (r *Runtime) enrichDeviceSnapshot(snap protocol.DeviceSnapshot) protocol.De
 	snap.AgentID = r.info.ID
 	if strings.TrimSpace(snap.WorkspaceID) == "" {
 		snap.WorkspaceID = r.info.WorkspaceID
+	}
+	snap.Platform = snap.EffectivePlatform()
+	snap.ConnectionType = snap.EffectiveConnectionType()
+	if snap.Platform == protocol.PlatformIOS && snap.WDAURL == "" {
+		if ep, ok := r.wdaEndpoints.Get(snap.Serial); ok && ep.WDAURL != "" {
+			snap.WDAURL = ep.WDAURL
+		}
 	}
 	if snap.State == "" {
 		snap.State = protocol.DeviceStateIdle

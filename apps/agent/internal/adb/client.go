@@ -302,9 +302,16 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		return protocol.DeviceSnapshot{}, err
 	}
 
+	connType := protocol.ConnectionUSB
+	if strings.Contains(serial, ":") {
+		connType = protocol.ConnectionWiFi
+	}
+
 	return protocol.DeviceSnapshot{
 		Serial:         serial,
 		WorkspaceID:    protocol.DefaultWorkspaceID,
+		Platform:       protocol.PlatformAndroid,
+		ConnectionType: connType,
 		Brand:          brand,
 		Model:          model,
 		AndroidVersion: release,

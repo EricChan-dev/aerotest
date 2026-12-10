@@ -320,3 +320,25 @@ func (p *rawWSStreamPipe) RecvBinaryFrame(ctx context.Context) ([]byte, error) {
 		}
 	}
 }
+
+// textWSStreamPipe wraps rawWSStreamPipe so outbound frames are emitted as WebSocket MessageText
+// (required by standard Chrome DevTools / CDP JSON-RPC WebSocket clients).
+type textWSStreamPipe struct {
+	*rawWSStreamPipe
+}
+
+// NewTextWSStreamPipe creates a WebSocket StreamPipe with 20s Ping keepalives that emits outbound
+// frames as UTF-8 MessageText and accepts both MessageText and MessageBinary inbound frames.
+func NewTextWSStreamPipe(streamID string, conn *websocket.Conn, pingInterval time.Duration) protocol.StreamPipe {
+	base := NewRawWSStreamPipe(streamID, conn, pingInterval).(*rawWSStreamPipe)
+	return &textWSStreamPipe{rawWSStreamPipe: base}
+}
+
+func (p *textWSStreamPipe) SendBinaryFrame(ctx context.Context, frame []byte) error {
+	if p.ctx.Err() != nil {
+		return ErrPipeClosed
+	}
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	return p.conn.Write(ctx, websocket.MessageText, frame)
+}

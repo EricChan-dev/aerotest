@@ -1,7 +1,17 @@
 package protocol
 
+import "strings"
+
 // DefaultWorkspaceID 是开源社区版单工作区默认标识；企业版通过 AuthProvider 注入多租户 WorkspaceID。
 const DefaultWorkspaceID = "default"
+
+const (
+	PlatformAndroid = "android"
+	PlatformIOS     = "ios"
+
+	ConnectionUSB  = "usb"
+	ConnectionWiFi = "wifi"
+)
 
 type DeviceState string
 
@@ -25,6 +35,9 @@ type DeviceSnapshot struct {
 	WorkspaceID    string      `json:"workspaceId"`
 	AgentID        string      `json:"agentId"`
 	Alias          string      `json:"alias"`
+	Platform       string      `json:"platform"`
+	ConnectionType string      `json:"connectionType,omitempty"`
+	WDAURL         string      `json:"wdaUrl,omitempty"`
 	Brand          string      `json:"brand"`
 	Model          string      `json:"model"`
 	AndroidVersion string      `json:"androidVersion"`
@@ -36,6 +49,30 @@ type DeviceSnapshot struct {
 	State          DeviceState `json:"state"`
 	Lease          *LeaseInfo  `json:"lease,omitempty"`
 	LastOnlineAt   int64       `json:"lastOnlineAt"`
+}
+
+// EffectivePlatform returns "ios" or "android" (defaulting backward-compatibly to "android", or "ios" when Brand is Apple).
+func (d DeviceSnapshot) EffectivePlatform() string {
+	switch strings.ToLower(strings.TrimSpace(d.Platform)) {
+	case PlatformIOS:
+		return PlatformIOS
+	case PlatformAndroid:
+		return PlatformAndroid
+	}
+	if strings.EqualFold(strings.TrimSpace(d.Brand), "Apple") {
+		return PlatformIOS
+	}
+	return PlatformAndroid
+}
+
+// EffectiveConnectionType returns "wifi" or "usb" (defaulting backward-compatibly to "usb").
+func (d DeviceSnapshot) EffectiveConnectionType() string {
+	switch strings.ToLower(strings.TrimSpace(d.ConnectionType)) {
+	case ConnectionWiFi, "network":
+		return ConnectionWiFi
+	default:
+		return ConnectionUSB
+	}
 }
 
 type AgentInfo struct {

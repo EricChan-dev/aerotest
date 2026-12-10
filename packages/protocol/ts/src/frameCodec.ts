@@ -135,3 +135,7 @@ export function encodePingFrame(tsUs: number): Uint8Array {
 export function encodeDeviceCommandFrame(tsUs: number, cmd: DeviceCommandType): Uint8Array {
   return encodeFrame(FrameType.DeviceCommand, cmd, tsUs);
 }
+
+export function encodeJpegFrame(tsUs: number, jpegBytes: Uint8Array): Uint8Array {
+  return encodeFrame(FrameType.VideoJpeg, 0, tsUs, jpegBytes);
+}
