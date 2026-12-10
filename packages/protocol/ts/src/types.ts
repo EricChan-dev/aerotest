@@ -486,3 +486,181 @@ export interface UpdateStatus {
   message?: string;
   updatedAt: number;
 }
+
+// --- Phase 3: AI Suite Types ---
+
+export type AIProviderType =
+  | "openai"
+  | "deepseek"
+  | "qwen"
+  | "gemini"
+  | "custom";
+
+export const AI_CLEAR_API_KEY_SENTINEL = "__CLEAR__";
+
+export interface AIConfig {
+  workspaceId: string;
+  provider: AIProviderType;
+  baseUrl: string;
+  model: string;
+  visionModel: string;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  enableSelfHealing: boolean;
+  updatedAt: number;
+}
+
+export interface AIConfigUpdateRequest {
+  provider: AIProviderType;
+  baseUrl: string;
+  model: string;
+  visionModel?: string;
+  apiKey?: string;
+  enableSelfHealing: boolean;
+}
+
+export interface AIGenerateCaseRequest {
+  projectId?: string;
+  name?: string;
+  prompt: string;
+  platform?: string;
+  serial?: string;
+}
+
+export type AICaseEngineUsed = "llm" | "heuristic_dom";
+
+export interface AIGenerateCaseResponse {
+  testCase: TestCase;
+  engineUsed: AICaseEngineUsed | string;
+  notes: string;
+}
+
+export type AILogSource = "logcat" | "sidecar" | "server" | "test_run";
+export type AILogSeverity = "info" | "warning" | "critical";
+export type AILogEngineUsed = "llm" | "heuristic_rules";
+
+export interface AILogDiagnosisRequest {
+  source: AILogSource | string;
+  deviceModel?: string;
+  logs: string;
+}
+
+export interface AILogDiagnosisResponse {
+  summary: string;
+  rootCause: string;
+  severity: AILogSeverity | string;
+  category: string;
+  recommendations: string[];
+  engineUsed: AILogEngineUsed | string;
+  analyzedAt: number;
+}
+
+export interface AIRunAnalysisResponse {
+  runId: string;
+  summary: string;
+  rootCause: string;
+  recommendations: string[];
+  engineUsed: string;
+}
+
+// --- Phase 3: Enterprise Multi-Tenant RBAC, SSO, Approval, Audit, Watermark & Cloud Billing / WebRTC Types ---
+
+export type WorkspacePlan = "community" | "cloud_pro" | "enterprise";
+
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  plan: WorkspacePlan | string;
+  maxConcurrentRuns: number;
+  monthlyAiCredits: number;
+  usedAiCredits: number;
+  usedDeviceMinutes: number;
+  createdAt: number;
+}
+
+export type WorkspaceRole =
+  | "super_admin"
+  | "workspace_admin"
+  | "qa_engineer"
+  | "developer"
+  | "viewer";
+
+export interface WorkspaceMember {
+  workspaceId: string;
+  userId: string;
+  username: string;
+  role: WorkspaceRole;
+  addedAt: number;
+}
+
+export type SSOProtocol = "oidc" | "ldap";
+
+export interface SSOConfig {
+  workspaceId: string;
+  enabled: boolean;
+  protocol: SSOProtocol | string;
+  issuerUrl: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  allowedDomains: string[];
+  defaultRole: WorkspaceRole;
+  updatedAt: number;
+}
+
+export type DeviceApprovalStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface DeviceApproval {
+  id: string;
+  workspaceId: string;
+  serial: string;
+  requesterUserId: string;
+  requesterName: string;
+  reason: string;
+  durationMinutes: number;
+  status: DeviceApprovalStatus | string;
+  reviewerName?: string;
+  reviewedAt?: number;
+  expiresAt?: number;
+  createdAt: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  workspaceId: string;
+  actorUserId: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: string;
+  remoteIp: string;
+  createdAt: number;
+}
+
+export interface WatermarkPolicy {
+  workspaceId: string;
+  enabled: boolean;
+  showUsername: boolean;
+  showIp: boolean;
+  showTimestamp: boolean;
+  customText: string;
+  opacity: number;
+}
+
+export interface WebRTCICEServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface WebRTCOfferRequest {
+  sdp: string;
+  type: string;
+}
+
+export interface WebRTCAnswerResponse {
+  sdp: string;
+  type: string;
+  iceServers: WebRTCICEServer[];
+}

@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ai"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
@@ -50,6 +51,7 @@ type Config struct {
 	Runner          *automation.Runner
 	SyncGroups      *automation.SyncGroupManager
 	Updater         *updater.Manager
+	AI              *ai.Service
 	LogProvider     func() string
 	WebFS           fs.FS
 	WSPingInterval  time.Duration
@@ -68,6 +70,7 @@ type Server struct {
 	ownsRunner      bool
 	syncGroups      *automation.SyncGroupManager
 	updater         *updater.Manager
+	ai              *ai.Service
 	logProvider     func() string
 	wsPingInterval  time.Duration
 	agentAckTimeout time.Duration
@@ -133,6 +136,7 @@ func NewServer(cfg Config) (*Server, error) {
 		runner:          cfg.Runner,
 		syncGroups:      cfg.SyncGroups,
 		updater:         cfg.Updater,
+		ai:              cfg.AI,
 		logProvider:     cfg.LogProvider,
 		wsPingInterval:  pingInterval,
 		agentAckTimeout: ackTimeout,
@@ -158,15 +162,29 @@ func NewServer(cfg Config) (*Server, error) {
 	if s.updater == nil {
 		s.updater = updater.NewManager(updater.Config{HomeDir: cfg.HomeDir})
 	}
+	if s.ai == nil {
+		s.ai = ai.NewService(ai.ServiceConfig{
+			Store:      st,
+			Controller: devCtrl,
+		})
+	}
+	if s.runner != nil && !s.runner.HasHealer() {
+		s.runner.SetHealer(s.ai)
+	}
 
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()
 	return s, nil
 }
 
-// Runner returns the active automation playback Runner (ready for Phase 3 AI LocatorHealer attachment).
+// Runner returns the active automation playback Runner (with Phase 3 AI LocatorHealer attached by default).
 func (s *Server) Runner() *automation.Runner {
 	return s.runner
+}
+
+// AI returns the active Phase 3 dual-engine AI Service.
+func (s *Server) AI() *ai.Service {
+	return s.ai
 }
 
 // Close cancels all active hijacked WebSocket handlers and background control goroutines,
@@ -261,6 +279,9 @@ func (s *Server) registerRoutes() {
 
 	// Phase 2 Automation Test Engine, 1-to-N Semantic Sync, SHA-256 Hot Updater & Desensitized Diagnostics
 	s.registerPhase2AutomationRoutes()
+
+	// Phase 3 AI Suite (Case Generation, Visual/Semantic Self-Healing, Report Analysis, Log Diagnostics)
+	s.registerPhase3AIRoutes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.

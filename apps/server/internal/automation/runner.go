@@ -79,6 +79,11 @@ func (r *Runner) SetHealer(h LocatorHealer) {
 	r.mu.Unlock()
 }
 
+// HasHealer reports whether a non-nil LocatorHealer is currently attached to Runner.
+func (r *Runner) HasHealer() bool {
+	return r.getHealer() != nil
+}
+
 func (r *Runner) getHealer() LocatorHealer {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
