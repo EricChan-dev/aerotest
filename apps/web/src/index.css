@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #F3F6FB;
+  --bg-surface: #FFFFFF;
+  --bg-chrome: rgba(255, 255, 255, 0.88);
+  --border-subtle: #E2E8F0;
+  --brand-primary: #2563EB;
+  --status-online: #10B981;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  color-scheme: light;
+}
+
+.dark {
+  --bg-canvas: #0B1120;
+  --bg-surface: #141E30;
+  --bg-chrome: #111928;
+  --border-subtle: #26354D;
+  --brand-primary: #3B82F6;
+  --status-online: #10B981;
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+  }
+}

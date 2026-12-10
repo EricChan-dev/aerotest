@@ -6,10 +6,10 @@ test-go:
 	go test -race ./packages/protocol/go/... ./apps/agent/... ./apps/server/...
 
 test-ts:
-	pnpm --filter @aerotest/protocol test
+	pnpm -r test
 
 typecheck:
-	pnpm --filter @aerotest/protocol typecheck
+	pnpm -r typecheck
 
 build: build-agent build-server
 

@@ -1,0 +1,439 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  AndroidKeyCode,
+  decodeFrame,
+  DeviceCommandType,
+  encodeFrame,
+  FrameType,
+  KeyAction,
+  QUALITY_PRESETS,
+  ScreenMeta,
+  TouchAction,
+} from "@aerotest/protocol";
+import {
+  JMuxerEngine,
+  type VideoDecoderEngine,
+  WebCodecsEngine,
+} from "./videoDecoder";
+import {
+  RemoteSessionController,
+  type SessionHudStats,
+  type WebSocketLike,
+} from "./sessionController";
+
+class MockWebSocket implements WebSocketLike {
+  binaryType: BinaryType = "blob";
+  readyState = 0; // CONNECTING
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+
+  readonly sentFrames: Uint8Array[] = [];
+  closeCalls = 0;
+
+  send(data: ArrayBufferLike | ArrayBufferView): void {
+    if (ArrayBuffer.isView(data)) {
+      this.sentFrames.push(
+        new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+      );
+    } else {
+      this.sentFrames.push(new Uint8Array(data).slice());
+    }
+  }
+
+  close(): void {
+    this.closeCalls++;
+    this.readyState = 3; // CLOSED
+  }
+
+  triggerOpen(): void {
+    this.readyState = 1; // OPEN
+    this.onopen?.(new Event("open"));
+  }
+
+  pushUpstreamFrame(frame: Uint8Array): void {
+    const ab = frame.buffer.slice(
+      frame.byteOffset,
+      frame.byteOffset + frame.byteLength
+    );
+    this.onmessage?.({ data: ab } as MessageEvent);
+  }
+}
+
+function encodeTestScreenMeta(meta: ScreenMeta): Uint8Array {
+  const pl = new Uint8Array(8);
+  const view = new DataView(pl.buffer);
+  view.setUint16(0, meta.codedWidth, false);
+  view.setUint16(2, meta.codedHeight, false);
+  view.setUint16(4, meta.physicalWidth, false);
+  view.setUint16(6, meta.physicalHeight, false);
+  return encodeFrame(FrameType.ScreenMeta, meta.rotation, 100, pl);
+}
+
+describe("RemoteSessionController", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("routes upstream binary frames, measures PING->PONG RTT & FPS/kbps, encodes downstream controls, and cleans up 100% on dispose()", async () => {
+    let mockNowMs = 1_000;
+    let mockWs: MockWebSocket | null = null;
+
+    const configs: Uint8Array[] = [];
+    const chunks: Array<{ isKeyframe: boolean; ptsUs: number; data: Uint8Array }> = [];
+    let decoderDestroyCount = 0;
+
+    const mockDecoder: VideoDecoderEngine = {
+      engineName: "WebCodecs GPU",
+      onConfig: (spsPps) => configs.push(spsPps.slice()),
+      onVideoChunk: (isKeyframe, ptsUs, data) =>
+        chunks.push({ isKeyframe, ptsUs, data: data.slice() }),
+      capturePngBlob: vi.fn(
+        async () => new Blob(["png-bytes"], { type: "image/png" })
+      ),
+      destroy: () => {
+        decoderDestroyCount++;
+      },
+    };
+
+    const touchEl = document.createElement("div");
+    touchEl.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 288,
+        height: 720,
+        right: 288,
+        bottom: 720,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const screenMetas: ScreenMeta[] = [];
+    const clipboards: string[] = [];
+    const statsHistory: SessionHudStats[] = [];
+    const states: string[] = [];
+    const releaseSessionFn = vi.fn(async () => ({ ok: true, released: true }));
+    const releaseBeaconFn = vi.fn(() => true);
+
+    const historyPushSpy = vi.spyOn(window.history, "pushState");
+    const historyReplaceSpy = vi.spyOn(window.history, "replaceState");
+
+    const controller = new RemoteSessionController({
+      sessionId: "ses_test_01",
+      serial: "Qin2Pro1911000823",
+      deviceModel: "Qin 2 Pro",
+      initialQualityPreset: "hd",
+      decoder: mockDecoder,
+      touchElement: touchEl,
+      onStateChange: (s) => states.push(s),
+      onScreenMeta: (m) => screenMetas.push(m),
+      onClipboard: (txt) => clipboards.push(txt),
+      onStats: (st) => statsHistory.push({ ...st }),
+      buildWsUrl: async (path) => `ws://127.0.0.1:8080${path}`,
+      createWebSocket: () => {
+        mockWs = new MockWebSocket();
+        return mockWs;
+      },
+      releaseSessionFn,
+      releaseBeaconFn,
+      nowMs: () => mockNowMs,
+      statsIntervalMs: 1000,
+    });
+
+    await controller.connect();
+    expect(mockWs).not.toBeNull();
+    const ws = mockWs!;
+    expect(ws.binaryType).toBe("arraybuffer");
+
+    // Open WS -> sends initial 0x16 PING immediately
+    ws.triggerOpen();
+    expect(states).toContain("connected");
+    expect(ws.sentFrames.length).toBe(1);
+    const initPing = decodeFrame(ws.sentFrames[0]!);
+    expect(initPing.header.type).toBe(FrameType.Ping);
+    expect(initPing.header.timestampUs).toBe(1_000_000);
+
+    // Advance 18ms and reply with 0x06 PONG echoing timestampUs -> exact RTT = 18ms
+    mockNowMs = 1_018;
+    ws.pushUpstreamFrame(
+      encodeFrame(FrameType.Pong, 0, initPing.header.timestampUs)
+    );
+    expect(statsHistory.at(-1)?.rttMs).toBe(18);
+
+    // Route 0x04 SCREEN_META -> updates coded dimensions for TouchSurfaceBinder
+    const wantMeta: ScreenMeta = {
+      rotation: 0,
+      codedWidth: 576,
+      codedHeight: 1440,
+      physicalWidth: 576,
+      physicalHeight: 1440,
+    };
+    ws.pushUpstreamFrame(encodeTestScreenMeta(wantMeta));
+    expect(screenMetas).toEqual([wantMeta]);
+
+    // Route 0x01 VIDEO_CONFIG, 0x02 VIDEO_KEYFRAME, 0x03 VIDEO_PFRAME
+    const spsPps = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x1f]);
+    const idrSlice = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84]);
+    const pSlice = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x41, 0x9a]);
+
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoConfig, 0, 200, spsPps));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoKeyframe, 1, 1000, idrSlice));
+    ws.pushUpstreamFrame(encodeFrame(FrameType.VideoPFrame, 0, 2000, pSlice));
+
+    expect(configs).toHaveLength(1);
+    expect(configs[0]).toEqual(spsPps);
+    expect(chunks).toEqual([
+      { isKeyframe: true, ptsUs: 1000, data: idrSlice },
+      { isKeyframe: false, ptsUs: 2000, data: pSlice },
+    ]);
+
+    // Route 0x05 CLIPBOARD_EVENT
+    ws.pushUpstreamFrame(
+      encodeFrame(
+        FrameType.ClipboardEvent,
+        0,
+        3000,
+        new TextEncoder().encode("真机剪贴板同步测试")
+      )
+    );
+    expect(clipboards).toEqual(["真机剪贴板同步测试"]);
+
+    // Advance 1000ms timer -> computes FPS (=2 video frames/s), kbps (>0), and emits next 0x16 PING
+    mockNowMs = 2_000;
+    vi.advanceTimersByTime(1000);
+    const latestStats = statsHistory.at(-1)!;
+    expect(latestStats.fps).toBe(2);
+    expect(latestStats.kbps).toBeGreaterThan(0);
+    expect(latestStats.engineName).toBe("WebCodecs GPU");
+
+    const secondPing = decodeFrame(ws.sentFrames.at(-1)!);
+    expect(secondPing.header.type).toBe(FrameType.Ping);
+    expect(secondPing.header.timestampUs).toBe(2_000_000);
+
+    // Verify downstream control actions & touch surface integration
+    const beforeActionsCount = ws.sentFrames.length;
+    const downEv = new Event("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+    }) as Event & {
+      pointerId: number;
+      clientX: number;
+      clientY: number;
+      button: number;
+      pointerType: string;
+      pressure: number;
+    };
+    Object.assign(downEv, {
+      pointerId: 1,
+      clientX: 144,
+      clientY: 360,
+      button: 0,
+      pointerType: "mouse",
+      pressure: 1,
+    });
+    touchEl.dispatchEvent(downEv);
+
+    controller.sendKey(AndroidKeyCode.Home, KeyAction.Click);
+    controller.sendText("hello");
+    controller.setClipboard("copied-from-pc", true);
+    controller.setQuality("original");
+    controller.sendDeviceCommand(DeviceCommandType.Rotate);
+
+    const actionTypes = ws.sentFrames
+      .slice(beforeActionsCount)
+      .map((raw) => decodeFrame(raw).header.type);
+    expect(actionTypes).toEqual([
+      FrameType.TouchEvent,
+      FrameType.KeyEvent,
+      FrameType.TextInject,
+      FrameType.SetClipboard,
+      FrameType.SetQuality,
+      FrameType.DeviceCommand,
+    ]);
+    expect(QUALITY_PRESETS.original.maxSize).toBe(1088);
+
+    // Verify lossless PNG screenshot download helper
+    const createObjUrlSpy = vi.fn(() => "blob:aerotest-shot");
+    const revokeObjUrlSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    const shotBlob = await controller.downloadScreenshot();
+    expect(shotBlob).not.toBeNull();
+    expect(createObjUrlSpy).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:aerotest-shot");
+
+    // Verify idempotent dispose() cleans up interval, WS, decoder, touch binder, and releases lease once
+    const sentBeforeDispose = ws.sentFrames.length;
+    const statsBeforeDispose = statsHistory.length;
+
+    controller.dispose();
+    controller.dispose(); // Second call MUST be a strict no-op
+
+    expect(ws.closeCalls).toBe(1);
+    expect(decoderDestroyCount).toBe(1);
+    expect(releaseSessionFn).toHaveBeenCalledTimes(1);
+    expect(releaseSessionFn).toHaveBeenCalledWith("ses_test_01");
+    expect(historyPushSpy).not.toHaveBeenCalled();
+    expect(historyReplaceSpy).not.toHaveBeenCalled();
+
+    // Advancing timers or clicking touch surface after dispose() must emit ZERO frames or stats!
+    mockNowMs = 5_000;
+    vi.advanceTimersByTime(3000);
+    touchEl.dispatchEvent(downEv);
+    expect(ws.sentFrames.length).toBe(sentBeforeDispose);
+    expect(statsHistory.length).toBe(statsBeforeDispose);
+  });
+});
+
+describe("WebCodecsEngine & JMuxerEngine safety invariants", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("WebCodecsEngine falls back to no-preference on hardware config failure and ALWAYS calls frame.close() in finally", () => {
+    const configuredCalls: VideoDecoderConfig[] = [];
+    let latestInit: VideoDecoderInit | null = null;
+
+    class FakeVideoDecoder {
+      state: CodecState = "unconfigured";
+      constructor(init: VideoDecoderInit) {
+        latestInit = init;
+      }
+      configure(cfg: VideoDecoderConfig): void {
+        configuredCalls.push(cfg);
+        if (cfg.hardwareAcceleration === "prefer-hardware") {
+          throw new DOMException("Hardware codec unavailable", "NotSupportedError");
+        }
+        this.state = "configured";
+      }
+      decode(_chunk: EncodedVideoChunk): void {}
+      close(): void {
+        this.state = "closed";
+      }
+    }
+
+    class FakeEncodedVideoChunk {
+      type: EncodedVideoChunkType;
+      timestamp: number;
+      byteLength: number;
+      constructor(init: EncodedVideoChunkInit) {
+        this.type = init.type;
+        this.timestamp = init.timestamp;
+        this.byteLength =
+          init.data instanceof ArrayBuffer
+            ? init.data.byteLength
+            : init.data.byteLength;
+      }
+      copyTo(): void {}
+    }
+
+    vi.stubGlobal("VideoDecoder", FakeVideoDecoder);
+    vi.stubGlobal("EncodedVideoChunk", FakeEncodedVideoChunk);
+
+    const canvas = document.createElement("canvas");
+    const fakeCtx = {
+      drawImage: vi.fn(() => {
+        throw new Error("Simulated GPU drawImage error");
+      }),
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(canvas, "getContext").mockReturnValue(fakeCtx);
+
+    const engine = new WebCodecsEngine({ canvas });
+    engine.onConfig(
+      new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x1f])
+    );
+
+    expect(configuredCalls.map((c) => c.hardwareAcceleration)).toEqual([
+      "prefer-hardware",
+      "no-preference",
+    ]);
+
+    const closeFrameSpy = vi.fn();
+    const fakeFrame = {
+      displayWidth: 576,
+      displayHeight: 1440,
+      codedWidth: 576,
+      codedHeight: 1440,
+      close: closeFrameSpy,
+    } as unknown as VideoFrame;
+
+    // Even when ctx.drawImage throws, frame.close() MUST execute in finally!
+    expect(() => latestInit!.output(fakeFrame)).toThrow(
+      "Simulated GPU drawImage error"
+    );
+    expect(closeFrameSpy).toHaveBeenCalledTimes(1);
+
+    engine.destroy();
+    vi.unstubAllGlobals();
+  });
+
+  it("JMuxerEngine seeks to buffered.end - 0.05 on visibilitychange when lag > 0.3s and removes listener on destroy()", () => {
+    const video = document.createElement("video");
+    video.play = vi.fn(() => Promise.resolve());
+    video.pause = vi.fn();
+    video.load = vi.fn();
+    let currentTimeVal = 1.0;
+    Object.defineProperty(video, "currentTime", {
+      get: () => currentTimeVal,
+      set: (v: number) => {
+        currentTimeVal = v;
+      },
+      configurable: true,
+    });
+    Object.defineProperty(video, "buffered", {
+      get: () =>
+        ({
+          length: 1,
+          start: () => 0,
+          end: () => 2.5,
+        }) as TimeRanges,
+      configurable: true,
+    });
+
+    const muxerDestroy = vi.fn();
+    const engine = new JMuxerEngine({
+      video,
+      createMuxer: () => ({
+        feed: vi.fn(),
+        reset: vi.fn(),
+        destroy: muxerDestroy,
+      }),
+    });
+
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(currentTimeVal).toBeCloseTo(2.45, 5);
+
+    // After destroy(), visibilitychange listener must be removed
+    currentTimeVal = 0.5;
+    engine.destroy();
+    expect(muxerDestroy).toHaveBeenCalledTimes(1);
+
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(currentTimeVal).toBeCloseTo(0.5, 5);
+  });
+});
