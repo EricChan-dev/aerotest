@@ -4,10 +4,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
+	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 	"github.com/coder/websocket"
@@ -90,6 +90,10 @@ func (s *Server) handleEvalDeviceWebView(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "targetId and expression are required")
 		return
 	}
+	if err := protocol.ValidateWebViewTargetID(req.TargetID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	dev, ctrlSender, ok := s.authorizeDeviceControl(w, r, principal, r.PathValue("serial"))
 	if !ok {
@@ -102,6 +106,10 @@ func (s *Server) handleEvalDeviceWebView(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "socketName is required for Android WebView evaluation")
 			return
 		}
+	}
+	if err := protocol.ValidateWebViewSocketNameForPlatform(dev.EffectivePlatform(), req.SocketName); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	ack, err := s.sendDeviceControlCommand(
@@ -139,6 +147,10 @@ func (s *Server) handleDeviceWebViewCDPWS(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "query parameter 'targetId' is required")
 		return
 	}
+	if err := protocol.ValidateWebViewTargetID(targetID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	principal, ok := s.authenticateViewerWS(w, r)
 	if !ok {
@@ -155,6 +167,10 @@ func (s *Server) handleDeviceWebViewCDPWS(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "query parameter 'socket' is required")
 			return
 		}
+	}
+	if err := protocol.ValidateWebViewSocketNameForPlatform(dev.EffectivePlatform(), socketName); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	streamID, err := randomHexID("raw_cdp_", 10)
@@ -221,8 +237,8 @@ func (s *Server) handleDeviceWebViewCDPWS(w http.ResponseWriter, r *http.Request
 }
 
 type iosWDAConfigRequest struct {
-	WDAURL    string `json:"wdaUrl"`
-	MJPEGPort int    `json:"mjpegPort"`
+	WDAURL    *string `json:"wdaUrl"`
+	MJPEGPort int     `json:"mjpegPort"`
 }
 
 func (s *Server) handleConfigureDeviceIOSWDA(w http.ResponseWriter, r *http.Request) {
@@ -238,11 +254,20 @@ func (s *Server) handleConfigureDeviceIOSWDA(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	req.WDAURL = strings.TrimSpace(req.WDAURL)
-	if req.WDAURL != "" {
-		parsed, err := url.Parse(req.WDAURL)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			writeError(w, http.StatusBadRequest, "wdaUrl must be a valid http:// or https:// URL")
+
+	probeOnly := req.WDAURL == nil && req.MJPEGPort <= 0
+	wdaURL := ""
+	if req.WDAURL != nil {
+		wdaURL = strings.TrimSpace(*req.WDAURL)
+	}
+	if wdaURL != "" {
+		isLoopback, err := protocol.ValidateCustomEndpointURL(wdaURL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid wdaUrl: "+err.Error())
+			return
+		}
+		if !isLoopback && s.auth.Mode() == auth.ModeServer && !strings.EqualFold(strings.TrimSpace(principal.Role), "admin") {
+			writeError(w, http.StatusForbidden, "forbidden: administrator role required for non-loopback wdaUrl in server mode")
 			return
 		}
 	}
@@ -259,8 +284,9 @@ func (s *Server) handleConfigureDeviceIOSWDA(w http.ResponseWriter, r *http.Requ
 		protocol.CtrlIOSConfigureWDA,
 		protocol.IOSConfigureWDAPayload{
 			Serial:    dev.Serial,
-			WDAURL:    req.WDAURL,
+			WDAURL:    wdaURL,
 			MJPEGPort: req.MJPEGPort,
+			ProbeOnly: probeOnly,
 		},
 	)
 	if err != nil || !ack.OK {
@@ -277,7 +303,11 @@ func (s *Server) handleConfigureDeviceIOSWDA(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleGetDeviceIOSDDI(w http.ResponseWriter, r *http.Request) {
-	s.serveIOSDDIStatus(w, r, protocol.IOSDDIStatusPayload{})
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	s.serveIOSDDIStatusWithPrincipal(w, r, principal, protocol.IOSDDIStatusPayload{})
 }
 
 type iosDDIEnsureRequest struct {
@@ -286,6 +316,10 @@ type iosDDIEnsureRequest struct {
 }
 
 func (s *Server) handleEnsureDeviceIOSDDI(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
 	var req iosDDIEnsureRequest
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -293,23 +327,27 @@ func (s *Server) handleEnsureDeviceIOSDDI(w http.ResponseWriter, r *http.Request
 	}
 	req.DownloadURL = strings.TrimSpace(req.DownloadURL)
 	if req.DownloadURL != "" {
-		parsed, err := url.Parse(req.DownloadURL)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			writeError(w, http.StatusBadRequest, "downloadUrl must be a valid http:// or https:// URL")
+		if _, err := protocol.ValidateCustomEndpointURL(req.DownloadURL); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid downloadUrl: "+err.Error())
+			return
+		}
+		if s.auth.Mode() == auth.ModeServer && !strings.EqualFold(strings.TrimSpace(principal.Role), "admin") {
+			writeError(w, http.StatusForbidden, "forbidden: administrator role required for custom DDI downloadUrl in server mode")
 			return
 		}
 	}
-	s.serveIOSDDIStatus(w, r, protocol.IOSDDIStatusPayload{
+	s.serveIOSDDIStatusWithPrincipal(w, r, principal, protocol.IOSDDIStatusPayload{
 		DownloadURL: req.DownloadURL,
 		SHA256:      strings.TrimSpace(req.SHA256),
 	})
 }
 
-func (s *Server) serveIOSDDIStatus(w http.ResponseWriter, r *http.Request, pl protocol.IOSDDIStatusPayload) {
-	principal, ok := s.requireAuth(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) serveIOSDDIStatusWithPrincipal(
+	w http.ResponseWriter,
+	r *http.Request,
+	principal auth.Principal,
+	pl protocol.IOSDDIStatusPayload,
+) {
 	dev, ctrlSender, ok := s.authorizeDeviceControl(w, r, principal, r.PathValue("serial"))
 	if !ok {
 		return

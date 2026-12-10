@@ -315,9 +315,36 @@ func TestAndroidCDP_DiscoveryEvalBridgeAndIOSWebKit(t *testing.T) {
 	if err != nil || len(iosTargets) != 1 || iosTargets[0].SocketName != IOSWebKitSocketName {
 		t.Fatalf("ListIOSWebViews() = %+v, err=%v", iosTargets, err)
 	}
-	iosEval, err := EvaluateIOSJavaScript(ctx, iosProxy.URL, "IOS_PAGE_1", "document.title")
+	iosEval, err := EvaluateIOSJavaScript(ctx, "0c1de807f3dfbb41d84756357b0fd96129326790", iosProxy.URL, "IOS_PAGE_1", "document.title")
 	if err != nil || iosEval.IsError || iosEval.Result != "AeroTest Hybrid Checkout" {
 		t.Fatalf("EvaluateIOSJavaScript() = %+v, err=%v", iosEval, err)
+	}
+
+	// 5. Security guards: targetId path traversal, Android ios_webkit rejection, and iOS cross-device target isolation
+	for _, badTarget := range []string{".", "..", "PAGE..1", "../etc"} {
+		if err := ValidateTargetID(badTarget); err == nil {
+			t.Fatalf("expected ValidateTargetID(%q) to fail", badTarget)
+		}
+	}
+	if err := ValidateSocketNameForPlatform("android", "ios_webkit_proxy"); err == nil {
+		t.Fatal("expected Android ValidateSocketNameForPlatform to reject ios_webkit_proxy")
+	}
+
+	multiDeviceProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"id":"TARGET_OTHER","deviceId":"UDID_OTHER_IPHONE","type":"page","title":"Other","url":"https://example.com"}]`))
+		case "/devtools/page/TARGET_OTHER":
+			serveMockCDPWebSocket(t, w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer multiDeviceProxy.Close()
+
+	if _, err := EvaluateIOSJavaScript(ctx, "0c1de807f3dfbb41d84756357b0fd96129326790", multiDeviceProxy.URL, "TARGET_OTHER", "document.title"); err == nil {
+		t.Fatal("expected EvaluateIOSJavaScript to reject target belonging to a different iOS serial")
 	}
 }
 

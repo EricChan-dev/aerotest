@@ -280,9 +280,6 @@ func (h *Hub) RegisterAgent(
 			if d.Alias == "" && prev.Alias != "" {
 				d.Alias = prev.Alias
 			}
-			if d.WDAURL == "" && prev.WDAURL != "" {
-				d.WDAURL = prev.WDAURL
-			}
 			if prev.State == protocol.DeviceStateBusy && prev.Lease != nil {
 				if sess, activeOK := h.sessions[prev.Lease.SessionID]; activeOK && prev.AgentID == agentID {
 					d.State = protocol.DeviceStateBusy
@@ -459,9 +456,6 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	if prev, ok := h.devices[dev.Serial]; ok {
 		if dev.Alias == "" && prev.Alias != "" {
 			dev.Alias = prev.Alias
-		}
-		if dev.WDAURL == "" && prev.WDAURL != "" {
-			dev.WDAURL = prev.WDAURL
 		}
 		if dev.AgentID == "" {
 			dev.AgentID = prev.AgentID

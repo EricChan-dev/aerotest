@@ -454,4 +454,124 @@ func TestE2E_Phase2IOSWDAStreamingUITreeDDIAndAndroidCDPWebView(t *testing.T) {
 	if finalTaps < 1 {
 		t.Fatal("expected binary TouchEvent over iOS RelaySession to trigger WDA tap")
 	}
+
+	// 7. Verify HTTP 400 guards: path traversal targetId, Android ios_webkit socket spoofing, SSRF wdaUrl, and {"wdaUrl":""} clear!
+	badEvalTarget, err := http.Post(
+		httpSrv.URL+"/api/v1/devices/Qin2Pro1911000823/webviews/eval",
+		"application/json",
+		strings.NewReader(`{"socketName":"webview_devtools_remote_8812","targetId":"..","expression":"1+1"}`),
+	)
+	if err != nil || badEvalTarget.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for targetId='..', got status=%v err=%v", badEvalTarget, err)
+	}
+	_ = badEvalTarget.Body.Close()
+
+	spoofSocketEval, err := http.Post(
+		httpSrv.URL+"/api/v1/devices/Qin2Pro1911000823/webviews/eval",
+		"application/json",
+		strings.NewReader(`{"socketName":"ios_webkit_proxy","targetId":"TARGET_SHOP_1","expression":"1+1"}`),
+	)
+	if err != nil || spoofSocketEval.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when spoofing ios_webkit_proxy on Android device, got status=%v err=%v", spoofSocketEval, err)
+	}
+	_ = spoofSocketEval.Body.Close()
+
+	ssrfWDA, err := http.Post(
+		httpSrv.URL+"/api/v1/devices/"+iosUDID+"/ios/wda",
+		"application/json",
+		strings.NewReader(`{"wdaUrl":"http://169.254.169.254:8100"}`),
+	)
+	if err != nil || ssrfWDA.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for SSRF link-local wdaUrl, got status=%v err=%v", ssrfWDA, err)
+	}
+	_ = ssrfWDA.Body.Close()
+
+	// Clear custom WDA URL back to automatic usbmuxd mode via {"wdaUrl": ""}
+	clearWDA, err := http.Post(
+		httpSrv.URL+"/api/v1/devices/"+iosUDID+"/ios/wda",
+		"application/json",
+		strings.NewReader(`{"wdaUrl":""}`),
+	)
+	if err != nil || clearWDA.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 clearing wdaUrl to '', got status=%v err=%v", clearWDA, err)
+	}
+	_ = clearWDA.Body.Close()
+
+	iosAfterClear, ok := h.GetDevice(protocol.DefaultWorkspaceID, iosUDID)
+	if !ok || iosAfterClear.WDAURL != "" {
+		t.Fatalf("expected device WDAURL cleared to '', got ok=%v wdaUrl=%q", ok, iosAfterClear.WDAURL)
+	}
+}
+
+func TestServerMode_NonAdminBlockedFromNonLoopbackWDAAndCustomDDI(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "server-mode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store: st,
+		Mode:  auth.ModeServer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authProv.SetupAdmin(ctx, "admin", "StrongPass#123"); err != nil {
+		t.Fatal(err)
+	}
+	memberTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_member_1",
+		Username:    "member",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayMgr := relay.NewManager(relay.ManagerConfig{})
+	defer relayMgr.Close()
+
+	srvHandler, err := httpapi.NewServer(httpapi.Config{
+		Auth:  authProv,
+		Hub:   h,
+		Relay: relayMgr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srvHandler.Close()
+
+	httpSrv := httptest.NewServer(srvHandler)
+	defer httpSrv.Close()
+
+	doMemberPost := func(path, body string) int {
+		req, rErr := http.NewRequest(http.MethodPost, httpSrv.URL+path, strings.NewReader(body))
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+memberTok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, dErr := http.DefaultClient.Do(req)
+		if dErr != nil {
+			t.Fatal(dErr)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if code := doMemberPost("/api/v1/devices/ios_1/ios/wda", `{"wdaUrl":"http://192.168.1.88:8100"}`); code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for non-admin setting non-loopback wdaUrl in ModeServer, got %d", code)
+	}
+	if code := doMemberPost("/api/v1/devices/ios_1/ios/ddi", `{"downloadUrl":"https://cdn.example.com/ddi.zip","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`); code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for non-admin setting custom downloadUrl in ModeServer, got %d", code)
+	}
 }

@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	DefaultXctraceTimeout = 5 * time.Second
+	DefaultXctraceTimeout     = 5 * time.Second
+	DefaultXctraceMinInterval = 20 * time.Second
 )
 
 var (
@@ -32,16 +33,23 @@ type XctraceDevice struct {
 
 // DiscoverConfig configures dual-stack iOS discovery (usbmuxd + macOS xctrace).
 type DiscoverConfig struct {
-	USBMux        *USBMuxClient
-	XctraceRunner func(ctx context.Context) (string, error)
-	DisableXctrace bool
+	USBMux             *USBMuxClient
+	XctraceRunner      func(ctx context.Context) (string, error)
+	DisableXctrace     bool
+	XctraceMinInterval time.Duration
 }
 
-// Discoverer merges pure-Go usbmuxd + lockdownd inspection with macOS `xcrun xctrace list devices`.
+// Discoverer merges pure-Go usbmuxd + lockdownd inspection with throttled macOS `xcrun xctrace list devices`.
 type Discoverer struct {
-	usbmux         *USBMuxClient
-	xctraceRunner  func(ctx context.Context) (string, error)
-	disableXctrace bool
+	usbmux             *USBMuxClient
+	xctraceRunner      func(ctx context.Context) (string, error)
+	disableXctrace     bool
+	xctraceMinInterval time.Duration
+
+	xcMu           sync.Mutex
+	lastXctraceAt  time.Time
+	lastXcDevs     []XctraceDevice
+	lastMuxSerials map[string]bool
 }
 
 // NewDiscoverer creates a dual-stack iOS device discoverer.
@@ -54,10 +62,18 @@ func NewDiscoverer(cfg DiscoverConfig) *Discoverer {
 	if runner == nil && !cfg.DisableXctrace && runtime.GOOS == "darwin" {
 		runner = defaultXctraceRunner
 	}
+	minInterval := cfg.XctraceMinInterval
+	if minInterval == 0 {
+		minInterval = DefaultXctraceMinInterval
+	} else if minInterval < 0 {
+		minInterval = 0
+	}
 	return &Discoverer{
-		usbmux:         mux,
-		xctraceRunner:  runner,
-		disableXctrace: cfg.DisableXctrace,
+		usbmux:             mux,
+		xctraceRunner:      runner,
+		disableXctrace:     cfg.DisableXctrace,
+		xctraceMinInterval: minInterval,
+		lastMuxSerials:     make(map[string]bool),
 	}
 }
 
@@ -215,16 +231,51 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := d.xctraceRunner(ctx)
-			if err != nil {
-				xcErr = err
-				return
-			}
-			xcDevs = ParseXctraceDevices(out)
+			xcDevs, xcErr = d.discoverXctraceThrottled(ctx)
 		}()
 	}
 
 	wg.Wait()
+
+	// Evict any cached xctrace entry for a USB device that was previously seen on usbmuxd and just unplugged,
+	// so fast usbmuxd unplug detection stays immediate without needing to spawn xctrace early.
+	if d.usbmux != nil && muxErr == nil {
+		curMuxSet := make(map[string]bool, len(muxDevs))
+		for _, md := range muxDevs {
+			curMuxSet[strings.ToLower(md.mux.SerialNumber)] = true
+		}
+		d.xcMu.Lock()
+		var evicted map[string]bool
+		for prevKey := range d.lastMuxSerials {
+			if !curMuxSet[prevKey] {
+				if evicted == nil {
+					evicted = make(map[string]bool)
+				}
+				evicted[prevKey] = true
+			}
+		}
+		d.lastMuxSerials = curMuxSet
+		if len(evicted) > 0 && len(d.lastXcDevs) > 0 {
+			filtered := d.lastXcDevs[:0]
+			for _, xd := range d.lastXcDevs {
+				if !evicted[strings.ToLower(xd.UDID)] {
+					filtered = append(filtered, xd)
+				}
+			}
+			d.lastXcDevs = append([]XctraceDevice(nil), filtered...)
+		}
+		d.xcMu.Unlock()
+
+		if len(evicted) > 0 && len(xcDevs) > 0 {
+			filtered := make([]XctraceDevice, 0, len(xcDevs))
+			for _, xd := range xcDevs {
+				if !evicted[strings.ToLower(xd.UDID)] {
+					filtered = append(filtered, xd)
+				}
+			}
+			xcDevs = filtered
+		}
+	}
 
 	if len(muxDevs) == 0 && len(xcDevs) == 0 {
 		if muxErr != nil && xcErr != nil {
@@ -327,6 +378,32 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 		return out[i].Serial < out[j].Serial
 	})
 	return out, nil
+}
+
+func (d *Discoverer) discoverXctraceThrottled(ctx context.Context) ([]XctraceDevice, error) {
+	now := time.Now()
+	d.xcMu.Lock()
+	if d.xctraceMinInterval > 0 && !d.lastXctraceAt.IsZero() && now.Sub(d.lastXctraceAt) < d.xctraceMinInterval {
+		cached := make([]XctraceDevice, len(d.lastXcDevs))
+		copy(cached, d.lastXcDevs)
+		d.xcMu.Unlock()
+		return cached, nil
+	}
+	d.xcMu.Unlock()
+
+	out, err := d.xctraceRunner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	parsed := ParseXctraceDevices(out)
+
+	d.xcMu.Lock()
+	d.lastXctraceAt = time.Now()
+	d.lastXcDevs = make([]XctraceDevice, len(parsed))
+	copy(d.lastXcDevs, parsed)
+	d.xcMu.Unlock()
+
+	return parsed, nil
 }
 
 func parseMajorVersion(ver string) int {

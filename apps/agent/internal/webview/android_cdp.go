@@ -40,10 +40,10 @@ type ADBTransport interface {
 }
 
 // ValidateSocketName ensures socketName is a valid DevTools abstract socket identifier (or iOS WebKit proxy tag)
-// and blocks command/service injection.
+// and blocks command/service/path injection.
 func ValidateSocketName(socketName string) error {
 	s := strings.TrimSpace(socketName)
-	if !safeSocketNamePattern.MatchString(s) {
+	if s == "" || s == "." || s == ".." || strings.Contains(s, "..") || !safeSocketNamePattern.MatchString(s) {
 		return fmt.Errorf("webview: invalid devtools socketName %q", socketName)
 	}
 	if strings.HasPrefix(s, "ios_webkit") {
@@ -55,13 +55,19 @@ func ValidateSocketName(socketName string) error {
 	return nil
 }
 
+// ValidateSocketNameForPlatform validates socketName strictly for the target device platform
+// (rejecting `ios_webkit*` socket names on Android devices and non-`ios_webkit*` socket names on iOS devices).
+func ValidateSocketNameForPlatform(platform string, socketName string) error {
+	return protocol.ValidateWebViewSocketNameForPlatform(platform, socketName)
+}
+
 // ValidateTargetID ensures targetID cannot inject path traversal into /devtools/page/<targetID>.
 func ValidateTargetID(targetID string) error {
 	t := strings.TrimSpace(targetID)
-	if !safeTargetIDPattern.MatchString(t) {
+	if t == "" || t == "." || t == ".." || strings.Contains(t, "..") || !safeTargetIDPattern.MatchString(t) {
 		return fmt.Errorf("webview: invalid CDP targetId %q", targetID)
 	}
-	return nil
+	return protocol.ValidateWebViewTargetID(t)
 }
 
 // ParseProcNetUnixSockets extracts unique DevTools abstract Unix domain socket names
@@ -367,7 +373,7 @@ func DialAndroidCDPTarget(
 	if adbClient == nil {
 		return nil, errors.New("webview: adbClient must not be nil")
 	}
-	if err := ValidateSocketName(socketName); err != nil {
+	if err := ValidateSocketNameForPlatform(protocol.PlatformAndroid, socketName); err != nil {
 		return nil, err
 	}
 	if err := ValidateTargetID(targetID); err != nil {
@@ -409,7 +415,7 @@ func EvaluateJavaScript(
 	if err != nil {
 		return protocol.WebViewEvalResult{}, err
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer conn.CloseNow()
 
 	return evaluateOverCDPConn(eCtx, conn, expression)
 }
@@ -620,7 +626,7 @@ func BridgeCDPStream(ctx context.Context, cdpConn *websocket.Conn, pipe protocol
 
 	firstErr := <-errCh
 	cancel()
-	_ = cdpConn.Close(websocket.StatusNormalClosure, "")
+	_ = cdpConn.CloseNow()
 	_ = pipe.Close()
 	wg.Wait()
 

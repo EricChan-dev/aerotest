@@ -62,7 +62,11 @@ func NewDDIManager(cfg DDIConfig) *DDIManager {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: defaultDDIDownloadTimeout}
+		hc = &http.Client{
+			Transport:     newSSRFSafeTransport(),
+			Timeout:       defaultDDIDownloadTimeout,
+			CheckRedirect: ssrfSafeCheckRedirect,
+		}
 	}
 	prober := cfg.CoreDeviceProber
 	if prober == nil {
@@ -147,6 +151,15 @@ func (m *DDIManager) CheckStatus(ctx context.Context, serial string, productVers
 	return status
 }
 
+// ValidateDDIDownloadURL validates an on-demand DDI download URL and blocks link-local / metadata SSRF targets.
+func ValidateDDIDownloadURL(rawURL string) error {
+	_, err := protocol.ValidateCustomEndpointURL(rawURL)
+	if err != nil {
+		return fmt.Errorf("ddi: invalid downloadUrl: %w", err)
+	}
+	return nil
+}
+
 // EnsureDDI downloads a DDI .dmg or .zip bundle on demand into ~/.aerotest/ddi/<version>/
 // and enforces strict SHA-256 verification before atomic installation.
 func (m *DDIManager) EnsureDDI(ctx context.Context, version string, downloadURL string, expectedSHA256 string) (string, error) {
@@ -157,6 +170,9 @@ func (m *DDIManager) EnsureDDI(ctx context.Context, version string, downloadURL 
 	downloadURL = strings.TrimSpace(downloadURL)
 	if downloadURL == "" {
 		return "", errors.New("ddi: downloadUrl is required")
+	}
+	if err := ValidateDDIDownloadURL(downloadURL); err != nil {
+		return "", err
 	}
 	wantHash := strings.ToLower(strings.TrimSpace(expectedSHA256))
 	if wantHash == "" {

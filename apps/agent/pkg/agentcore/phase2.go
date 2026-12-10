@@ -110,9 +110,6 @@ func (r *Runtime) pollIOSDevicesOnce(ctx context.Context) {
 
 	for serial, snap := range incoming {
 		prev, existed := r.devices[serial]
-		if existed && snap.WDAURL == "" && prev.WDAURL != "" {
-			snap.WDAURL = prev.WDAURL
-		}
 		changed := !existed ||
 			prev.Model != snap.Model ||
 			prev.AndroidVersion != snap.AndroidVersion ||
@@ -202,8 +199,14 @@ func (r *Runtime) handlePhase2Control(ctx context.Context, env protocol.ControlE
 			return ack, true, fErr
 		}
 		serial := strings.TrimSpace(pl.Serial)
-		if serial == "" || strings.TrimSpace(pl.TargetID) == "" || strings.TrimSpace(pl.Expression) == "" {
+		targetID := strings.TrimSpace(pl.TargetID)
+		socketName := strings.TrimSpace(pl.SocketName)
+		if serial == "" || targetID == "" || strings.TrimSpace(pl.Expression) == "" {
 			ack, fErr := failAck(errors.New("device.webview.eval requires serial, targetId, and expression"))
+			return ack, true, fErr
+		}
+		if err := webview.ValidateTargetID(targetID); err != nil {
+			ack, fErr := failAck(err)
 			return ack, true, fErr
 		}
 		devSnap, err := r.resolveOnlineDevice(ctx, serial)
@@ -212,15 +215,26 @@ func (r *Runtime) handlePhase2Control(ctx context.Context, env protocol.ControlE
 			return ack, true, fErr
 		}
 		var evalRes protocol.WebViewEvalResult
-		if devSnap.EffectivePlatform() == protocol.PlatformIOS || strings.HasPrefix(strings.TrimSpace(pl.SocketName), "ios_webkit") {
-			evalRes, err = webview.EvaluateIOSJavaScript(ctx, r.iosWebKitProxyURL, pl.TargetID, pl.Expression)
+		if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+			if socketName == "" {
+				socketName = webview.IOSWebKitSocketName
+			}
+			if vErr := webview.ValidateSocketNameForPlatform(protocol.PlatformIOS, socketName); vErr != nil {
+				ack, fErr := failAck(vErr)
+				return ack, true, fErr
+			}
+			evalRes, err = webview.EvaluateIOSJavaScript(ctx, devSnap.Serial, r.iosWebKitProxyURL, targetID, pl.Expression)
 		} else {
+			if vErr := webview.ValidateSocketNameForPlatform(protocol.PlatformAndroid, socketName); vErr != nil {
+				ack, fErr := failAck(vErr)
+				return ack, true, fErr
+			}
 			wvADB, aErr := r.requireWebViewADB()
 			if aErr != nil {
 				ack, fErr := failAck(aErr)
 				return ack, true, fErr
 			}
-			evalRes, err = webview.EvaluateJavaScript(ctx, wvADB, devSnap.Serial, pl.SocketName, pl.TargetID, pl.Expression)
+			evalRes, err = webview.EvaluateJavaScript(ctx, wvADB, devSnap.Serial, socketName, targetID, pl.Expression)
 		}
 		if err != nil {
 			ack, fErr := failAck(err)
@@ -294,9 +308,6 @@ func (r *Runtime) handleWebViewCDPStart(reqCtx context.Context, pl protocol.WebV
 	if streamID == "" || serial == "" || socketName == "" || targetID == "" {
 		return errors.New("device.webview.cdp.start requires streamId, serial, socketName, and targetId")
 	}
-	if err := webview.ValidateSocketName(socketName); err != nil {
-		return err
-	}
 	if err := webview.ValidateTargetID(targetID); err != nil {
 		return err
 	}
@@ -316,6 +327,9 @@ func (r *Runtime) handleWebViewCDPStart(reqCtx context.Context, pl protocol.WebV
 	if err != nil {
 		return err
 	}
+	if err := webview.ValidateSocketNameForPlatform(devSnap.EffectivePlatform(), socketName); err != nil {
+		return err
+	}
 
 	r.stopRawStream(streamID)
 
@@ -330,8 +344,8 @@ func (r *Runtime) handleWebViewCDPStart(reqCtx context.Context, pl protocol.WebV
 	}
 
 	var cdpConn *websocket.Conn
-	if devSnap.EffectivePlatform() == protocol.PlatformIOS || strings.HasPrefix(socketName, "ios_webkit") {
-		cdpConn, err = webview.DialIOSCDPTarget(streamCtx, r.iosWebKitProxyURL, targetID)
+	if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+		cdpConn, err = webview.DialIOSCDPTarget(streamCtx, devSnap.Serial, r.iosWebKitProxyURL, targetID)
 	} else {
 		var wvADB webview.ADBTransport
 		wvADB, err = r.requireWebViewADB()
@@ -347,7 +361,7 @@ func (r *Runtime) handleWebViewCDPStart(reqCtx context.Context, pl protocol.WebV
 	}
 
 	if !stopReqWatch() {
-		_ = cdpConn.Close(websocket.StatusNormalClosure, "")
+		_ = cdpConn.CloseNow()
 		_ = pipe.Close()
 		streamCancel()
 		if err := reqCtx.Err(); err != nil {
@@ -361,21 +375,25 @@ func (r *Runtime) handleWebViewCDPStart(reqCtx context.Context, pl protocol.WebV
 		cancel:   streamCancel,
 		pipe:     pipe,
 		extraStop: func() {
-			_ = cdpConn.Close(websocket.StatusNormalClosure, "")
+			_ = cdpConn.CloseNow()
 		},
 	}
 
+	var prev *activeRawStream
 	r.mu.Lock()
 	if r.stopping {
 		r.mu.Unlock()
 		entry.stop()
 		return errors.New("agentcore: runtime is stopping")
 	}
-	if prev, exists := r.streams[streamID]; exists {
-		prev.stop()
+	if existing, exists := r.streams[streamID]; exists {
+		prev = existing
 	}
 	r.streams[streamID] = entry
 	r.mu.Unlock()
+	if prev != nil {
+		prev.stop()
+	}
 
 	go func() {
 		defer func() {
@@ -397,26 +415,40 @@ func (r *Runtime) handleIOSConfigureWDA(ctx context.Context, pl protocol.IOSConf
 	if serial == "" {
 		return protocol.IOSWDAStatus{}, errors.New("device.ios.wda requires non-empty serial")
 	}
+	wdaURL := strings.TrimSpace(pl.WDAURL)
+	if !pl.ProbeOnly && wdaURL != "" {
+		if err := ios.ValidateWDAURL(wdaURL); err != nil {
+			return protocol.IOSWDAStatus{}, err
+		}
+	}
+
 	devSnap, err := r.resolveOnlineDevice(ctx, serial)
 	if err != nil {
 		return protocol.IOSWDAStatus{}, err
 	}
 
 	var ep ios.WDAEndpoint
-	if strings.TrimSpace(pl.WDAURL) != "" || pl.MJPEGPort > 0 {
-		ep = r.wdaEndpoints.Set(devSnap.Serial, ios.WDAEndpoint{
-			WDAURL:    pl.WDAURL,
-			MJPEGPort: pl.MJPEGPort,
-		})
-	} else if existing, ok := r.wdaEndpoints.Get(devSnap.Serial); ok {
-		ep = existing
-	}
+	if pl.ProbeOnly {
+		if existing, ok := r.wdaEndpoints.Get(devSnap.Serial); ok {
+			ep = existing
+		} else if strings.TrimSpace(devSnap.WDAURL) != "" {
+			ep = ios.WDAEndpoint{WDAURL: strings.TrimSpace(devSnap.WDAURL), MJPEGPort: ios.DefaultWDAMJPEGPort}
+		}
+	} else {
+		if wdaURL == "" && pl.MJPEGPort <= 0 {
+			r.wdaEndpoints.Delete(devSnap.Serial)
+			ep = ios.WDAEndpoint{}
+		} else {
+			ep = r.wdaEndpoints.Set(devSnap.Serial, ios.WDAEndpoint{
+				WDAURL:    wdaURL,
+				MJPEGPort: pl.MJPEGPort,
+			})
+		}
 
-	if ep.WDAURL != "" {
 		r.syncMu.Lock()
 		var updated *protocol.DeviceSnapshot
 		r.mu.Lock()
-		if cur, ok := r.devices[devSnap.Serial]; ok {
+		if cur, ok := r.devices[devSnap.Serial]; ok && cur.WDAURL != ep.WDAURL {
 			cur.WDAURL = ep.WDAURL
 			r.devices[devSnap.Serial] = cur
 			cp := cur
@@ -441,13 +473,19 @@ func (r *Runtime) handleIOSDDIStatus(ctx context.Context, pl protocol.IOSDDIStat
 	if serial == "" {
 		return protocol.IOSDDIStatus{}, errors.New("device.ios.ddi.status requires non-empty serial")
 	}
+	downloadURL := strings.TrimSpace(pl.DownloadURL)
+	if downloadURL != "" {
+		if err := ios.ValidateDDIDownloadURL(downloadURL); err != nil {
+			return protocol.IOSDDIStatus{}, err
+		}
+	}
 	devSnap, err := r.resolveOnlineDevice(ctx, serial)
 	if err != nil {
 		return protocol.IOSDDIStatus{}, err
 	}
 	ver := strings.TrimSpace(devSnap.AndroidVersion)
-	if strings.TrimSpace(pl.DownloadURL) != "" {
-		if _, dErr := r.ddi.EnsureDDI(ctx, ver, pl.DownloadURL, pl.SHA256); dErr != nil {
+	if downloadURL != "" {
+		if _, dErr := r.ddi.EnsureDDI(ctx, ver, downloadURL, pl.SHA256); dErr != nil {
 			return protocol.IOSDDIStatus{}, dErr
 		}
 	}

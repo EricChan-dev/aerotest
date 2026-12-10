@@ -320,3 +320,29 @@ iPhone 17 Pro Simulator (26.5) (F976E29D-0DC0-4247-8296-775DB57B8DD3)
 		}
 	}
 }
+
+func TestDiscoverDevices_XctraceThrottling(t *testing.T) {
+	const xctraceSample = `
+== Devices ==
+iPhone6s (15.8.7) (0c1de807f3dfbb41d84756357b0fd96129326790)
+`
+	calls := 0
+	disc := NewDiscoverer(DiscoverConfig{
+		USBMux:             NewUSBMuxClient("/tmp/non-existent-usbmuxd-throttle.sock"),
+		XctraceMinInterval: 20 * time.Second,
+		XctraceRunner: func(_ context.Context) (string, error) {
+			calls++
+			return xctraceSample, nil
+		},
+	})
+
+	for i := 0; i < 4; i++ {
+		snaps, err := disc.DiscoverDevices(context.Background())
+		if err != nil || len(snaps) != 1 {
+			t.Fatalf("poll #%d: snaps=%+v err=%v", i, snaps, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected xctraceRunner to be throttled to 1 invocation within 20s window, got %d", calls)
+	}
+}

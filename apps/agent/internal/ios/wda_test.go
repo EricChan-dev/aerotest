@@ -571,4 +571,115 @@ func TestDDIManager_XcodeResolutionAndVerifiedOnDemandDownload(t *testing.T) {
 	if !stReady.Ready || stReady.Source != "aerotest_cache" || stReady.Path != installedPath {
 		t.Fatalf("unexpected cached DDI status: %+v", stReady)
 	}
+
+	// SSRF guard: link-local / cloud metadata downloadUrl must be rejected immediately
+	if _, err := mgr.EnsureDDI(context.Background(), "17.0", "http://169.254.169.254/latest/meta-data/", validHash); err == nil {
+		t.Fatal("expected EnsureDDI to block link-local metadata IPv4 downloadUrl")
+	}
+	if _, err := mgr.EnsureDDI(context.Background(), "17.0", "http://[fe80::1]:8080/ddi.zip", validHash); err == nil {
+		t.Fatal("expected EnsureDDI to block IPv6 link-local downloadUrl")
+	}
+	if err := ValidateWDAURL("http://169.254.169.254:8100"); err == nil {
+		t.Fatal("expected ValidateWDAURL to block 169.254.0.0/16")
+	}
+	if err := ValidateWDAURL("http://[fe80::1]:8100"); err == nil {
+		t.Fatal("expected ValidateWDAURL to block fe80::/10")
+	}
+}
+
+func TestWDASession_UnexpectedDisconnectNoGoroutineLeakAndLandscapeRetinaScale(t *testing.T) {
+	// 1. Verify landscape WDA hierarchy swaps portrait fallbackWidth/fallbackHeight before Retina scaling
+	landscapeJSON := []byte(`{
+		"value": {
+			"type": "Application",
+			"name": "com.aerotest.game",
+			"label": "AeroGame",
+			"rect": {"x": 0, "y": 0, "width": 667, "height": 375},
+			"children": [
+				{
+					"type": "Button",
+					"name": "btn_play",
+					"label": "开始游戏",
+					"isEnabled": true,
+					"rect": {"x": 100, "y": 50, "width": 200, "height": 40}
+				}
+			]
+		}
+	}`)
+	hier, err := ParseWDAJSONSource("udid_landscape", landscapeJSON, 750, 1334)
+	if err != nil {
+		t.Fatalf("ParseWDAJSONSource(landscape) error: %v", err)
+	}
+	if hier.Width != 1334 || hier.Height != 750 {
+		t.Fatalf("expected landscape dimensions 1334x750, got %dx%d", hier.Width, hier.Height)
+	}
+	playBtn := hier.Root.Children[0]
+	if playBtn.Bounds.Left != 200 || playBtn.Bounds.Top != 100 || playBtn.Bounds.Right != 600 || playBtn.Bounds.Bottom != 180 {
+		t.Fatalf("expected @2x Retina-scaled landscape bounds [200,100][600,180], got %+v", playBtn.Bounds)
+	}
+
+	// 2. Verify unexpected StreamPipe disconnect shuts down all worker goroutines cleanly and fires OnExit once
+	jpegFrame := makeSampleJPEG(t, 750, 1334, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	mjpegSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=--BoundaryString")
+		w.WriteHeader(http.StatusOK)
+		fl, _ := w.(http.Flusher)
+		_, _ = fmt.Fprintf(w, "--BoundaryString\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(jpegFrame))
+		_, _ = w.Write(jpegFrame)
+		_, _ = w.Write([]byte("\r\n"))
+		if fl != nil {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer mjpegSrv.Close()
+
+	wdaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sessionId":"leak_sess","value":{"ready":true}}`))
+	}))
+	defer wdaSrv.Close()
+
+	client := NewWDAClient("udid_leak", nil, WDAEndpoint{
+		WDAURL:   wdaSrv.URL,
+		MJPEGURL: mjpegSrv.URL,
+	})
+	agentPipe, viewerPipe := newTestPipePair()
+	exitCh := make(chan error, 2)
+
+	sess, err := StartSession(context.Background(), SessionConfig{
+		SessionID:      "ses_leak_check",
+		Serial:         "udid_leak",
+		PhysicalWidth:  750,
+		PhysicalHeight: 1334,
+		Client:         client,
+		Pipe:           agentPipe,
+		OnExit: func(exitErr error) {
+			exitCh <- exitErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+
+	// Simulate unexpected viewer StreamPipe disconnect
+	_ = viewerPipe.Close()
+
+	select {
+	case <-exitCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnExit after unexpected StreamPipe disconnect")
+	}
+
+	// Stop() waits on s.wg.Wait() — if any worker goroutine leaked, this would hang!
+	stopDone := make(chan struct{})
+	go func() {
+		_ = sess.Stop()
+		close(stopDone)
+	}()
+	select {
+	case <-stopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sess.Stop() hung: worker goroutine leaked on unexpected disconnect")
+	}
 }

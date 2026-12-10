@@ -24,6 +24,7 @@ const (
 	DefaultHeartbeatInterval      = 15 * time.Second
 	DefaultTrackRetryInterval     = 2 * time.Second
 	DefaultIOSPollInterval        = 5 * time.Second
+	DefaultIOSXctraceInterval     = 20 * time.Second
 	controlSendTimeout            = 5 * time.Second
 	deviceInspectTimeout          = 20 * time.Second
 )
@@ -98,6 +99,7 @@ type Config struct {
 	HeartbeatInterval      time.Duration
 	TrackRetryInterval     time.Duration
 	IOSPollInterval        time.Duration
+	IOSXctraceInterval     time.Duration
 }
 
 // Runtime orchestrates Android ADB + iOS dual-stack hotplug discovery, 15s low-frequency battery polling,
@@ -191,10 +193,16 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		usbmuxClient = ios.NewUSBMuxClient("")
 	}
 
+	iosXctraceInterval := cfg.IOSXctraceInterval
+	if iosXctraceInterval == 0 {
+		iosXctraceInterval = DefaultIOSXctraceInterval
+	}
+
 	iosProvider := cfg.IOS
 	if iosProvider == nil && usingDefaultRealProviders {
 		iosProvider = ios.NewDiscoverer(ios.DiscoverConfig{
-			USBMux: usbmuxClient,
+			USBMux:             usbmuxClient,
+			XctraceMinInterval: iosXctraceInterval,
 		})
 	}
 
@@ -649,10 +657,20 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	cancel()
 	if err == nil {
 		inspected = r.enrichDeviceSnapshot(inspected)
+		r.syncMu.Lock()
+		var shouldUpsert bool
 		r.mu.Lock()
-		r.rawStates[serial] = "device"
-		r.devices[serial] = inspected
+		if !r.stopping {
+			prev, existed := r.devices[serial]
+			r.rawStates[serial] = "device"
+			r.devices[serial] = inspected
+			shouldUpsert = !existed || prev.Model != inspected.Model || prev.Width != inspected.Width || prev.Height != inspected.Height
+		}
 		r.mu.Unlock()
+		if shouldUpsert {
+			_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, inspected)
+		}
+		r.syncMu.Unlock()
 		return inspected, nil
 	}
 
@@ -663,10 +681,28 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 		if iosErr == nil {
 			for _, cand := range iosList {
 				if strings.EqualFold(cand.Serial, serial) {
+					cand.Platform = protocol.PlatformIOS
 					cand = r.enrichDeviceSnapshot(cand)
+					r.syncMu.Lock()
+					var shouldUpsert bool
 					r.mu.Lock()
-					r.devices[cand.Serial] = cand
+					if !r.stopping {
+						prev, existed := r.devices[cand.Serial]
+						r.devices[cand.Serial] = cand
+						shouldUpsert = !existed ||
+							prev.Model != cand.Model ||
+							prev.AndroidVersion != cand.AndroidVersion ||
+							prev.ConnectionType != cand.ConnectionType ||
+							prev.Width != cand.Width ||
+							prev.Height != cand.Height ||
+							prev.Battery != cand.Battery ||
+							prev.WDAURL != cand.WDAURL
+					}
 					r.mu.Unlock()
+					if shouldUpsert {
+						_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, cand)
+					}
+					r.syncMu.Unlock()
 					return cand, nil
 				}
 			}

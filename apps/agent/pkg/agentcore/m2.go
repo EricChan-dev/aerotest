@@ -448,17 +448,21 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 		conn:     adbConn,
 	}
 
+	var prev *activeRawStream
 	r.mu.Lock()
 	if r.stopping {
 		r.mu.Unlock()
 		entry.stop()
 		return errors.New("agentcore: runtime is stopping")
 	}
-	if prev, exists := r.streams[streamID]; exists {
-		prev.stop()
+	if existing, exists := r.streams[streamID]; exists {
+		prev = existing
 	}
 	r.streams[streamID] = entry
 	r.mu.Unlock()
+	if prev != nil {
+		prev.stop()
+	}
 
 	cleanupStream := func() {
 		entry.stop()

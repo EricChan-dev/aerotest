@@ -14,11 +14,13 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
@@ -68,6 +70,17 @@ func (r *EndpointRegistry) Set(serial string, ep WDAEndpoint) WDAEndpoint {
 	return ep
 }
 
+// Delete removes any user-configured WDA endpoint override for serial, reverting back to automatic usbmuxd mode.
+func (r *EndpointRegistry) Delete(serial string) {
+	if r == nil {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(serial))
+	r.mu.Lock()
+	delete(r.endpoints, key)
+	r.mu.Unlock()
+}
+
 // Get retrieves any user-configured WDA endpoint for serial.
 func (r *EndpointRegistry) Get(serial string) (WDAEndpoint, bool) {
 	if r == nil {
@@ -77,6 +90,57 @@ func (r *EndpointRegistry) Get(serial string) (WDAEndpoint, bool) {
 	ep, ok := r.endpoints[strings.ToLower(strings.TrimSpace(serial))]
 	r.mu.RUnlock()
 	return ep, ok
+}
+
+// ValidateWDAURL validates a custom WDA HTTP(S) endpoint URL and rejects link-local / cloud metadata SSRF targets.
+func ValidateWDAURL(rawURL string) error {
+	_, err := protocol.ValidateCustomEndpointURL(rawURL)
+	if err != nil {
+		return fmt.Errorf("wda: invalid wdaUrl: %w", err)
+	}
+	return nil
+}
+
+func newSSRFSafeTransport() *http.Transport {
+	var dialer net.Dialer
+	return &http.Transport{
+		MaxIdleConnsPerHost: 4,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+				if protocol.IsBlockedSSRFAddr(ip) {
+					return nil, fmt.Errorf("ssrf guard: dial to link-local / metadata IP %s is blocked", host)
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			if len(addrs) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for %s", host)
+			}
+			for _, ip := range addrs {
+				if protocol.IsBlockedSSRFAddr(ip) {
+					return nil, fmt.Errorf("ssrf guard: host %s resolved to blocked link-local / metadata IP %s", host, ip.String())
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].String(), port))
+		},
+	}
+}
+
+func ssrfSafeCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("stopped after 5 redirects")
+	}
+	if _, err := protocol.ValidateCustomEndpointURL(req.URL.String()); err != nil {
+		return fmt.Errorf("ssrf guard: redirect blocked: %w", err)
+	}
+	return nil
 }
 
 // WDAClient talks to WebDriverAgent over explicit HTTP URL, direct usbmuxd port 8100/9100, or localhost:8100.
@@ -110,8 +174,13 @@ func NewWDAClient(serial string, usbmux *USBMuxClient, ep WDAEndpoint) *WDAClien
 
 	if ep.WDAURL != "" {
 		c.baseURL = ep.WDAURL
-		c.cmdClient = &http.Client{Timeout: defaultWDARequestTimeout}
-		c.streamTrans = &http.Transport{}
+		safeTrans := newSSRFSafeTransport()
+		c.cmdClient = &http.Client{
+			Transport:     safeTrans,
+			Timeout:       defaultWDARequestTimeout,
+			CheckRedirect: ssrfSafeCheckRedirect,
+		}
+		c.streamTrans = safeTrans
 		return c
 	}
 
@@ -151,6 +220,19 @@ func NewWDAClient(serial string, usbmux *USBMuxClient, ep WDAEndpoint) *WDAClien
 // BaseURL returns the effective WDA HTTP endpoint URL.
 func (c *WDAClient) BaseURL() string {
 	return c.baseURL
+}
+
+// CloseIdleConnections releases any pooled keep-alive HTTP or usbmuxd connections held by this client.
+func (c *WDAClient) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.cmdClient != nil {
+		c.cmdClient.CloseIdleConnections()
+	}
+	if tr, ok := c.streamTrans.(interface{ CloseIdleConnections() }); ok && tr != nil {
+		tr.CloseIdleConnections()
+	}
 }
 
 // ResolveMJPEGURL computes the candidate MJPEG stream URL (explicit MJPEGURL, or WDA host on MJPEGPort).
@@ -581,6 +663,12 @@ func ParseWDAJSONSource(serial string, rawJSON []byte, fallbackWidth, fallbackHe
 		return protocol.UIHierarchyResult{}, errors.New("wda JSON hierarchy contains empty root node")
 	}
 
+	if wdaRoot.Rect.Width > 0 && wdaRoot.Rect.Height > 0 && fallbackWidth > 0 && fallbackHeight > 0 {
+		if (wdaRoot.Rect.Width > wdaRoot.Rect.Height) != (fallbackWidth > fallbackHeight) {
+			fallbackWidth, fallbackHeight = fallbackHeight, fallbackWidth
+		}
+	}
+
 	scale := 1.0
 	if wdaRoot.Rect.Width > 0 && fallbackWidth > 0 {
 		ratio := float64(fallbackWidth) / wdaRoot.Rect.Width
@@ -841,18 +929,19 @@ type SessionConfig struct {
 
 // Session implements agentcore.ActiveSession for iOS physical devices via WebDriverAgent (MJPEG + W3C/WDA control).
 type Session struct {
-	id             string
-	serial         string
-	physWidth      uint16
-	physHeight     uint16
-	client         *WDAClient
-	pipe           protocol.StreamPipe
-	onExit         func(err error)
+	id         string
+	serial     string
+	physWidth  uint16
+	physHeight uint16
+	client     *WDAClient
+	pipe       protocol.StreamPipe
+	onExit     func(err error)
 
-	ctx       context.Context
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	ctx             context.Context
+	cancel          context.CancelFunc
+	stoppedByCaller atomic.Bool
+	closeOnce       sync.Once
+	wg              sync.WaitGroup
 
 	mu            sync.RWMutex
 	quality       protocol.QualityConfig
@@ -955,13 +1044,24 @@ func (s *Session) RequestKeyframe(ctx context.Context) error {
 	return s.pipe.SendBinaryFrame(ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
 }
 
-// Stop terminates the WDA streaming and control loops cleanly.
-func (s *Session) Stop() error {
+func (s *Session) shutdown(unexpectedErr error) {
 	s.closeOnce.Do(func() {
 		s.cancel()
 		_ = s.pipe.Close()
-		s.wg.Wait()
+		if s.client != nil {
+			s.client.CloseIdleConnections()
+		}
+		if !s.stoppedByCaller.Load() && s.onExit != nil {
+			go s.onExit(unexpectedErr)
+		}
 	})
+}
+
+// Stop terminates the WDA streaming and control loops cleanly.
+func (s *Session) Stop() error {
+	s.stoppedByCaller.Store(true)
+	s.shutdown(nil)
+	s.wg.Wait()
 	return nil
 }
 
@@ -1035,7 +1135,10 @@ func (s *Session) emitJPEGFrame(jpegBytes []byte) error {
 func (s *Session) runVideoLoop() {
 	defer s.wg.Done()
 
-	mjpegClient := &http.Client{Transport: s.client.streamTrans}
+	mjpegClient := &http.Client{
+		Transport:     s.client.streamTrans,
+		CheckRedirect: ssrfSafeCheckRedirect,
+	}
 
 	for {
 		if s.ctx.Err() != nil {
@@ -1050,9 +1153,7 @@ func (s *Session) runVideoLoop() {
 
 		// Automatic Fallback Engine: WDA GET /screenshot base64 polling
 		if fbErr := s.pollScreenshotsFallback(err); fbErr != nil && s.ctx.Err() == nil {
-			if s.onExit != nil {
-				go s.onExit(fbErr)
-			}
+			s.shutdown(fbErr)
 			return
 		}
 	}
@@ -1156,8 +1257,8 @@ func (s *Session) runControlLoop() {
 	for {
 		raw, err := s.pipe.RecvBinaryFrame(s.ctx)
 		if err != nil {
-			if s.ctx.Err() == nil && s.onExit != nil {
-				go s.onExit(err)
+			if s.ctx.Err() == nil {
+				s.shutdown(err)
 			}
 			return
 		}
