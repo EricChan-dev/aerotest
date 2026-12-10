@@ -1,0 +1,160 @@
+export type DeviceState = "OFFLINE" | "IDLE" | "BUSY";
+
+export interface LeaseInfo {
+  sessionId: string;
+  leaseId: string;
+  ownerUserId: string;
+  ownerName: string;
+  acquiredAt: number;
+  lastActiveAt: number;
+}
+
+export interface DeviceSnapshot {
+  serial: string;
+  workspaceId: string;
+  agentId: string;
+  alias: string;
+  brand: string;
+  model: string;
+  androidVersion: string;
+  sdkInt: number;
+  abi: string;
+  width: number;
+  height: number;
+  battery: number;
+  state: DeviceState;
+  lease?: LeaseInfo;
+  lastOnlineAt: number;
+}
+
+export type QualityPresetName = "fluent" | "hd" | "original";
+
+export interface QualityConfig {
+  maxSize: number;
+  bitRate: number;
+  maxFps: number;
+}
+
+export const QUALITY_PRESETS: Record<QualityPresetName, QualityConfig> = {
+  fluent: { maxSize: 544, bitRate: 1_500_000, maxFps: 30 },
+  hd: { maxSize: 720, bitRate: 3_000_000, maxFps: 60 },
+  original: { maxSize: 1088, bitRate: 6_000_000, maxFps: 60 },
+};
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: string;
+  workspaceId: string;
+}
+
+export interface AuthModeResponse {
+  mode: "loopback" | "password";
+  setupRequired?: boolean;
+  authenticated: boolean;
+  user?: AuthUser;
+}
+
+export type HubEventType = "devices.snapshot" | "device.updated" | "device.offline";
+
+export interface HubEvent {
+  type: HubEventType;
+  ts: number;
+  devices?: DeviceSnapshot[];
+  device?: DeviceSnapshot;
+  serial?: string;
+}
+
+export const PROTOCOL_VERSION = 1;
+export const FRAME_HEADER_SIZE = 12;
+
+export enum FrameType {
+  VideoConfig = 0x01,
+  VideoKeyframe = 0x02,
+  VideoPFrame = 0x03,
+  ScreenMeta = 0x04,
+  ClipboardEvent = 0x05,
+  Pong = 0x06,
+
+  TouchEvent = 0x10,
+  ScrollEvent = 0x11,
+  KeyEvent = 0x12,
+  TextInject = 0x13,
+  SetClipboard = 0x14,
+  SetQuality = 0x15,
+  Ping = 0x16,
+  DeviceCommand = 0x17,
+}
+
+export enum TouchAction {
+  Down = 0,
+  Up = 1,
+  Move = 2,
+  Cancel = 3,
+}
+
+export enum KeyAction {
+  Down = 0,
+  Up = 1,
+  Click = 2,
+}
+
+export enum DeviceCommandType {
+  Rotate = 1,
+  ScreenPowerOff = 2,
+  ScreenPowerOn = 3,
+  ExpandNotifications = 4,
+}
+
+export enum AndroidKeyCode {
+  Home = 3,
+  Back = 4,
+  VolumeUp = 24,
+  VolumeDown = 25,
+  Power = 26,
+  Enter = 66,
+  Backspace = 67,
+  VolumeMute = 164,
+  AppSwitch = 187,
+  Wakeup = 224,
+}
+
+export interface FrameHeader {
+  version: number;
+  type: FrameType;
+  flags: number;
+  timestampUs: number;
+}
+
+export interface ScreenMeta {
+  rotation: number;
+  codedWidth: number;
+  codedHeight: number;
+  physicalWidth: number;
+  physicalHeight: number;
+}
+
+export interface TouchEventPayload {
+  action: TouchAction;
+  pointerId: number;
+  x: number;
+  y: number;
+  screenWidth: number;
+  screenHeight: number;
+  pressure: number;
+}
+
+export interface ScrollEventPayload {
+  x: number;
+  y: number;
+  screenWidth: number;
+  screenHeight: number;
+  hScroll: number;
+  vScroll: number;
+}
+
+export interface KeyEventPayload {
+  action: KeyAction;
+  keyCode: number;
+  metaState?: number;
+}
