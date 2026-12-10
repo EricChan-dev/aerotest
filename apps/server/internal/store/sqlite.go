@@ -66,6 +66,29 @@ type Store interface {
 	GetTestRun(ctx context.Context, workspaceID, id string) (protocol.TestRun, error)
 	ListTestRuns(ctx context.Context, workspaceID, caseID string, limit int) ([]protocol.TestRun, error)
 
+	CreateWorkspace(ctx context.Context, ws WorkspaceRecord) error
+	GetWorkspace(ctx context.Context, id string) (WorkspaceRecord, error)
+	ListWorkspaces(ctx context.Context) ([]WorkspaceRecord, error)
+	UpdateWorkspaceBilling(ctx context.Context, id, plan string, maxConcurrentRuns, monthlyAICredits int, resetUsedCredits bool) (WorkspaceRecord, error)
+	SetWorkspaceBorrowApproval(ctx context.Context, id string, requireApproval bool) error
+	ConsumeWorkspaceAICredit(ctx context.Context, id string, delta int) (WorkspaceRecord, error)
+	AddWorkspaceDeviceSeconds(ctx context.Context, id string, seconds int64) (WorkspaceRecord, error)
+
+	UpsertWorkspaceMember(ctx context.Context, m protocol.WorkspaceMember) error
+	GetWorkspaceMember(ctx context.Context, workspaceID, userID string) (protocol.WorkspaceMember, error)
+	ListWorkspaceMembers(ctx context.Context, workspaceID string) ([]protocol.WorkspaceMember, error)
+	ListUserWorkspaces(ctx context.Context, userID string) ([]WorkspaceRecord, error)
+	DeleteWorkspaceMember(ctx context.Context, workspaceID, userID string) error
+
+	CreateDeviceApproval(ctx context.Context, a protocol.DeviceApproval) error
+	GetDeviceApproval(ctx context.Context, workspaceID, id string) (protocol.DeviceApproval, error)
+	ListDeviceApprovals(ctx context.Context, workspaceID, status string) ([]protocol.DeviceApproval, error)
+	ReviewDeviceApproval(ctx context.Context, workspaceID, id, status, reviewerName string, reviewedAt, expiresAt int64) (protocol.DeviceApproval, error)
+	GetActiveDeviceApproval(ctx context.Context, workspaceID, serial, userID string, nowMs int64) (protocol.DeviceApproval, error)
+
+	AppendAuditLog(ctx context.Context, entry protocol.AuditLogEntry) error
+	ListAuditLogs(ctx context.Context, workspaceID, action string, limit int) ([]protocol.AuditLogEntry, error)
+
 	Close() error
 }
 

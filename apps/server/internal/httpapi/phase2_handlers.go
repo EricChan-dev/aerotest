@@ -13,6 +13,7 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/diag"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/updater"
@@ -71,7 +72,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (auth.Prin
 	if !ok {
 		return auth.Principal{}, false
 	}
-	if !strings.EqualFold(strings.TrimSpace(principal.Role), "admin") {
+	if !ee.IsSystemAdminRole(principal.Role) {
 		writeError(w, http.StatusForbidden, "forbidden: administrator role required")
 		return auth.Principal{}, false
 	}
@@ -115,7 +116,7 @@ func (c *hubDeviceController) resolveAuthorizedDevice(
 				OwnerName:   ownerName,
 			}
 		}
-		isAdmin := strings.EqualFold(strings.TrimSpace(p.Role), "admin")
+		isAdmin := ee.IsWorkspaceAdminRole(p.Role)
 		isOwner := p.UserID != "" && ownerID != "" && dev.Lease != nil && p.UserID == ownerID
 		if !isOwner && !isAdmin {
 			return protocol.DeviceSnapshot{}, nil, &hub.DeviceBusyError{

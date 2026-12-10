@@ -23,10 +23,12 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/ai"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/updater"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/webrtcbridge"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 	"github.com/coder/websocket"
 )
@@ -52,6 +54,8 @@ type Config struct {
 	SyncGroups      *automation.SyncGroupManager
 	Updater         *updater.Manager
 	AI              *ai.Service
+	EE              *ee.Manager
+	WebRTC          *webrtcbridge.WebRTCBridge
 	LogProvider     func() string
 	WebFS           fs.FS
 	WSPingInterval  time.Duration
@@ -71,6 +75,9 @@ type Server struct {
 	syncGroups      *automation.SyncGroupManager
 	updater         *updater.Manager
 	ai              *ai.Service
+	ee              *ee.Manager
+	webrtc          *webrtcbridge.WebRTCBridge
+	ownsWebRTC      bool
 	logProvider     func() string
 	wsPingInterval  time.Duration
 	agentAckTimeout time.Duration
@@ -137,6 +144,8 @@ func NewServer(cfg Config) (*Server, error) {
 		syncGroups:      cfg.SyncGroups,
 		updater:         cfg.Updater,
 		ai:              cfg.AI,
+		ee:              cfg.EE,
+		webrtc:          cfg.WebRTC,
 		logProvider:     cfg.LogProvider,
 		wsPingInterval:  pingInterval,
 		agentAckTimeout: ackTimeout,
@@ -162,11 +171,26 @@ func NewServer(cfg Config) (*Server, error) {
 	if s.updater == nil {
 		s.updater = updater.NewManager(updater.Config{HomeDir: cfg.HomeDir})
 	}
+	if s.ee == nil {
+		s.ee = ee.NewManager(ee.Config{
+			Store: st,
+			Auth:  cfg.Auth,
+		})
+	}
 	if s.ai == nil {
 		s.ai = ai.NewService(ai.ServiceConfig{
-			Store:      st,
-			Controller: devCtrl,
+			Store:       st,
+			Controller:  devCtrl,
+			CreditMeter: s.ee,
 		})
+	} else if !s.ai.HasCreditMeter() {
+		s.ai.SetCreditMeter(s.ee)
+	}
+	if s.webrtc == nil {
+		s.webrtc = webrtcbridge.NewBridge(webrtcbridge.Config{
+			OnActivity: s.hub.TouchLease,
+		})
+		s.ownsWebRTC = true
 	}
 	if s.runner != nil && !s.runner.HasHealer() {
 		s.runner.SetHealer(s.ai)
@@ -187,6 +211,16 @@ func (s *Server) AI() *ai.Service {
 	return s.ai
 }
 
+// EE returns the active Phase 3 Open Core Enterprise & Cloud Manager.
+func (s *Server) EE() *ee.Manager {
+	return s.ee
+}
+
+// WebRTC returns the active pure-Go pion/webrtc/v4 H.264 & DataChannel media engine.
+func (s *Server) WebRTC() *webrtcbridge.WebRTCBridge {
+	return s.webrtc
+}
+
 // Close cancels all active hijacked WebSocket handlers and background control goroutines,
 // waiting until every handler has exited so underlying stores can be closed safely.
 func (s *Server) Close() error {
@@ -197,6 +231,9 @@ func (s *Server) Close() error {
 	}
 	s.wsMu.Unlock()
 
+	if s.ownsWebRTC && s.webrtc != nil {
+		_ = s.webrtc.Close()
+	}
 	if s.ownsRunner && s.runner != nil {
 		_ = s.runner.Close()
 	}
@@ -282,6 +319,9 @@ func (s *Server) registerRoutes() {
 
 	// Phase 3 AI Suite (Case Generation, Visual/Semantic Self-Healing, Report Analysis, Log Diagnostics)
 	s.registerPhase3AIRoutes()
+
+	// Phase 3 Open Core Enterprise (Multi-Tenant RBAC, SSO, Approvals, Audit, Watermark, Cloud Billing) & pion/webrtc Engine
+	s.registerPhase3EEAndWebRTCRoutes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.
@@ -295,8 +335,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLeaseEvicted(ev hub.EvictedLease) {
+	if s.webrtc != nil {
+		s.webrtc.CloseSession(ev.Session.SessionID)
+	}
 	s.relay.CloseSession(ev.Session.SessionID)
 	s.relay.EvictDeviceRawStreams(ev.Session.Serial, "")
+	s.settleSessionDeviceUsage(ev.Session.WorkspaceID, ev.Session.SessionID, ev.Session.AcquiredAt)
 	if ev.SendControl == nil {
 		return
 	}
@@ -525,6 +569,21 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.ee != nil {
+		if err := s.ee.CheckDeviceBorrowAllowed(r.Context(), principal, req.Serial); err != nil {
+			if errors.Is(err, ee.ErrApprovalRequired) {
+				writeJSON(w, http.StatusForbidden, map[string]any{
+					"error":  "device borrowing approval required before starting a remote session",
+					"code":   "APPROVAL_REQUIRED",
+					"serial": req.Serial,
+				})
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to check device borrowing approval")
+			return
+		}
+	}
+
 	ctx := auth.ContextWithPrincipal(r.Context(), principal)
 	sessRec, ctrlSender, err := s.hub.AcquireLease(ctx, hub.AcquireLeaseReq{
 		WorkspaceID:   principal.WorkspaceID,
@@ -628,6 +687,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.hub.TouchLease(sessRec.SessionID)
+	s.recordAudit(r, principal, "session.acquire", "device", sessRec.Serial, fmt.Sprintf("sessionId=%s preset=%s", sessRec.SessionID, sessRec.QualityPreset))
 
 	devSnap, _ := s.hub.GetDevice(principal.WorkspaceID, sessRec.Serial)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -640,15 +700,19 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReleaseSession(w http.ResponseWriter, r *http.Request) {
-	principal, err := s.auth.AuthenticateRequest(r)
+	rawPrincipal, err := s.auth.AuthenticateRequest(r)
 	if err != nil && r.Method == http.MethodPost && r.URL != nil {
 		// Support navigator.sendBeacon("/api/v1/sessions/{id}/release?ticket=...") fallback
 		if ticket := strings.TrimSpace(r.URL.Query().Get("ticket")); ticket != "" {
-			principal, err = s.auth.ConsumeWSTicket(ticket)
+			rawPrincipal, err = s.auth.ConsumeWSTicket(ticket)
 		}
 	}
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	principal, ok := s.resolveAndAuthorizePrincipal(w, r, rawPrincipal)
+	if !ok {
 		return
 	}
 
@@ -672,8 +736,13 @@ func (s *Server) handleReleaseSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if released {
+		if s.webrtc != nil {
+			s.webrtc.CloseSession(sessRec.SessionID)
+		}
 		s.relay.CloseSession(sessRec.SessionID)
 		s.relay.EvictDeviceRawStreams(sessRec.Serial, "")
+		s.settleSessionDeviceUsage(sessRec.WorkspaceID, sessRec.SessionID, sessRec.AcquiredAt)
+		s.recordAudit(r, principal, "session.release", "session", sessRec.SessionID, fmt.Sprintf("serial=%s", sessRec.Serial))
 		s.stopAgentSession(ctrlSender, sessRec.SessionID, "released_by_user")
 	}
 
@@ -829,8 +898,14 @@ func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sameWorkspace := sessRec.WorkspaceID == "" || principal.WorkspaceID == "" || sessRec.WorkspaceID == principal.WorkspaceID
+	if !sameWorkspace && !ee.IsSystemAdminRole(principal.Role) {
+		writeError(w, http.StatusForbidden, "forbidden: session belongs to another workspace")
+		return
+	}
+
 	isOwner := principal.UserID != "" && principal.UserID == sessRec.OwnerUserID
-	isAdmin := strings.EqualFold(strings.TrimSpace(principal.Role), "admin")
+	isAdmin := ee.IsWorkspaceAdminRole(principal.Role)
 	if !isOwner && !isAdmin {
 		writeError(w, http.StatusForbidden, "forbidden: session belongs to another user")
 		return
@@ -871,9 +946,13 @@ func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
 	// Automatically release the exclusive lease via CAS and stop Scrcpy on the Agent ONLY when
 	// no active viewers remain (protects React 19 <StrictMode> brief double-mount and secondary admin observers).
 	if relaySess.ViewerCount() == 0 {
-		released, _ := s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
+		released, relSess := s.hub.ReleaseLease(sessRec.Serial, sessRec.LeaseID)
 		if released {
+			if s.webrtc != nil {
+				s.webrtc.CloseSession(sessionID)
+			}
 			s.relay.CloseSession(sessionID)
+			s.settleSessionDeviceUsage(relSess.WorkspaceID, relSess.SessionID, relSess.AcquiredAt)
 			if ctrlSender, agOK := s.hub.AgentControlSender(sessRec.AgentID); agOK {
 				s.stopAgentSession(ctrlSender, sessionID, "viewer_ws_closed")
 			}
@@ -1121,6 +1200,9 @@ func (s *Server) handleAgentControlWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.hub.HandleAgentSessionStopped(pl.SessionID, pl.Serial, pl.ErrMsg)
+			if s.webrtc != nil {
+				s.webrtc.CloseSession(pl.SessionID)
+			}
 			s.relay.CloseSession(pl.SessionID)
 		}
 	}
@@ -1210,12 +1292,12 @@ func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
 // --- Auth, WebSocket & JSON Helpers ---
 
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
-	principal, err := s.auth.AuthenticateRequest(r)
+	rawPrincipal, err := s.auth.AuthenticateRequest(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return auth.Principal{}, false
 	}
-	return principal, true
+	return s.resolveAndAuthorizePrincipal(w, r, rawPrincipal)
 }
 
 func (s *Server) requireAgentToken(w http.ResponseWriter, r *http.Request) bool {
@@ -1247,12 +1329,12 @@ func (s *Server) authenticateViewerWS(w http.ResponseWriter, r *http.Request) (a
 		}
 	}
 
-	principal, err := s.auth.AuthenticateWSRequest(r)
+	rawPrincipal, err := s.auth.AuthenticateWSRequest(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return auth.Principal{}, false
 	}
-	return principal, true
+	return s.resolveAndAuthorizePrincipal(w, r, rawPrincipal)
 }
 
 func isSameOrLoopbackOrigin(r *http.Request) bool {

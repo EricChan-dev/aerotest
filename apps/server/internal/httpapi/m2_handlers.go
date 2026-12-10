@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -86,7 +87,7 @@ func (s *Server) authorizeDeviceControl(
 	}
 
 	if dev.State == protocol.DeviceStateBusy {
-		isAdmin := strings.EqualFold(strings.TrimSpace(principal.Role), "admin")
+		isAdmin := ee.IsWorkspaceAdminRole(principal.Role)
 		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
 		if !isOwner && !isAdmin {
 			var ownerUserID, ownerName, ownerLabel string
@@ -273,6 +274,7 @@ func (s *Server) handleInstallDeviceApp(w http.ResponseWriter, r *http.Request) 
 	if dev.Lease != nil && dev.Lease.SessionID != "" {
 		s.hub.TouchLease(dev.Lease.SessionID)
 	}
+	s.recordAudit(r, principal, "app.install", "device", dev.Serial, fmt.Sprintf("fileName=%s", fileName))
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
@@ -423,6 +425,9 @@ func (s *Server) handleDevicePackageAction(w http.ResponseWriter, r *http.Reques
 		writeAgentCommandError(w, ack, err, "device package command failed")
 		return
 	}
+	if ctrlType == protocol.CtrlAppUninstall {
+		s.recordAudit(r, principal, "app.uninstall", "device", dev.Serial, fmt.Sprintf("packageName=%s", pkg))
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
@@ -543,6 +548,9 @@ func (s *Server) serveDeviceRawStreamWS(
 		s.relay.CloseRawStream(streamID)
 		writeAgentCommandError(w, ack, sendErr, "failed to start device stream")
 		return
+	}
+	if streamPrefix == "raw_shell_" {
+		s.recordAudit(r, principal, "shell.open", "device", dev.Serial, fmt.Sprintf("streamId=%s", streamID))
 	}
 
 	wsCtx, leaveWS, wsOK := s.enterWS(r.Context())

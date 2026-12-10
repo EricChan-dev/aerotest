@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/EricChan-dev/aerotest/apps/server/internal/ai"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -79,6 +81,7 @@ func (s *Server) handleUpdateAIConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update AI configuration")
 		return
 	}
+	s.recordAudit(r, principal, "ai.config.update", "ai_config", principal.WorkspaceID, fmt.Sprintf("provider=%s model=%s", cfg.Provider, cfg.Model))
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -171,7 +174,7 @@ func (s *Server) writeAIServiceError(w http.ResponseWriter, err error) {
 			"error": err.Error(),
 			"code":  "DEVICE_BUSY",
 		})
-	case strings.Contains(strings.ToLower(err.Error()), "quota") || strings.Contains(strings.ToLower(err.Error()), "credit"):
+	case errors.Is(err, ee.ErrAIQuotaExceeded) || strings.Contains(strings.ToLower(err.Error()), "quota") || strings.Contains(strings.ToLower(err.Error()), "credit"):
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error": err.Error(),
 			"code":  "AI_QUOTA_EXCEEDED",

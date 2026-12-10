@@ -79,6 +79,9 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, automationSchemaDDL); err != nil {
 		return fmt.Errorf("store: migrate automation sqlite schema: %w", err)
 	}
+	if err := s.migrateEnterprise(ctx); err != nil {
+		return err
+	}
 
 	var projCount int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM projects`).Scan(&projCount); err != nil {

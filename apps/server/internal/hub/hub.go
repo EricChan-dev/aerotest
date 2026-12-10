@@ -784,7 +784,7 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 
 	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
 		sameOwner := req.OwnerUserID != "" && req.OwnerUserID == dev.Lease.OwnerUserID
-		isAdmin := strings.EqualFold(strings.TrimSpace(req.OwnerRole), "admin")
+		isAdmin := isHubAdminRole(req.OwnerRole)
 		if !req.Takeover || (!sameOwner && !isAdmin) {
 			busyErr := &DeviceBusyError{
 				Serial:      dev.Serial,
@@ -986,8 +986,13 @@ func (h *Hub) ReleaseSessionByUser(sessionID string, caller auth.Principal) (boo
 	}
 	h.mu.RUnlock()
 
+	isSysAdmin := isHubSystemAdminRole(caller.Role)
+	sameWorkspace := sessCopy.WorkspaceID == "" || caller.WorkspaceID == "" || sessCopy.WorkspaceID == caller.WorkspaceID
+	if !isSysAdmin && !sameWorkspace {
+		return false, SessionRecord{}, nil, ErrForbidden
+	}
 	isOwner := caller.UserID != "" && caller.UserID == sessCopy.OwnerUserID
-	isAdmin := strings.EqualFold(strings.TrimSpace(caller.Role), "admin")
+	isAdmin := isHubAdminRole(caller.Role)
 	if !isOwner && !isAdmin {
 		return false, SessionRecord{}, nil, ErrForbidden
 	}
@@ -1190,6 +1195,22 @@ func cloneDeviceSnapshot(d protocol.DeviceSnapshot) protocol.DeviceSnapshot {
 		d.Lease = &cpLease
 	}
 	return d
+}
+
+func isHubSystemAdminRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", string(protocol.RoleSuperAdmin):
+		return true
+	default:
+		return false
+	}
+}
+
+func isHubAdminRole(role string) bool {
+	if isHubSystemAdminRole(role) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(role), string(protocol.RoleWorkspaceAdmin))
 }
 
 func randomHubID(prefix string, numBytes int) (string, error) {

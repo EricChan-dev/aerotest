@@ -83,6 +83,11 @@ func (s *Service) SetCreditMeter(m CreditMeter) {
 	s.mu.Unlock()
 }
 
+// HasCreditMeter reports whether a non-nil CreditMeter is currently configured on Service.
+func (s *Service) HasCreditMeter() bool {
+	return s.getCreditMeter() != nil
+}
+
 func (s *Service) getCreditMeter() CreditMeter {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
