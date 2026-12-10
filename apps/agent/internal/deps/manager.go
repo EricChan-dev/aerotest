@@ -119,7 +119,7 @@ func (m *Manager) ResolveScrcpyServer() (string, error) {
 
 // ResolveADB locates or provisions the Android Platform Tools `adb` binary in priority order:
 //  1. AEROTEST_ADB_PATH (if set and regular file exists)
-//  2. <homeDir>/bin/adb (or adb.exe on Windows)
+//  2. <homeDir>/bin/adb (or adb.exe + companion AdbWin*.dll on Windows)
 //  3. exec.LookPath("adb")
 //  4. On-demand download from AEROTEST_MIRROR_BASE_URL (default Google repository)
 func (m *Manager) ResolveADB(ctx context.Context) (string, error) {
@@ -135,14 +135,8 @@ func (m *Manager) ResolveADB(ctx context.Context) (string, error) {
 	}
 
 	goos := m.goos()
-	exeName := "adb"
-	if goos == "windows" {
-		exeName = "adb.exe"
-	}
-
 	binDir := filepath.Join(homeDir, "bin")
-	localBin := filepath.Join(binDir, exeName)
-	if isRegularFile(localBin) {
+	if localBin, ok := hasAllLocalADBFiles(binDir, goos); ok {
 		return localBin, nil
 	}
 
@@ -157,15 +151,16 @@ func (m *Manager) ResolveADB(ctx context.Context) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if isRegularFile(localBin) {
+	if localBin, ok := hasAllLocalADBFiles(binDir, goos); ok {
 		return localBin, nil
 	}
 
 	if err := m.downloadAndExtractADB(ctx, homeDir, binDir, goos); err != nil {
 		return "", err
 	}
-	if !isRegularFile(localBin) {
-		return "", fmt.Errorf("deps: extracted adb binary missing at %s", localBin)
+	localBin, ok := hasAllLocalADBFiles(binDir, goos)
+	if !ok {
+		return "", fmt.Errorf("deps: extracted adb binary or companion files missing at %s", localBin)
 	}
 	return localBin, nil
 }
@@ -192,7 +187,7 @@ func (m *Manager) downloadTimeout() time.Duration {
 }
 
 func (m *Manager) downloadAndExtractADB(ctx context.Context, homeDir, binDir, goos string) error {
-	allowedFiles, err := platformToolsFilesForOS(goos)
+	orderedSpecs, err := platformToolsFilesForOS(goos)
 	if err != nil {
 		return err
 	}
@@ -262,72 +257,131 @@ func (m *Manager) downloadAndExtractADB(ctx context.Context, homeDir, binDir, go
 		return fmt.Errorf("deps: open platform-tools zip archive: %w", err)
 	}
 
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return fmt.Errorf("deps: create bin directory: %w", err)
-	}
-
-	extracted := make(map[string]bool, len(allowedFiles))
+	zipEntries := make(map[string]*zip.File, len(zr.File))
 	for _, zf := range zr.File {
 		if zf.FileInfo().IsDir() {
 			continue
 		}
 		normalizedName := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "./")
-		targetBase, ok := allowedFiles[normalizedName]
-		if !ok {
-			continue
-		}
-		// Defensive base-name check prevents any path traversal even if allowlist ever changes.
-		if filepath.Base(targetBase) != targetBase || strings.Contains(targetBase, "..") {
-			return fmt.Errorf("deps: unsafe target filename %q", targetBase)
-		}
-
-		dstPath := filepath.Join(binDir, targetBase)
-		if err := extractZipEntryAtomic(zf, dstPath, 0o755); err != nil {
-			return fmt.Errorf("deps: extract %s: %w", normalizedName, err)
-		}
-		extracted[targetBase] = true
+		zipEntries[normalizedName] = zf
 	}
 
-	for srcEntry, targetBase := range allowedFiles {
-		if !extracted[targetBase] {
-			return fmt.Errorf("deps: required entry %q missing from platform-tools archive", srcEntry)
+	for _, spec := range orderedSpecs {
+		if filepath.Base(spec.targetBase) != spec.targetBase || strings.Contains(spec.targetBase, "..") {
+			return fmt.Errorf("deps: unsafe target filename %q", spec.targetBase)
+		}
+		if _, exists := zipEntries[spec.zipEntry]; !exists {
+			return fmt.Errorf("deps: required entry %q missing from platform-tools archive", spec.zipEntry)
 		}
 	}
+
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return fmt.Errorf("deps: create bin directory: %w", err)
+	}
+
+	type stagedFile struct {
+		tmpPath string
+		dstPath string
+	}
+	staged := make([]stagedFile, 0, len(orderedSpecs))
+	committed := make([]string, 0, len(orderedSpecs))
+	cleanupPartial := func() {
+		for _, sf := range staged {
+			_ = os.Remove(sf.tmpPath)
+		}
+		for _, dst := range committed {
+			_ = os.Remove(dst)
+		}
+	}
+
+	// Phase 1: Stage and fsync all required entries into temp files first.
+	for _, spec := range orderedSpecs {
+		zf := zipEntries[spec.zipEntry]
+		tmpPath, err := stageZipEntryTemp(zf, binDir, spec.perm)
+		if err != nil {
+			cleanupPartial()
+			return fmt.Errorf("deps: extract %s: %w", spec.zipEntry, err)
+		}
+		staged = append(staged, stagedFile{
+			tmpPath: tmpPath,
+			dstPath: filepath.Join(binDir, spec.targetBase),
+		})
+	}
+
+	// Phase 2: Rename companion DLLs FIRST and atomically rename adb(.exe) LAST.
+	for _, sf := range staged {
+		if err := os.Rename(sf.tmpPath, sf.dstPath); err != nil {
+			exeName, _ := requiredADBFilesForOS(goos)
+			_ = os.Remove(filepath.Join(binDir, exeName))
+			cleanupPartial()
+			return fmt.Errorf("deps: commit extracted file %s: %w", filepath.Base(sf.dstPath), err)
+		}
+		committed = append(committed, sf.dstPath)
+	}
+
 	return nil
 }
 
-func platformToolsFilesForOS(goos string) (map[string]string, error) {
+type platformToolFileSpec struct {
+	zipEntry   string
+	targetBase string
+	perm       os.FileMode
+}
+
+func requiredADBFilesForOS(goos string) (exeName string, companions []string) {
+	if goos == "windows" {
+		return "adb.exe", []string{"AdbWinApi.dll", "AdbWinUsbApi.dll"}
+	}
+	return "adb", nil
+}
+
+func hasAllLocalADBFiles(binDir, goos string) (string, bool) {
+	exeName, companions := requiredADBFilesForOS(goos)
+	exePath := filepath.Join(binDir, exeName)
+	if !isRegularFile(exePath) {
+		return exePath, false
+	}
+	for _, comp := range companions {
+		if !isRegularFile(filepath.Join(binDir, comp)) {
+			return exePath, false
+		}
+	}
+	return exePath, true
+}
+
+// platformToolsFilesForOS returns required archive entries ordered so companion libraries
+// are committed BEFORE the primary executable (`adb.exe` / `adb`) is renamed LAST.
+func platformToolsFilesForOS(goos string) ([]platformToolFileSpec, error) {
 	switch goos {
 	case "darwin", "linux":
-		return map[string]string{
-			"platform-tools/adb": "adb",
+		return []platformToolFileSpec{
+			{zipEntry: "platform-tools/adb", targetBase: "adb", perm: 0o755},
 		}, nil
 	case "windows":
-		return map[string]string{
-			"platform-tools/adb.exe":          "adb.exe",
-			"platform-tools/AdbWinApi.dll":    "AdbWinApi.dll",
-			"platform-tools/AdbWinUsbApi.dll": "AdbWinUsbApi.dll",
+		return []platformToolFileSpec{
+			{zipEntry: "platform-tools/AdbWinApi.dll", targetBase: "AdbWinApi.dll", perm: 0o755},
+			{zipEntry: "platform-tools/AdbWinUsbApi.dll", targetBase: "AdbWinUsbApi.dll", perm: 0o755},
+			{zipEntry: "platform-tools/adb.exe", targetBase: "adb.exe", perm: 0o755},
 		}, nil
 	default:
 		return nil, fmt.Errorf("deps: unsupported GOOS %q for automatic platform-tools download", goos)
 	}
 }
 
-func extractZipEntryAtomic(zf *zip.File, dstPath string, perm os.FileMode) error {
+func stageZipEntryTemp(zf *zip.File, dir string, perm os.FileMode) (string, error) {
 	rc, err := zf.Open()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer rc.Close()
 
-	dir := filepath.Dir(dstPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return "", err
 	}
 
 	tmpFile, err := os.CreateTemp(dir, ".extract-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpPath := tmpFile.Name()
 	success := false
@@ -340,25 +394,22 @@ func extractZipEntryAtomic(zf *zip.File, dstPath string, perm os.FileMode) error
 
 	n, err := io.Copy(tmpFile, io.LimitReader(rc, maxExtractedBinarySizeByte+1))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n > maxExtractedBinarySizeByte {
-		return fmt.Errorf("extracted entry %q exceeds max size (%d bytes)", zf.Name, maxExtractedBinarySizeByte)
+		return "", fmt.Errorf("extracted entry %q exceeds max size (%d bytes)", zf.Name, maxExtractedBinarySizeByte)
 	}
 	if err := tmpFile.Sync(); err != nil {
-		return err
+		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Chmod(tmpPath, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
+		return "", err
 	}
 	success = true
-	return nil
+	return tmpPath, nil
 }
 
 func writeBytesAtomic(dstPath string, data []byte, perm os.FileMode) error {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -470,6 +471,14 @@ func TestClient_TrackDevicesHotplugAndCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("TrackDevices() did not exit promptly after ctx cancellation")
 	}
+
+	// 5. Context DeadlineExceeded must NOT be swallowed as nil
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer dlCancel()
+	dlErr := client.TrackDevices(dlCtx, nil)
+	if !errors.Is(dlErr, context.DeadlineExceeded) {
+		t.Fatalf("TrackDevices() on expired deadline returned %v, want context.DeadlineExceeded", dlErr)
+	}
 }
 
 func TestClient_InspectDevice_Qin2ProAndOverrideSize(t *testing.T) {
@@ -738,6 +747,103 @@ func TestClient_AutoStartServerOnLocalConnectionRefused(t *testing.T) {
 	}
 	if string(recordedArgs) != "start-server" {
 		t.Fatalf("fake adb invoked with %q, want %q", string(recordedArgs), "start-server")
+	}
+}
+
+func TestClient_AutoStartServerSlowerThanCommandTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script mock adb test runs on darwin/linux")
+	}
+
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("probe listen: %v", err)
+	}
+	targetAddr := probeLn.Addr().String()
+	_ = probeLn.Close()
+
+	tmpDir := t.TempDir()
+	startedFile := filepath.Join(tmpDir, "adb-started.txt")
+	readyFile := filepath.Join(tmpDir, "adb-ready.txt")
+	fakeADB := filepath.Join(tmpDir, "fake-adb")
+
+	// Sleep 150ms (> 80ms CommandTimeout, < 500ms StartServerTimeout) before signaling daemon startup.
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"warmup\" ]; then exit 0; fi\nsleep 0.15\nprintf '%%s' \"$*\" > %q\nwhile [ ! -f %q ]; do sleep 0.01; done\nexit 0\n", startedFile, readyFile)
+	if err := os.WriteFile(fakeADB, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake adb: %v", err)
+	}
+	// Pre-warm vnode execution cache so macOS syspolicyd/amfid first-exec scan (~400ms) doesn't skew the 150ms vs 500ms timing test.
+	if err := exec.Command(fakeADB, "warmup").Run(); err != nil {
+		t.Fatalf("warmup fake adb: %v", err)
+	}
+	t.Setenv("AEROTEST_ADB_PATH", fakeADB)
+
+	var (
+		lnMu      sync.Mutex
+		dynamicLn net.Listener
+	)
+	doneCh := make(chan struct{})
+	defer func() {
+		close(doneCh)
+		lnMu.Lock()
+		ln := dynamicLn
+		lnMu.Unlock()
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}()
+
+	go func() {
+		for {
+			select {
+			case <-doneCh:
+				return
+			default:
+			}
+			if _, err := os.Stat(startedFile); err == nil {
+				ln, listenErr := net.Listen("tcp", targetAddr)
+				if listenErr == nil {
+					lnMu.Lock()
+					dynamicLn = ln
+					lnMu.Unlock()
+					go func() {
+						for {
+							c, acceptErr := ln.Accept()
+							if acceptErr != nil {
+								return
+							}
+							go func(conn net.Conn) {
+								defer conn.Close()
+								cmd, err := readMockPacket(conn)
+								if err == nil && cmd == "host:devices" {
+									_, _ = conn.Write([]byte("OKAY"))
+									_ = writeMockPayload(conn, "SlowBootSerial\tdevice\n")
+								}
+							}(c)
+						}
+					}()
+				}
+				_ = os.WriteFile(readyFile, []byte("ok"), 0o644)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+
+	depsMgr := deps.NewManagerWithConfig(deps.Config{HomeDir: tmpDir})
+	client := NewClientWithConfig(Config{
+		Addr:               targetAddr,
+		Deps:               depsMgr,
+		CommandTimeout:     80 * time.Millisecond,
+		StartServerTimeout: 500 * time.Millisecond,
+	})
+
+	devices, err := client.ListDevices(context.Background())
+	if err != nil {
+		t.Fatalf("ListDevices() failed when start-server (150ms) > CommandTimeout (80ms): %v", err)
+	}
+	if devices["SlowBootSerial"] != "device" {
+		t.Fatalf("unexpected devices map: %#v", devices)
 	}
 }
 

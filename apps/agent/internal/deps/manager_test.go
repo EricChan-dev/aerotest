@@ -297,6 +297,73 @@ func TestResolveADB_DownloadZipUnixAndWindows(t *testing.T) {
 		}
 	})
 
+	// 3b. Windows fast-path must verify companion DLLs exist, and broken archives must leave zero partial files
+	t.Run("windows_partial_bin_healed_and_failed_extract_cleaned", func(t *testing.T) {
+		// Case A: broken zip missing AdbWinUsbApi.dll must fail and leave no partial adb.exe or AdbWinApi.dll
+		brokenWinZip, _ := buildInMemoryPlatformToolsZip(t, map[string]string{
+			"platform-tools/adb.exe":       "MZ-fake-adb-exe",
+			"platform-tools/AdbWinApi.dll": "MZ-fake-win-api-dll",
+		})
+		brokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(brokenWinZip)
+		}))
+		defer brokenSrv.Close()
+
+		cleanHome := t.TempDir()
+		t.Setenv("AEROTEST_MIRROR_BASE_URL", brokenSrv.URL)
+		t.Setenv("AEROTEST_ADB_SHA256", "")
+		brokenMgr := NewManagerWithConfig(Config{
+			HomeDir:    cleanHome,
+			GOOS:       "windows",
+			HTTPClient: brokenSrv.Client(),
+			LookPath:   func(string) (string, error) { return "", os.ErrNotExist },
+		})
+		if _, err := brokenMgr.ResolveADB(context.Background()); err == nil {
+			t.Fatal("expected error when Windows zip is missing AdbWinUsbApi.dll")
+		}
+		entries, err := os.ReadDir(filepath.Join(cleanHome, "bin"))
+		if err == nil && len(entries) > 0 {
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			t.Fatalf("expected clean bin directory on failed Windows extraction, found: %v", names)
+		}
+
+		// Case B: pre-existing adb.exe without companion DLLs must NOT short-circuit ResolveADB fast-path
+		partialHome := t.TempDir()
+		partialBinDir := filepath.Join(partialHome, "bin")
+		if err := os.MkdirAll(partialBinDir, 0o755); err != nil {
+			t.Fatalf("mkdir partial bin: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(partialBinDir, "adb.exe"), []byte("stale-exe-without-dlls"), 0o755); err != nil {
+			t.Fatalf("write partial adb.exe: %v", err)
+		}
+
+		t.Setenv("AEROTEST_MIRROR_BASE_URL", srv.URL)
+		t.Setenv("AEROTEST_ADB_SHA256", winSHA)
+		healMgr := NewManagerWithConfig(Config{
+			HomeDir:    partialHome,
+			GOOS:       "windows",
+			HTTPClient: srv.Client(),
+			LookPath:   func(string) (string, error) { return "", os.ErrNotExist },
+		})
+		healedExe, err := healMgr.ResolveADB(context.Background())
+		if err != nil {
+			t.Fatalf("ResolveADB() heal partial windows install error: %v", err)
+		}
+		for _, name := range []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"} {
+			if _, err := os.Stat(filepath.Join(partialBinDir, name)); err != nil {
+				t.Fatalf("expected %s after healing partial Windows install: %v", name, err)
+			}
+		}
+		exeBytes, err := os.ReadFile(healedExe)
+		if err != nil || string(exeBytes) != "MZ-fake-adb-exe" {
+			t.Fatalf("expected adb.exe to be refreshed from archive, got %q (err=%v)", string(exeBytes), err)
+		}
+	})
+
 	// 4. Test context timeout aborts hung download
 	t.Run("download_timeout", func(t *testing.T) {
 		slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

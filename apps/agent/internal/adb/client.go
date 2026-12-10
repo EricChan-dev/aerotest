@@ -95,30 +95,21 @@ func (c *Client) startServerTimeout() time.Duration {
 	return DefaultStartServerTimeout
 }
 
-func (c *Client) withCommandTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := ctx.Deadline(); ok {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, c.commandTimeout())
-}
-
 // ListDevices queries `host:devices` and returns a map of serial -> state (e.g. "device", "offline", "unauthorized").
 func (c *Client) ListDevices(ctx context.Context) (map[string]string, error) {
-	ctx, cancel := c.withCommandTimeout(ctx)
-	defer cancel()
-
-	conn, err := c.dialTracked(ctx)
+	conn, ioCtx, cancel, err := c.dialForCommand(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer cancel()
 	defer conn.Close()
 
 	if err := sendRequestExpectOkay(conn, "host:devices"); err != nil {
-		return nil, wrapCtxErr(ctx, err)
+		return nil, wrapCtxErr(ioCtx, err)
 	}
 	payload, err := readLengthPrefixedString(conn)
 	if err != nil {
-		return nil, wrapCtxErr(ctx, err)
+		return nil, wrapCtxErr(ioCtx, err)
 	}
 	return parseDeviceLines(payload), nil
 }
@@ -133,9 +124,7 @@ func (c *Client) TrackDevices(ctx context.Context, onChange func(devices map[str
 		return err
 	}
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, c.commandTimeout())
-	rawConn, err := c.dial(dialCtx)
-	dialCancel()
+	rawConn, err := c.dial(ctx)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil
@@ -146,7 +135,11 @@ func (c *Client) TrackDevices(ctx context.Context, onChange func(devices map[str
 	conn := newTrackedConn(ctx, rawConn)
 	defer conn.Close()
 
-	_ = conn.SetDeadline(time.Now().Add(c.commandTimeout()))
+	hsDeadline := time.Now().Add(c.commandTimeout())
+	if dl, ok := ctx.Deadline(); ok && dl.Before(hsDeadline) {
+		hsDeadline = dl
+	}
+	_ = conn.SetDeadline(hsDeadline)
 	if err := sendRequestExpectOkay(conn, "host:track-devices"); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil
@@ -164,8 +157,11 @@ func (c *Client) TrackDevices(ctx context.Context, onChange func(devices map[str
 	for {
 		payload, err := readLengthPrefixedString(conn)
 		if err != nil {
-			if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return nil
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("adb track-devices stream read: %w", ctxErr)
 			}
 			return fmt.Errorf("adb track-devices stream read: %w", err)
 		}
@@ -187,9 +183,7 @@ func (c *Client) DialDeviceService(ctx context.Context, serial string, service s
 		return nil, errors.New("adb: device service must not be empty")
 	}
 
-	handshakeCtx, handshakeCancel := context.WithTimeout(ctx, c.commandTimeout())
-	rawConn, err := c.dial(handshakeCtx)
-	handshakeCancel()
+	rawConn, err := c.dial(ctx)
 	if err != nil {
 		return nil, wrapCtxErr(ctx, err)
 	}
@@ -227,34 +221,39 @@ func (c *Client) OpenShellStream(ctx context.Context, serial string, cmd string)
 	return c.DialDeviceService(ctx, serial, "shell:"+cmd)
 }
 
-// ShellCommand executes a non-interactive `shell:<cmd>` on `serial` with a 3s default timeout and reads output until EOF.
+// ShellCommand executes a non-interactive `shell:<cmd>` on `serial` with a 3s default post-dial timeout and reads output until EOF.
 func (c *Client) ShellCommand(ctx context.Context, serial string, cmd string) (string, error) {
-	ctx, cancel := c.withCommandTimeout(ctx)
-	defer cancel()
-
 	conn, err := c.OpenShellStream(ctx, serial, cmd)
 	if err != nil {
 		return "", wrapCtxErr(ctx, err)
 	}
 	defer conn.Close()
 
+	ioCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
+	defer cancel()
+	stopWatch := context.AfterFunc(ioCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := ioCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+
 	out, err := io.ReadAll(conn)
 	if err != nil {
-		return "", wrapCtxErr(ctx, fmt.Errorf("adb shell %q on %s: %w", cmd, serial, err))
+		return "", wrapCtxErr(ioCtx, fmt.Errorf("adb shell %q on %s: %w", cmd, serial, err))
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
+	if ctxErr := ioCtx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("adb shell %q on %s: %w", cmd, serial, ctxErr)
 	}
 	return string(out), nil
 }
 
 // InspectDevice queries hardware properties, active screen resolution, and battery level for `serial`.
-// Every individual query is bounded by the 3s command timeout so a wedged device never blocks goroutines.
+// Every individual query's post-dial I/O is bounded by the 3s command timeout so a wedged device never blocks goroutines.
 func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error) {
 	queryProp := func(command string) (string, error) {
-		qCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
-		defer cancel()
-		out, err := c.ShellCommand(qCtx, serial, command)
+		out, err := c.ShellCommand(ctx, serial, command)
 		if err != nil {
 			return "", err
 		}
@@ -314,12 +313,9 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 	}, nil
 }
 
-// ReadBattery queries `dumpsys battery` on `serial` (bounded by 3s timeout) and parses `level: N`.
+// ReadBattery queries `dumpsys battery` on `serial` (bounded by 3s post-dial timeout) and parses `level: N`.
 func (c *Client) ReadBattery(ctx context.Context, serial string) (int, error) {
-	qCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
-	defer cancel()
-
-	out, err := c.ShellCommand(qCtx, serial, "dumpsys battery")
+	out, err := c.ShellCommand(ctx, serial, "dumpsys battery")
 	if err != nil {
 		return 0, err
 	}
@@ -360,17 +356,15 @@ func (c *Client) RemoveForward(ctx context.Context, serial string, localPort int
 }
 
 func (c *Client) execHostSerialControl(ctx context.Context, cmd string) error {
-	ctx, cancel := c.withCommandTimeout(ctx)
-	defer cancel()
-
-	conn, err := c.dialTracked(ctx)
+	conn, ioCtx, cancel, err := c.dialForCommand(ctx)
 	if err != nil {
 		return err
 	}
+	defer cancel()
 	defer conn.Close()
 
 	if err := sendRequestExpectOkay(conn, cmd); err != nil {
-		return wrapCtxErr(ctx, err)
+		return wrapCtxErr(ioCtx, err)
 	}
 
 	// ADB 1.0.41+ emits a second status ("OKAY" + optional port payload, or "FAIL" + reason) after host-serial transport selection.
@@ -379,7 +373,7 @@ func (c *Client) execHostSerialControl(ctx context.Context, cmd string) error {
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
-		return wrapCtxErr(ctx, fmt.Errorf("adb %q read secondary status: %w", cmd, err))
+		return wrapCtxErr(ioCtx, fmt.Errorf("adb %q read secondary status: %w", cmd, err))
 	}
 	switch string(secondStatus[:]) {
 	case "OKAY":
@@ -388,7 +382,7 @@ func (c *Client) execHostSerialControl(ctx context.Context, cmd string) error {
 	case "FAIL":
 		reason, readErr := readLengthPrefixedString(conn)
 		if readErr != nil {
-			return wrapCtxErr(ctx, fmt.Errorf("adb %q failed", cmd))
+			return wrapCtxErr(ioCtx, fmt.Errorf("adb %q failed", cmd))
 		}
 		return fmt.Errorf("adb %q failed: %s", cmd, reason)
 	default:
@@ -416,14 +410,21 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 		return fmt.Errorf("adb sync push: %q is not a regular file", localPath)
 	}
 
-	ctx, cancel := c.withCommandTimeout(ctx)
-	defer cancel()
-
 	conn, err := c.DialDeviceService(ctx, serial, "sync:")
 	if err != nil {
 		return wrapCtxErr(ctx, err)
 	}
 	defer conn.Close()
+
+	ioCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
+	defer cancel()
+	stopWatch := context.AfterFunc(ioCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := ioCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
 
 	mode := perm
 	if mode == 0 {
@@ -436,10 +437,10 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 
 	spec := fmt.Sprintf("%s,%d", remotePath, mode)
 	if err := writeSyncHeader(conn, "SEND", uint32(len(spec))); err != nil {
-		return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q write SEND header: %w", remotePath, err))
+		return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q write SEND header: %w", remotePath, err))
 	}
 	if err := writeAll(conn, []byte(spec)); err != nil {
-		return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q write SEND spec: %w", remotePath, err))
+		return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q write SEND spec: %w", remotePath, err))
 	}
 
 	chunkBuf := make([]byte, syncMaxChunkBytes)
@@ -447,10 +448,10 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 		n, readErr := f.Read(chunkBuf)
 		if n > 0 {
 			if err := writeSyncHeader(conn, "DATA", uint32(n)); err != nil {
-				return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q write DATA header: %w", remotePath, err))
+				return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q write DATA header: %w", remotePath, err))
 			}
 			if err := writeAll(conn, chunkBuf[:n]); err != nil {
-				return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q write DATA chunk: %w", remotePath, err))
+				return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q write DATA chunk: %w", remotePath, err))
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -463,12 +464,12 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 
 	mtime := uint32(info.ModTime().Unix())
 	if err := writeSyncHeader(conn, "DONE", mtime); err != nil {
-		return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q write DONE: %w", remotePath, err))
+		return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q write DONE: %w", remotePath, err))
 	}
 
 	var respHdr [8]byte
 	if _, err := io.ReadFull(conn, respHdr[:]); err != nil {
-		return wrapCtxErr(ctx, fmt.Errorf("adb sync push %q read status: %w", remotePath, err))
+		return wrapCtxErr(ioCtx, fmt.Errorf("adb sync push %q read status: %w", remotePath, err))
 	}
 	statusTag := string(respHdr[:4])
 	argLen := binary.LittleEndian.Uint32(respHdr[4:8])
@@ -492,22 +493,30 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 	}
 }
 
-func (c *Client) dialTracked(ctx context.Context) (*trackedConn, error) {
+func (c *Client) dialForCommand(ctx context.Context) (*trackedConn, context.Context, context.CancelFunc, error) {
 	rawConn, err := c.dial(ctx)
 	if err != nil {
-		return nil, wrapCtxErr(ctx, err)
+		return nil, nil, nil, wrapCtxErr(ctx, err)
 	}
-	tc := newTrackedConn(ctx, rawConn)
-	if dl, ok := ctx.Deadline(); ok {
+	ioCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
+	tc := newTrackedConn(ioCtx, rawConn)
+	if dl, ok := ioCtx.Deadline(); ok {
 		_ = tc.SetDeadline(dl)
 	}
-	return tc, nil
+	return tc, ioCtx, cancel, nil
 }
 
-func (c *Client) dial(ctx context.Context) (net.Conn, error) {
+func (c *Client) dial(parentCtx context.Context) (net.Conn, error) {
+	if err := parentCtx.Err(); err != nil {
+		return nil, err
+	}
+
 	addr := c.Addr()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+
+	firstDialCtx, firstCancel := context.WithTimeout(parentCtx, c.commandTimeout())
+	conn, err := dialer.DialContext(firstDialCtx, "tcp", addr)
+	firstCancel()
 	if err == nil {
 		return conn, nil
 	}
@@ -515,11 +524,13 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("adb dial %s: %w", addr, err)
 	}
 
-	if startErr := c.startLocalADBServer(ctx, addr); startErr != nil {
+	if startErr := c.startLocalADBServer(parentCtx, addr); startErr != nil {
 		return nil, fmt.Errorf("adb dial %s failed (%v) and auto start-server failed: %w", addr, err, startErr)
 	}
 
-	conn, redialErr := dialer.DialContext(ctx, "tcp", addr)
+	redialCtx, redialCancel := context.WithTimeout(parentCtx, c.commandTimeout())
+	conn, redialErr := dialer.DialContext(redialCtx, "tcp", addr)
+	redialCancel()
 	if redialErr != nil {
 		return nil, fmt.Errorf("adb redial %s after start-server: %w", addr, redialErr)
 	}
@@ -527,8 +538,16 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 }
 
 func (c *Client) startLocalADBServer(parentCtx context.Context, addr string) error {
+	if err := parentCtx.Err(); err != nil {
+		return err
+	}
+
 	c.startMu.Lock()
 	defer c.startMu.Unlock()
+
+	if err := parentCtx.Err(); err != nil {
+		return err
+	}
 
 	// Fast-path check in case another goroutine already started the server while we waited on startMu.
 	probeDialer := net.Dialer{Timeout: 150 * time.Millisecond}
@@ -537,29 +556,35 @@ func (c *Client) startLocalADBServer(parentCtx context.Context, addr string) err
 		return nil
 	}
 
-	// Detach from any tight 3s per-command deadline while still honoring explicit parent cancellation
-	// and enforcing the dedicated 5s start-server timeout.
-	baseCtx := context.WithoutCancel(parentCtx)
-	startCtx, cancel := context.WithTimeout(baseCtx, c.startServerTimeout())
-	defer cancel()
+	// Build a cancel-only context that propagates parentCtx cancellation/deadline without imposing
+	// a 5s deadline on ResolveADB (so on-demand platform-tools download retains its 2m timeout).
+	cancelOnlyCtx, cancel := context.WithCancelCause(context.WithoutCancel(parentCtx))
+	defer cancel(nil)
 	stopParentWatch := context.AfterFunc(parentCtx, func() {
-		if errors.Is(parentCtx.Err(), context.Canceled) {
-			cancel()
-		}
+		cancel(parentCtx.Err())
 	})
 	defer stopParentWatch()
 
-	adbPath, err := c.deps.ResolveADB(startCtx)
+	adbPath, err := c.deps.ResolveADB(cancelOnlyCtx)
 	if err != nil {
+		if cause := context.Cause(cancelOnlyCtx); cause != nil && parentCtx.Err() != nil {
+			return fmt.Errorf("resolve adb binary: %v: %w", err, cause)
+		}
 		return fmt.Errorf("resolve adb binary: %w", err)
 	}
 
-	cmd := exec.CommandContext(startCtx, adbPath, "start-server")
+	execCtx, execCancel := context.WithTimeout(cancelOnlyCtx, c.startServerTimeout())
+	defer execCancel()
+
+	cmd := exec.CommandContext(execCtx, adbPath, "start-server")
 	if _, port, splitErr := net.SplitHostPort(addr); splitErr == nil && port != "" && port != "5037" {
 		cmd.Env = append(os.Environ(), "ANDROID_ADB_SERVER_PORT="+port)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if cause := context.Cause(cancelOnlyCtx); cause != nil && parentCtx.Err() != nil {
+			return fmt.Errorf("exec %s start-server: %v (output: %s): %w", adbPath, err, strings.TrimSpace(string(out)), cause)
+		}
 		return fmt.Errorf("exec %s start-server: %w (output: %s)", adbPath, err, strings.TrimSpace(string(out)))
 	}
 	return nil
