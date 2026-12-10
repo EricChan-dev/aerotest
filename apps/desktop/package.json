@@ -1,0 +1,23 @@
+{
+  "name": "@aerotest/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AeroTest Electron Desktop Client (Dual-Role Sidecar Host)",
+  "author": "AeroTest Team",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "stage-bin": "node scripts/stage-resources.mjs",
+    "start": "pnpm run build && electron .",
+    "pack": "pnpm run build && pnpm run stage-bin && electron-builder --dir -c.mac.identity=null"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.10",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

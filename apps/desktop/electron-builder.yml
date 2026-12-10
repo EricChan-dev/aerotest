@@ -1,0 +1,32 @@
+appId: dev.aerotest.desktop
+productName: AeroTest
+copyright: Copyright © 2026 AeroTest
+
+directories:
+  output: release
+
+asar: true
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+
+mac:
+  category: public.app-category.developer-tools
+  identity: null
+  target:
+    - dir
+
+win:
+  target:
+    - dir
+
+linux:
+  target:
+    - dir

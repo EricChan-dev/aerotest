@@ -1,6 +1,7 @@
 import type { AuthUser } from "@aerotest/protocol";
 import {
   ChevronLeft,
+  Cpu,
   LogOut,
   Moon,
   Radio,
@@ -8,8 +9,10 @@ import {
   Smartphone,
   Sun,
 } from "lucide-react";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useThemeStore } from "../stores/themeStore";
+import type { SidecarStatus } from "../types/desktop";
+import { DesktopHostModal } from "./DesktopHostModal";
 
 export interface HeaderBarProps {
   version?: string;
@@ -33,8 +36,58 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onLogout,
 }) => {
   const { theme, toggleTheme } = useThemeStore();
+  const desktopBridge =
+    typeof window !== "undefined" && window.aerotestDesktop?.isDesktop
+      ? window.aerotestDesktop
+      : null;
+
+  const [desktopStatus, setDesktopStatus] = useState<SidecarStatus | null>(
+    null
+  );
+  const [desktopModalOpen, setDesktopModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!desktopBridge) {
+      return;
+    }
+    let cancelled = false;
+    void desktopBridge
+      .getStatus()
+      .then((st) => {
+        if (!cancelled) {
+          setDesktopStatus(st);
+        }
+      })
+      .catch(() => undefined);
+
+    const unsubStatus = desktopBridge.onStatusChange((st) => {
+      if (!cancelled) {
+        setDesktopStatus(st);
+      }
+    });
+    const unsubOpen = desktopBridge.onOpenHostModal?.(() => {
+      if (!cancelled) {
+        setDesktopModalOpen(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubStatus();
+      unsubOpen?.();
+    };
+  }, [desktopBridge]);
+
+  const desktopPillLabel =
+    desktopStatus?.state === "error"
+      ? "桌面引擎 · 异常"
+      : desktopStatus?.state === "starting" ||
+          desktopStatus?.state === "stopping"
+        ? "桌面引擎 · 切换中"
+        : "桌面引擎 · 已就绪";
 
   return (
+    <>
     <header className="sticky top-0 z-30 h-14 w-full bg-chrome backdrop-blur-md border-b border-subtle select-none">
       <div className="mx-auto flex h-full max-w-[1920px] items-center justify-between px-5">
         {/* Left: Brand Mark + Version + Breadcrumb */}
@@ -76,8 +129,38 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           )}
         </div>
 
-        {/* Right: Live Bus Status + Theme Switch + User Session */}
+        {/* Right: Desktop Host Pill + Live Bus Status + Theme Switch + User Session */}
         <div className="flex items-center gap-2.5">
+          {desktopBridge && (
+            <button
+              type="button"
+              data-testid="desktop-engine-pill"
+              onClick={() => setDesktopModalOpen(true)}
+              title="点击打开 AeroTest 桌面双角色宿主与 Sidecar 日志控制台"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                desktopStatus?.state === "error"
+                  ? "border-rose-500/35 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                  : desktopStatus?.state === "starting" ||
+                      desktopStatus?.state === "stopping"
+                    ? "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                    : "border-blue-500/30 bg-blue-500/10 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  desktopStatus?.state === "error"
+                    ? "bg-rose-500"
+                    : desktopStatus?.state === "starting" ||
+                        desktopStatus?.state === "stopping"
+                      ? "bg-amber-500"
+                      : "bg-emerald-500"
+                }`}
+              />
+              <Cpu className="h-3.5 w-3.5" />
+              <span>{desktopPillLabel}</span>
+            </button>
+          )}
+
           {authenticated && (
             <div
               className="flex items-center gap-2 rounded-full border border-subtle bg-surface/70 px-2.5 py-1 text-xs"
@@ -155,5 +238,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </div>
       </div>
     </header>
+    {desktopBridge && (
+      <DesktopHostModal
+        open={desktopModalOpen}
+        onClose={() => setDesktopModalOpen(false)}
+        bridge={desktopBridge}
+        initialStatus={desktopStatus}
+      />
+    )}
+    </>
   );
 };

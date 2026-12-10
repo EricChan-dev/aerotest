@@ -1,0 +1,281 @@
+import { execSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as zlib from "node:zlib";
+import { afterEach, describe, expect, it } from "vitest";
+import { createTrayIconDataUrl } from "../trayIcon";
+import {
+  type SidecarLogEntry,
+  SidecarProcessManager,
+  type SidecarStatus,
+} from "./processManager";
+
+const REPO_ROOT = path.resolve(__dirname, "../../../..");
+const REPO_BIN_DIR = path.join(REPO_ROOT, "bin");
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("SidecarProcessManager", () => {
+  const tempDirs: string[] = [];
+  const activeManagers: SidecarProcessManager[] = [];
+
+  function makeTempDir(prefix: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(async () => {
+    while (activeManagers.length > 0) {
+      const mgr = activeManagers.pop();
+      if (mgr) {
+        await mgr.stop();
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("persists config atomically, switches modes (local -> cluster_agent -> local), and enforces 600-line ring buffer + log file", async () => {
+    const userDataDir = makeTempDir("aerotest-desktop-cfg-");
+
+    const mgr = new SidecarProcessManager({
+      binDir: REPO_BIN_DIR,
+      userDataDir,
+      clusterSettleMs: 60,
+      maxLogLines: 600,
+      customCommandResolver: (cfg, resolvedPort) => {
+        const script = `
+          for (let i = 1; i <= 650; i++) {
+            console.log("line_" + "${cfg.mode}" + "_" + i);
+          }
+          setInterval(() => {}, 1000);
+        `;
+        return {
+          command: process.execPath,
+          args: ["-e", script],
+          env: { TEST_PORT: String(resolvedPort ?? "") },
+          skipHealthCheck: true,
+        };
+      },
+    });
+    activeManagers.push(mgr);
+
+    const observedStates: SidecarStatus["state"][] = [];
+    mgr.on("status", (st: SidecarStatus) => {
+      observedStates.push(st.state);
+    });
+    const liveLogs: SidecarLogEntry[] = [];
+    mgr.on("log", (entry: SidecarLogEntry) => {
+      liveLogs.push(entry);
+    });
+
+    // 1. Start in default `local` mode
+    const localStatus = await mgr.start();
+    expect(localStatus.state).toBe("running");
+    expect(localStatus.mode).toBe("local");
+    expect(localStatus.pid).toBeTypeOf("number");
+    expect(localStatus.targetWebUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const firstPid = localStatus.pid!;
+
+    // Wait briefly for stdout lines to flush
+    await new Promise((r) => setTimeout(r, 120));
+    const bufferedLogs = mgr.getLogs();
+    expect(bufferedLogs.length).toBe(600);
+    expect(bufferedLogs.some((l) => l.text === "line_local_650")).toBe(true);
+    expect(bufferedLogs.some((l) => l.text === "line_local_1")).toBe(false);
+    expect(fs.existsSync(localStatus.logFilePath)).toBe(true);
+    const fileContents = fs.readFileSync(localStatus.logFilePath, "utf8");
+    expect(fileContents).toContain("line_local_1");
+    expect(fileContents).toContain("line_local_650");
+
+    // 2. Switch to `cluster_agent` mode via updateConfigAndRestart
+    const clusterStatus = await mgr.updateConfigAndRestart({
+      mode: "cluster_agent",
+      remoteServerUrl: "http://192.168.10.50:8080",
+      agentToken: "tok_enterprise_01",
+      nodeName: "QA-MacBook-Pro",
+    });
+    expect(isProcessAlive(firstPid)).toBe(false);
+    expect(clusterStatus.state).toBe("running");
+    expect(clusterStatus.mode).toBe("cluster_agent");
+    expect(clusterStatus.targetWebUrl).toBe("http://192.168.10.50:8080");
+    expect(clusterStatus.activePort).toBeNull();
+
+    // Verify atomic persistence on disk by instantiating a fresh manager reading desktop-config.json
+    const reloaded = new SidecarProcessManager({
+      binDir: REPO_BIN_DIR,
+      userDataDir,
+    });
+    expect(reloaded.getConfig()).toEqual({
+      mode: "cluster_agent",
+      localPort: 18080,
+      remoteServerUrl: "http://192.168.10.50:8080",
+      agentToken: "tok_enterprise_01",
+      nodeName: "QA-MacBook-Pro",
+    });
+
+    // 3. Switch back to `local` mode
+    const backToLocal = await mgr.updateConfigAndRestart({
+      mode: "local",
+      localPort: 0,
+    });
+    expect(backToLocal.state).toBe("running");
+    expect(backToLocal.mode).toBe("local");
+    expect(backToLocal.activePort).toBeGreaterThan(0);
+    expect(backToLocal.targetWebUrl).toBe(
+      `http://127.0.0.1:${backToLocal.activePort}`
+    );
+    expect(observedStates).toContain("starting");
+    expect(observedStates).toContain("running");
+    expect(liveLogs.length).toBeGreaterThan(650);
+  });
+
+  it("escalates from SIGTERM to SIGKILL on captured proc reference when a stubborn child ignores SIGTERM", async () => {
+    const userDataDir = makeTempDir("aerotest-desktop-sigkill-");
+
+    const mgr = new SidecarProcessManager({
+      binDir: REPO_BIN_DIR,
+      userDataDir,
+      forceKillTimeoutMs: 250,
+      clusterSettleMs: 50,
+      customCommandResolver: () => ({
+        command: process.execPath,
+        args: [
+          "-e",
+          // Explicitly trap and ignore SIGTERM so only SIGKILL can terminate this child!
+          "process.on('SIGTERM', () => { console.log('ignored_sigterm'); }); console.log('stubborn_ready'); setInterval(() => {}, 1000);",
+        ],
+        skipHealthCheck: true,
+      }),
+    });
+    activeManagers.push(mgr);
+
+    const started = await mgr.start();
+    const stubbornPid = started.pid!;
+    expect(stubbornPid).toBeGreaterThan(0);
+    expect(isProcessAlive(stubbornPid)).toBe(true);
+
+    const t0 = Date.now();
+    const stopped = await mgr.stop();
+    const elapsed = Date.now() - t0;
+
+    expect(stopped.state).toBe("stopped");
+    expect(stopped.pid).toBeNull();
+    expect(elapsed).toBeGreaterThanOrEqual(220);
+    expect(isProcessAlive(stubbornPid)).toBe(false);
+
+    const logText = mgr
+      .getLogs()
+      .map((l) => l.text)
+      .join("\n");
+    expect(logText).toContain("sending SIGKILL");
+    expect(logText).not.toContain("adb kill-server");
+  });
+
+  it("launches the real Go aerotest-server binary in local mode, auto-picks free port when busy, passes /api/v1/health in < 1s, serves /api/v1/devices, and stops cleanly", async () => {
+    const serverBinName =
+      process.platform === "win32" ? "aerotest-server.exe" : "aerotest-server";
+    const serverBinPath = path.join(REPO_BIN_DIR, serverBinName);
+    if (!fs.existsSync(serverBinPath)) {
+      fs.mkdirSync(REPO_BIN_DIR, { recursive: true });
+      execSync(
+        `go build -o "${serverBinPath}" ./apps/server/cmd/server`,
+        { cwd: REPO_ROOT, stdio: "inherit" }
+      );
+    }
+
+    // Occupy a port to also prove automatic free-port fallback when configured localPort is busy!
+    const blocker = net.createServer();
+    const occupiedPort = await new Promise<number>((resolve, reject) => {
+      blocker.once("error", reject);
+      blocker.listen(0, "127.0.0.1", () => {
+        const addr = blocker.address();
+        resolve(typeof addr === "object" && addr ? addr.port : 0);
+      });
+    });
+
+    try {
+      const userDataDir = makeTempDir("aerotest-desktop-realbin-");
+      const mgr = new SidecarProcessManager({
+        binDir: REPO_BIN_DIR,
+        userDataDir,
+      });
+      activeManagers.push(mgr);
+
+      mgr.saveConfig({
+        mode: "local",
+        localPort: occupiedPort,
+      });
+
+      const t0 = Date.now();
+      const status = await mgr.start();
+      const startupMs = Date.now() - t0;
+
+      expect(status.state).toBe("running");
+      expect(status.mode).toBe("local");
+      expect(status.pid).toBeGreaterThan(0);
+      expect(status.activePort).toBeGreaterThan(0);
+      expect(status.activePort).not.toBe(occupiedPort);
+      expect(startupMs).toBeLessThan(1000);
+
+      const serverPid = status.pid!;
+
+      // Verify /api/v1/health
+      const healthRes = await fetch(`${status.targetWebUrl}/api/v1/health`);
+      expect(healthRes.status).toBe(200);
+      const healthJson = (await healthRes.json()) as {
+        ok: boolean;
+        mode: string;
+      };
+      expect(healthJson.ok).toBe(true);
+      expect(healthJson.mode).toBe("local");
+
+      // Verify /api/v1/devices works password-free in loopback local mode
+      const devicesRes = await fetch(`${status.targetWebUrl}/api/v1/devices`);
+      expect(devicesRes.status).toBe(200);
+      const devicesJson = (await devicesRes.json()) as { devices: unknown[] };
+      expect(Array.isArray(devicesJson.devices)).toBe(true);
+
+      // Stop cleanly and verify Go process terminates completely
+      const afterStop = await mgr.stop();
+      expect(afterStop.state).toBe("stopped");
+      expect(isProcessAlive(serverPid)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it("generates a valid 16x16 monochrome RGBA PNG data URL for the system tray icon", () => {
+    const dataUrl = createTrayIconDataUrl();
+    expect(dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    const buf = Buffer.from(
+      dataUrl.slice("data:image/png;base64,".length),
+      "base64"
+    );
+    // PNG magic signature
+    expect(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true);
+    // IHDR chunk starts at offset 8: length(4) + "IHDR"(4) + width(4) + height(4)
+    expect(buf.subarray(12, 16).toString("ascii")).toBe("IHDR");
+    expect(buf.readUInt32BE(16)).toBe(16);
+    expect(buf.readUInt32BE(20)).toBe(16);
+    // IDAT chunk starts at offset 8 + 4 + 4 + 13 + 4 = 33
+    const idatLen = buf.readUInt32BE(33);
+    expect(buf.subarray(37, 41).toString("ascii")).toBe("IDAT");
+    const inflated = zlib.inflateSync(buf.subarray(41, 41 + idatLen));
+    expect(inflated.length).toBe(16 * (1 + 16 * 4));
+  });
+});

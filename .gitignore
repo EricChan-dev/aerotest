@@ -9,10 +9,13 @@ bin/
 *.out
 coverage.txt
 
-# Node / Frontend
+# Node / Frontend / Desktop
 node_modules/
 .pnpm-store/
 apps/web/dist/
+apps/desktop/dist/
+apps/desktop/resources/bin/
+apps/desktop/release/
 packages/protocol/ts/dist/
 apps/server/internal/webdist/dist/*
 !apps/server/internal/webdist/dist/.keep
