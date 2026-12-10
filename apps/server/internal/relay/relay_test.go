@@ -917,3 +917,50 @@ func TestRawStreamRelay_BidirectionalAndEmbeddedBridge(t *testing.T) {
 	}
 }
 
+func TestManager_EvictDeviceRawStreams(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+
+	sAlice1 := mgr.GetOrCreateRawStreamWithOptions("raw_shell_a1", RawStreamOptions{
+		Serial:      "DEV_A",
+		OwnerUserID: "usr_alice",
+	})
+	_ = mgr.GetOrCreateRawStreamWithOptions("raw_logcat_b1", RawStreamOptions{
+		Serial:      "DEV_A",
+		OwnerUserID: "usr_bob",
+	})
+	sOtherDev := mgr.GetOrCreateRawStreamWithOptions("raw_shell_other", RawStreamOptions{
+		Serial:      "DEV_B",
+		OwnerUserID: "usr_bob",
+	})
+
+	if sAlice1.Serial() != "DEV_A" || sAlice1.OwnerUserID() != "usr_alice" {
+		t.Fatalf("unexpected RawStreamSession metadata: serial=%q owner=%q", sAlice1.Serial(), sAlice1.OwnerUserID())
+	}
+
+	// Evict non-Alice raw streams on DEV_A -> only sBob1 should be evicted
+	if n := mgr.EvictDeviceRawStreams("DEV_A", "usr_alice"); n != 1 {
+		t.Fatalf("EvictDeviceRawStreams(DEV_A, usr_alice) = %d, want 1", n)
+	}
+	if _, ok := mgr.GetRawStream("raw_logcat_b1"); ok {
+		t.Fatal("expected raw_logcat_b1 to be removed")
+	}
+	if _, ok := mgr.GetRawStream("raw_shell_a1"); !ok {
+		t.Fatal("expected raw_shell_a1 (owner usr_alice) to remain active")
+	}
+	if _, ok := mgr.GetRawStream("raw_shell_other"); !ok {
+		t.Fatal("expected raw_shell_other (DEV_B) to remain active")
+	}
+
+	// Evict all remaining raw streams on DEV_A (keepOwnerUserID == "")
+	if n := mgr.EvictDeviceRawStreams("DEV_A", ""); n != 1 {
+		t.Fatalf("EvictDeviceRawStreams(DEV_A, \"\") = %d, want 1", n)
+	}
+	if _, ok := mgr.GetRawStream("raw_shell_a1"); ok {
+		t.Fatal("expected raw_shell_a1 to be evicted when keepOwnerUserID is empty")
+	}
+	if _, ok := mgr.GetRawStream("raw_shell_other"); !ok || sOtherDev.Serial() != "DEV_B" {
+		t.Fatal("expected DEV_B stream to remain untouched")
+	}
+}
+

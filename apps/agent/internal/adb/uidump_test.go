@@ -29,6 +29,32 @@ func TestQuoteXPathLiteral(t *testing.T) {
 	}
 }
 
+func TestPopulateNodeLocators_InnerClassWildcardSiblingIndex(t *testing.T) {
+	root := protocol.UINode{
+		ClassName:   "android.widget.FrameLayout",
+		PackageName: "com.example.app",
+		Children: []protocol.UINode{
+			{ClassName: "android.widget.TextView", PackageName: "com.example.app"},
+			{ClassName: "com.example.Foo$Bar", PackageName: "com.example.app"},
+			{ClassName: "com.example.Baz$Qux", PackageName: "com.example.app"},
+			{ClassName: "android.widget.TextView", PackageName: "com.example.app"},
+		},
+	}
+	PopulateNodeLocators(&root)
+
+	want := []string{
+		"/hierarchy/android.widget.FrameLayout[1]/android.widget.TextView[1]",
+		"/hierarchy/android.widget.FrameLayout[1]/*[2]",
+		"/hierarchy/android.widget.FrameLayout[1]/*[3]",
+		"/hierarchy/android.widget.FrameLayout[1]/android.widget.TextView[2]",
+	}
+	for i, wantXPath := range want {
+		if got := root.Children[i].Locators.XPath; got != wantXPath {
+			t.Fatalf("child[%d] (%s) XPath = %q, want %q", i, root.Children[i].ClassName, got, wantXPath)
+		}
+	}
+}
+
 func TestClient_DumpUIHierarchy_UIAutomatorAndLocators(t *testing.T) {
 	srv := newMockADBServer(t)
 	xmlPayload := `UI hierchary dumped to: /data/local/tmp/aerotest-uidump.xml

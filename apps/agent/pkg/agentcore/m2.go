@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +19,6 @@ const (
 	logcatClearTimeout = 5 * time.Second
 	rawStreamChunkSize = 8192
 )
-
-var logcatFilterSpecPattern = regexp.MustCompile(`^[a-zA-Z0-9_.*-]+:[VDIWEFSvdiwefs*](\s+[a-zA-Z0-9_.*-]+:[VDIWEFSvdiwefs*])*$`)
 
 // DeviceToolsProvider extends ADBProvider with M2 app management and dual-engine UI hierarchy inspection.
 // *adb.Client satisfies this interface directly.
@@ -345,30 +342,23 @@ func (r *Runtime) handleLogcatClear(ctx context.Context, serial string) error {
 	return nil
 }
 
-func validateLogcatFilterSpec(spec string) (string, error) {
-	trimmed := strings.TrimSpace(spec)
-	if trimmed == "" {
-		return "", nil
-	}
-	if !logcatFilterSpecPattern.MatchString(trimmed) {
-		return "", fmt.Errorf("invalid logcat filterSpec %q", spec)
-	}
-	return trimmed, nil
-}
-
 func (r *Runtime) handleLogcatStart(ctx context.Context, pl protocol.LogcatStartPayload) error {
 	streamID := strings.TrimSpace(pl.StreamID)
 	serial := strings.TrimSpace(pl.Serial)
 	if streamID == "" || serial == "" {
 		return errors.New("device.logcat.start requires non-empty streamId and serial")
 	}
-	filterSpec, err := validateLogcatFilterSpec(pl.FilterSpec)
+	tokens, err := protocol.ValidateLogcatFilterSpec(pl.FilterSpec)
 	if err != nil {
 		return err
 	}
 	cmd := "logcat -v threadtime -T 200"
-	if filterSpec != "" {
-		cmd += " " + filterSpec
+	if len(tokens) > 0 {
+		quoted := make([]string, len(tokens))
+		for i, tok := range tokens {
+			quoted[i] = "'" + tok + "'"
+		}
+		cmd += " " + strings.Join(quoted, " ")
 	}
 	return r.startRawShellStream(ctx, streamID, serial, cmd, false)
 }

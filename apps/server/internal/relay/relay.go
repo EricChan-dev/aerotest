@@ -732,28 +732,59 @@ func (m *Manager) ServeAgentStream(ctx context.Context, sessionID string, agentP
 
 // GetOrCreateRawStream returns the RawStreamSession for streamID, creating one if not already present.
 func (m *Manager) GetOrCreateRawStream(streamID string) *RawStreamSession {
-	return m.GetOrCreateRawStreamWithActivity(streamID, nil)
+	return m.GetOrCreateRawStreamWithOptions(streamID, RawStreamOptions{})
 }
 
 // GetOrCreateRawStreamWithActivity returns or creates a RawStreamSession with an optional activity callback.
 func (m *Manager) GetOrCreateRawStreamWithActivity(streamID string, onActivity func()) *RawStreamSession {
+	return m.GetOrCreateRawStreamWithOptions(streamID, RawStreamOptions{OnActivity: onActivity})
+}
+
+// GetOrCreateRawStreamWithOptions returns or creates a RawStreamSession with immutable ownership and activity metadata.
+func (m *Manager) GetOrCreateRawStreamWithOptions(streamID string, opts RawStreamOptions) *RawStreamSession {
 	streamID = strings.TrimSpace(streamID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if existing, ok := m.rawStreams[streamID]; ok {
-		if onActivity != nil && existing.onActivity == nil {
-			existing.onActivity = onActivity
-		}
 		return existing
 	}
-	rawSess := NewRawStreamSession(streamID, onActivity)
+	rawSess := NewRawStreamSessionWithOptions(streamID, opts)
 	if m.closed {
 		_ = rawSess.Close()
 		return rawSess
 	}
 	m.rawStreams[streamID] = rawSess
 	return rawSess
+}
+
+// EvictDeviceRawStreams removes and closes all active RawStreamSessions on serial whose ownerUserID
+// differs from keepOwnerUserID. Passing keepOwnerUserID == "" closes all raw streams on serial.
+func (m *Manager) EvictDeviceRawStreams(serial string, keepOwnerUserID string) int {
+	serial = strings.TrimSpace(serial)
+	keepOwnerUserID = strings.TrimSpace(keepOwnerUserID)
+	if serial == "" {
+		return 0
+	}
+
+	var evicted []*RawStreamSession
+	m.mu.Lock()
+	for id, rs := range m.rawStreams {
+		if rs.serial != serial {
+			continue
+		}
+		if keepOwnerUserID != "" && rs.ownerUserID == keepOwnerUserID {
+			continue
+		}
+		evicted = append(evicted, rs)
+		delete(m.rawStreams, id)
+	}
+	m.mu.Unlock()
+
+	for _, rs := range evicted {
+		_ = rs.Close()
+	}
+	return len(evicted)
 }
 
 // GetRawStream looks up an active RawStreamSession by streamID.

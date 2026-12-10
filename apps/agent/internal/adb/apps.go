@@ -296,7 +296,7 @@ func (c *Client) UninstallPackage(ctx context.Context, serial string, pkg string
 }
 
 // LaunchPackage validates pkg, resolves its main launcher component via `cmd package resolve-activity`,
-// starts it via `am start -W -n <component>`, and falls back to `monkey` if resolution or `am start` fails.
+// starts it via `am start -W -n '<component>'`, and falls back to `monkey` if resolution or `am start` fails.
 func (c *Client) LaunchPackage(ctx context.Context, serial string, pkg string) error {
 	serial = strings.TrimSpace(serial)
 	if serial == "" {
@@ -309,7 +309,7 @@ func (c *Client) LaunchPackage(ctx context.Context, serial string, pkg string) e
 	resolveCmd := "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + pkg
 	if resolveOut, err := c.ShellCommandWithTimeout(ctx, serial, resolveCmd, defaultAppActionTimeout); err == nil {
 		if comp := extractResolvedActivityComponent(resolveOut); comp != "" {
-			startOut, startErr := c.ShellCommandWithTimeout(ctx, serial, "am start -W -n "+comp, defaultAppActionTimeout)
+			startOut, startErr := c.ShellCommandWithTimeout(ctx, serial, "am start -W -n '"+comp+"'", defaultAppActionTimeout)
 			if startErr == nil && !hasAMStartFailure(startOut) {
 				return nil
 			}

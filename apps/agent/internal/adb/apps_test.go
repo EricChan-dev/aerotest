@@ -211,8 +211,16 @@ func TestClient_AppLifecycleActions(t *testing.T) {
 		"priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.example.demo/.MainActivity\n",
 	)
 	srv.SetShellOutput(
-		"am start -W -n com.example.demo/.MainActivity",
+		"am start -W -n 'com.example.demo/.MainActivity'",
 		"Starting: Intent { cmp=com.example.demo/.MainActivity }\nStatus: ok\n",
+	)
+	srv.SetShellOutput(
+		"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.example.inner",
+		"com.example.inner/.HomeActivity$InnerLauncher\n",
+	)
+	srv.SetShellOutput(
+		"am start -W -n 'com.example.inner/.HomeActivity$InnerLauncher'",
+		"Starting: Intent { cmp=com.example.inner/.HomeActivity$InnerLauncher }\nStatus: ok\n",
 	)
 	srv.SetShellOutput(
 		"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.example.monkey",
@@ -230,6 +238,9 @@ func TestClient_AppLifecycleActions(t *testing.T) {
 
 	if err := client.LaunchPackage(context.Background(), "Qin2Pro1911000823", "com.example.demo"); err != nil {
 		t.Fatalf("LaunchPackage(resolve-activity -> am start) error: %v", err)
+	}
+	if err := client.LaunchPackage(context.Background(), "Qin2Pro1911000823", "com.example.inner"); err != nil {
+		t.Fatalf("LaunchPackage(inner-class activity single-quoted) error: %v", err)
 	}
 	if err := client.LaunchPackage(context.Background(), "Qin2Pro1911000823", "com.example.monkey"); err != nil {
 		t.Fatalf("LaunchPackage(monkey fallback) error: %v", err)

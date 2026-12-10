@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -827,6 +828,12 @@ func TestRuntime_M2ControlsAndLiveStreams(t *testing.T) {
 					buf := make([]byte, 64)
 					_, _ = c2.Read(buf)
 				}()
+			case "logcat -v threadtime -T 200 'AeroTest:D' '*:S'":
+				go func() {
+					_, _ = c2.Write([]byte("12-10 22:45:01.000  1000  1000 D AeroTest: quoted_filter_ok\n"))
+					buf := make([]byte, 64)
+					_, _ = c2.Read(buf)
+				}()
 			case "sh":
 				go func() {
 					defer c2.Close()
@@ -934,6 +941,37 @@ func TestRuntime_M2ControlsAndLiveStreams(t *testing.T) {
 	stopStreamEnv, _ := protocol.NewControlEnvelope(protocol.CtrlStreamStop, "r_stop", 1, protocol.StreamStopPayload{StreamID: "raw_logcat_1"})
 	if ack, err := rt.HandleControl(context.Background(), stopStreamEnv); err != nil || !ack.OK {
 		t.Fatalf("CtrlStreamStop failed: ack=%+v err=%v", ack, err)
+	}
+
+	// Verify single-quoted logcat filterSpec tokens and strict rejection of flag/newline/shell injections
+	lcFiltered, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatStart, "r_ls_flt", 1, protocol.LogcatStartPayload{
+		StreamID:   "raw_logcat_filtered",
+		Serial:     "Qin2Pro1911000823",
+		FilterSpec: "AeroTest:D *:S",
+	})
+	if ack, err := rt.HandleControl(context.Background(), lcFiltered); err != nil || !ack.OK {
+		t.Fatalf("CtrlLogcatStart(filtered) failed: ack=%+v err=%v", ack, err)
+	}
+	bridge.mu.Lock()
+	lcFilteredPipe := bridge.realPipes["raw_logcat_filtered"]
+	bridge.mu.Unlock()
+	fltChunk, err := lcFilteredPipe.RecvBinaryFrame(ioCtx)
+	if err != nil || !strings.Contains(string(fltChunk), "quoted_filter_ok") {
+		t.Fatalf("filtered logcat stream recv failed: chunk=%q err=%v", string(fltChunk), err)
+	}
+	stopFltEnv, _ := protocol.NewControlEnvelope(protocol.CtrlStreamStop, "r_stop_flt", 1, protocol.StreamStopPayload{StreamID: "raw_logcat_filtered"})
+	_, _ = rt.HandleControl(context.Background(), stopFltEnv)
+
+	for _, badSpec := range []string{"---:V\nid", "-c:V", ";id", "$(id)"} {
+		badEnv, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatStart, "r_ls_bad", 1, protocol.LogcatStartPayload{
+			StreamID:   "raw_logcat_bad",
+			Serial:     "Qin2Pro1911000823",
+			FilterSpec: badSpec,
+		})
+		ack, err := rt.HandleControl(context.Background(), badEnv)
+		if err == nil || ack.OK {
+			t.Fatalf("expected CtrlLogcatStart to reject bad filterSpec %q, got ack=%+v err=%v", badSpec, ack, err)
+		}
 	}
 
 	// 6. CtrlShellStart interactive round-trip

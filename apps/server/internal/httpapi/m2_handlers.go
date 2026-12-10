@@ -85,24 +85,33 @@ func (s *Server) authorizeDeviceControl(
 		return protocol.DeviceSnapshot{}, nil, false
 	}
 
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		isOwner := principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+	if dev.State == protocol.DeviceStateBusy {
 		isAdmin := strings.EqualFold(strings.TrimSpace(principal.Role), "admin")
+		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
 		if !isOwner && !isAdmin {
-			ownerLabel := strings.TrimSpace(dev.Lease.OwnerName)
-			if ownerLabel == "" {
-				ownerLabel = dev.Lease.OwnerUserID
+			var ownerUserID, ownerName, ownerLabel string
+			if dev.Lease != nil {
+				ownerUserID = dev.Lease.OwnerUserID
+				ownerName = dev.Lease.OwnerName
+				ownerLabel = strings.TrimSpace(ownerName)
+				if ownerLabel == "" {
+					ownerLabel = ownerUserID
+				}
+			}
+			errMsg := fmt.Sprintf("device %s is currently busy", dev.Serial)
+			if ownerLabel != "" {
+				errMsg = fmt.Sprintf("device %s is currently in use by %s", dev.Serial, ownerLabel)
 			}
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":       fmt.Sprintf("device %s is currently in use by %s", dev.Serial, ownerLabel),
+				"error":       errMsg,
 				"code":        "DEVICE_BUSY",
 				"serial":      dev.Serial,
-				"ownerUserId": dev.Lease.OwnerUserID,
-				"ownerName":   dev.Lease.OwnerName,
+				"ownerUserId": ownerUserID,
+				"ownerName":   ownerName,
 			})
 			return protocol.DeviceSnapshot{}, nil, false
 		}
-		if dev.Lease.SessionID != "" {
+		if dev.Lease != nil && dev.Lease.SessionID != "" {
 			s.hub.TouchLease(dev.Lease.SessionID)
 		}
 	}
@@ -468,12 +477,18 @@ func (s *Server) handleClearDeviceLogcat(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeviceLogcatWS(w http.ResponseWriter, r *http.Request) {
-	filterSpec := strings.TrimSpace(r.URL.Query().Get("filterSpec"))
+	rawFilterSpec := r.URL.Query().Get("filterSpec")
+	tokens, err := protocol.ValidateLogcatFilterSpec(rawFilterSpec)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	normalizedSpec := strings.Join(tokens, " ")
 	s.serveDeviceRawStreamWS(w, r, "raw_logcat_", func(streamID, serial string) (protocol.ControlType, any) {
 		return protocol.CtrlLogcatStart, protocol.LogcatStartPayload{
 			StreamID:   streamID,
 			Serial:     serial,
-			FilterSpec: filterSpec,
+			FilterSpec: normalizedSpec,
 		}
 	})
 }
@@ -516,7 +531,11 @@ func (s *Server) serveDeviceRawStreamWS(
 		}
 	}
 
-	rawSess := s.relay.GetOrCreateRawStreamWithActivity(streamID, touchFn)
+	rawSess := s.relay.GetOrCreateRawStreamWithOptions(streamID, relay.RawStreamOptions{
+		Serial:      dev.Serial,
+		OwnerUserID: principal.UserID,
+		OnActivity:  touchFn,
+	})
 
 	ctrlType, startPayload := buildStart(streamID, dev.Serial)
 	ack, sendErr := s.sendDeviceControlCommand(r.Context(), ctrlSender, m2StreamStartTimeout, ctrlType, startPayload)

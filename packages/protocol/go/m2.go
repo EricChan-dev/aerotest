@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -25,7 +26,10 @@ const (
 	UIDumpSourceDumpsysActivity = "dumpsys_activity"
 )
 
-var androidPackageNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`)
+var (
+	androidPackageNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`)
+	logcatFilterTokenPattern  = regexp.MustCompile(`^[a-zA-Z0-9_.*][a-zA-Z0-9_.*-]*:[VDIWEFSvdiwefs*]$`)
+)
 
 // ValidatePackageName enforces a strict Android package identifier format and rejects any shell metacharacters.
 func ValidatePackageName(pkg string) error {
@@ -33,6 +37,34 @@ func ValidatePackageName(pkg string) error {
 		return fmt.Errorf("invalid package name %q", pkg)
 	}
 	return nil
+}
+
+// ValidateLogcatFilterSpec validates an Android logcat filterSpec string, blocking newline command separators,
+// leading '-' option injection, and shell metacharacters, and returns normalized <tag>:<priority> tokens.
+func ValidateLogcatFilterSpec(spec string) ([]string, error) {
+	if strings.ContainsAny(spec, "\r\n") {
+		return nil, fmt.Errorf("invalid logcat filterSpec %q: newline characters are not allowed", spec)
+	}
+	for i := 0; i < len(spec); i++ {
+		ch := spec[i]
+		if ch != ' ' && ch != '\t' && (ch < 0x20 || ch == 0x7f) {
+			return nil, fmt.Errorf("invalid logcat filterSpec %q: control characters are not allowed", spec)
+		}
+	}
+	trimmed := strings.Trim(spec, " \t")
+	if trimmed == "" {
+		return nil, nil
+	}
+	tokens := strings.Fields(trimmed)
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, "-") {
+			return nil, fmt.Errorf("invalid logcat filterSpec %q: option flag %q is not allowed", spec, tok)
+		}
+		if !logcatFilterTokenPattern.MatchString(tok) {
+			return nil, fmt.Errorf("invalid logcat filterSpec token %q in %q", tok, spec)
+		}
+	}
+	return tokens, nil
 }
 
 // NewControlAckData constructs a successful ControlAckPayload carrying JSON-encoded structured data.

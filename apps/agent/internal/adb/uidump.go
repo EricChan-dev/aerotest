@@ -529,8 +529,13 @@ func PopulateNodeLocators(root *protocol.UINode) {
 			if validXMLTagPattern.MatchString(child.ClassName) {
 				tag = child.ClassName
 			}
-			classCounters[tag]++
-			childPath := fmt.Sprintf("%s/%s[%d]", hierPath, tag, classCounters[tag])
+			var childPath string
+			if tag == "*" {
+				childPath = fmt.Sprintf("%s/*[%d]", hierPath, i+1)
+			} else {
+				classCounters[tag]++
+				childPath = fmt.Sprintf("%s/%s[%d]", hierPath, tag, classCounters[tag])
+			}
 			populateWalk(child, fmt.Sprintf("%s.%d", id, i), childPath)
 		}
 	}

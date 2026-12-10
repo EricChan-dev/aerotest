@@ -436,13 +436,67 @@ func TestM2_DistributedAgent_AppsUIHierarchyLogcatShellAndLeaseConflict(t *testi
 		t.Fatalf("expected 400 Bad Request for invalid package name, got %d", resp.StatusCode)
 	}
 
-	// 4. Acquire exclusive session lease as Alice -> verify Bob gets 409 Conflict, while Alice and Admin succeed!
+	wsBase := "ws" + strings.TrimPrefix(ts.URL, "http")
+
+	// Pre-validate logcat filterSpec: reject newline separators, leading '-' option flags, and shell metacharacters with 400 Bad Request
+	for _, badFilter := range []string{"---:V\nid", "-c:V", ";id", "$(id)"} {
+		_, badHTTPResp, badErr := websocket.Dial(
+			ctx,
+			wsBase+"/api/v1/devices/"+serial+"/logcat?filterSpec="+url.QueryEscape(badFilter),
+			&websocket.DialOptions{
+				HTTPHeader: http.Header{"Authorization": []string{"Bearer " + aliceTok}},
+			},
+		)
+		if badErr == nil || badHTTPResp == nil || badHTTPResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 Bad Request for logcat filterSpec %q, got resp=%v err=%v", badFilter, badHTTPResp, badErr)
+		}
+	}
+
+	// Open raw /shell WebSockets for both Bob and Alice while device is IDLE
+	bobIdleShellWS, _, err := websocket.Dial(ctx, wsBase+"/api/v1/devices/"+serial+"/shell", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + bobTok}},
+	})
+	if err != nil {
+		t.Fatalf("dial Bob IDLE /shell WS error: %v", err)
+	}
+	defer bobIdleShellWS.CloseNow()
+	if err := bobIdleShellWS.Write(ctx, websocket.MessageText, []byte("echo bob_idle_ok\n")); err != nil {
+		t.Fatalf("write Bob IDLE /shell error: %v", err)
+	}
+	if _, out, rErr := bobIdleShellWS.Read(ctx); rErr != nil || !strings.Contains(string(out), "bob_idle_ok") {
+		t.Fatalf("unexpected Bob IDLE /shell output: %q err=%v", string(out), rErr)
+	}
+
+	aliceIdleShellWS, _, err := websocket.Dial(ctx, wsBase+"/api/v1/devices/"+serial+"/shell", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + aliceTok}},
+	})
+	if err != nil {
+		t.Fatalf("dial Alice IDLE /shell WS error: %v", err)
+	}
+	defer aliceIdleShellWS.CloseNow()
+
+	// 4. Acquire exclusive session lease as Alice -> verify Bob's IDLE raw stream is evicted, Alice's stays alive, and Bob gets 409 Conflict!
 	sessResp, sessRaw := doJSON(t, httpClient, http.MethodPost, ts.URL+"/api/v1/sessions", aliceTok, map[string]any{
 		"serial":        serial,
 		"qualityPreset": "hd",
 	})
 	if sessResp.StatusCode != http.StatusCreated {
 		t.Fatalf("Alice POST /sessions failed: %d %s", sessResp.StatusCode, sessRaw)
+	}
+
+	evictCtx, evictCancel := context.WithTimeout(ctx, 2*time.Second)
+	_, _, bobEvictErr := bobIdleShellWS.Read(evictCtx)
+	evictCancel()
+	if bobEvictErr == nil {
+		t.Fatal("expected Bob's IDLE /shell raw stream to be closed immediately when Alice acquired the device lease")
+	}
+
+	// Alice's own raw stream (same ownerUserID) must stay alive across her lease acquisition
+	if err := aliceIdleShellWS.Write(ctx, websocket.MessageText, []byte("echo alice_kept_ok\n")); err != nil {
+		t.Fatalf("write Alice kept /shell error: %v", err)
+	}
+	if _, out, rErr := aliceIdleShellWS.Read(ctx); rErr != nil || !strings.Contains(string(out), "alice_kept_ok") {
+		t.Fatalf("expected Alice's own /shell stream to remain active, got %q err=%v", string(out), rErr)
 	}
 
 	// Bob (non-owner member) must receive 409 Conflict across M2 endpoints!
@@ -499,12 +553,13 @@ func TestM2_DistributedAgent_AppsUIHierarchyLogcatShellAndLeaseConflict(t *testi
 	_ = logcatWS.Close(websocket.StatusNormalClosure, "done")
 
 	// 6. Alice connects to interactive Shell WS over distributed wsbridge
-	shellWS, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/devices/"+serial+"/shell", &websocket.DialOptions{
+	shellWS, _, err := websocket.Dial(ctx, wsBase+"/api/v1/devices/"+serial+"/shell", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + aliceTok}},
 	})
 	if err != nil {
 		t.Fatalf("dial /shell WS error: %v", err)
 	}
+	defer shellWS.CloseNow()
 	if err := shellWS.Write(ctx, websocket.MessageText, []byte("echo aerotest_distributed_shell_ok\n")); err != nil {
 		t.Fatalf("write /shell WS error: %v", err)
 	}
@@ -512,7 +567,24 @@ func TestM2_DistributedAgent_AppsUIHierarchyLogcatShellAndLeaseConflict(t *testi
 	if err != nil || !strings.Contains(string(shBytes), "aerotest_distributed_shell_ok") {
 		t.Fatalf("unexpected /shell WS output: %q err=%v", string(shBytes), err)
 	}
-	_ = shellWS.Close(websocket.StatusNormalClosure, "done")
+
+	// 7. Admin takes over the lease -> verify all of Alice's active raw streams are evicted immediately!
+	takeoverResp, takeoverRaw := doJSON(t, httpClient, http.MethodPost, ts.URL+"/api/v1/sessions", adminTok, map[string]any{
+		"serial":        serial,
+		"qualityPreset": "hd",
+		"takeover":      true,
+	})
+	if takeoverResp.StatusCode != http.StatusCreated {
+		t.Fatalf("Admin takeover POST /sessions failed: %d %s", takeoverResp.StatusCode, takeoverRaw)
+	}
+
+	takeoverEvictCtx, takeoverEvictCancel := context.WithTimeout(ctx, 2*time.Second)
+	_, _, aliceEvictErr1 := shellWS.Read(takeoverEvictCtx)
+	_, _, aliceEvictErr2 := aliceIdleShellWS.Read(takeoverEvictCtx)
+	takeoverEvictCancel()
+	if aliceEvictErr1 == nil || aliceEvictErr2 == nil {
+		t.Fatalf("expected Alice's raw /shell streams to be evicted on Admin takeover (err1=%v err2=%v)", aliceEvictErr1, aliceEvictErr2)
+	}
 }
 
 func TestM2_RealHardware_Qin2Pro_AppsUIHierarchyLogcatAndShell(t *testing.T) {

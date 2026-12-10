@@ -221,6 +221,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLeaseEvicted(ev hub.EvictedLease) {
 	s.relay.CloseSession(ev.Session.SessionID)
+	s.relay.EvictDeviceRawStreams(ev.Session.Serial, "")
 	if ev.SendControl == nil {
 		return
 	}
@@ -485,6 +486,9 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	// Evict any existing raw /shell or /logcat streams on this device opened by non-owners before lease acquisition.
+	s.relay.EvictDeviceRawStreams(req.Serial, principal.UserID)
 
 	// Pre-create the RelaySession BEFORE dispatching session.start so the Agent's immediate
 	// OpenSessionStream (/api/v1/agent/stream/{sessionId} or LocalMemoryBridge) binds cleanly.

@@ -169,3 +169,57 @@ func TestM2ControlTypesAndPayloads(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLogcatFilterSpec(t *testing.T) {
+	for _, blank := range []string{"", "   ", "\t  \t"} {
+		got, err := protocol.ValidateLogcatFilterSpec(blank)
+		if err != nil || got != nil {
+			t.Fatalf("ValidateLogcatFilterSpec(%q) = (%v, %v), want (nil, nil)", blank, got, err)
+		}
+	}
+
+	valid := []struct {
+		spec string
+		want []string
+	}{
+		{"*:E", []string{"*:E"}},
+		{"  AeroTest:D   *:S \t", []string{"AeroTest:D", "*:S"}},
+		{"my_tag.v2-core:v Other*:W", []string{"my_tag.v2-core:v", "Other*:W"}},
+		{"Tag:*", []string{"Tag:*"}},
+	}
+	for _, tc := range valid {
+		got, err := protocol.ValidateLogcatFilterSpec(tc.spec)
+		if err != nil {
+			t.Fatalf("ValidateLogcatFilterSpec(%q) unexpected error: %v", tc.spec, err)
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("ValidateLogcatFilterSpec(%q) len = %d, want %d (%v)", tc.spec, len(got), len(tc.want), got)
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("ValidateLogcatFilterSpec(%q)[%d] = %q, want %q", tc.spec, i, got[i], tc.want[i])
+			}
+		}
+	}
+
+	invalid := []string{
+		"---:V\nid",
+		"AeroTest:V\n",
+		"AeroTest:V\rid",
+		"-c:V",
+		"-f:D",
+		"AeroTest:D -c:V",
+		";id",
+		"$(id)",
+		"`id`:V",
+		"'AeroTest:D'",
+		"AeroTest:Z",
+		"AeroTest",
+		":V",
+	}
+	for _, bad := range invalid {
+		if got, err := protocol.ValidateLogcatFilterSpec(bad); err == nil {
+			t.Fatalf("expected ValidateLogcatFilterSpec(%q) to fail, got tokens %v", bad, got)
+		}
+	}
+}

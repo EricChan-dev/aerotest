@@ -26,11 +26,20 @@ func IsRawStreamID(streamID string) bool {
 	return strings.HasPrefix(strings.TrimSpace(streamID), RawStreamPrefix)
 }
 
+// RawStreamOptions carries immutable ownership and activity metadata set at RawStreamSession creation time.
+type RawStreamOptions struct {
+	Serial      string
+	OwnerUserID string
+	OnActivity  func()
+}
+
 // RawStreamSession pairs one Agent StreamPipe and one Browser Viewer StreamPipe 1:1
 // with automatic mutual teardown when either endpoint disconnects.
 type RawStreamSession struct {
-	streamID   string
-	onActivity func()
+	streamID    string
+	serial      string
+	ownerUserID string
+	onActivity  func()
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -45,10 +54,17 @@ type RawStreamSession struct {
 
 // NewRawStreamSession creates a new 1:1 bidirectional RawStreamSession.
 func NewRawStreamSession(streamID string, onActivity func()) *RawStreamSession {
+	return NewRawStreamSessionWithOptions(streamID, RawStreamOptions{OnActivity: onActivity})
+}
+
+// NewRawStreamSessionWithOptions creates a new 1:1 bidirectional RawStreamSession with immutable device/owner metadata.
+func NewRawStreamSessionWithOptions(streamID string, opts RawStreamOptions) *RawStreamSession {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &RawStreamSession{
 		streamID:     strings.TrimSpace(streamID),
-		onActivity:   onActivity,
+		serial:       strings.TrimSpace(opts.Serial),
+		ownerUserID:  strings.TrimSpace(opts.OwnerUserID),
+		onActivity:   opts.OnActivity,
 		ctx:          ctx,
 		cancel:       cancel,
 		agentReadyCh: make(chan struct{}),
@@ -58,6 +74,16 @@ func NewRawStreamSession(streamID string, onActivity func()) *RawStreamSession {
 // StreamID returns the raw stream identifier.
 func (s *RawStreamSession) StreamID() string {
 	return s.streamID
+}
+
+// Serial returns the device serial bound to this raw stream.
+func (s *RawStreamSession) Serial() string {
+	return s.serial
+}
+
+// OwnerUserID returns the authenticated principal user ID that opened this raw stream.
+func (s *RawStreamSession) OwnerUserID() string {
+	return s.ownerUserID
 }
 
 // AttachAgentPipe binds the upstream Agent StreamPipe (used by embedded LocalMemoryBridge).
