@@ -1,0 +1,424 @@
+package deps
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// EmbeddedScrcpyServerSHA256 pins the official Apache-2.0 Genymobile scrcpy-server v2.7 digest.
+const (
+	EmbeddedScrcpyServerVersion = "v2.7"
+	EmbeddedScrcpyServerSHA256  = "a23c5659f36c260f105c022d27bcb3eafffa26070e7baa9eda66d01377a1adba"
+	DefaultMirrorBaseURL        = "https://dl.google.com/android/repository"
+	DefaultDownloadTimeout      = 2 * time.Minute
+
+	maxPlatformToolsZipBytes   = 256 << 20 // 256 MiB safety cap
+	maxExtractedBinarySizeByte = 128 << 20 // 128 MiB per extracted binary safety cap
+)
+
+//go:embed assets/scrcpy-server-v2.7.jar
+var embeddedScrcpyServer []byte
+
+// Config customizes dependency lookup and download behavior.
+type Config struct {
+	HomeDir         string
+	HTTPClient      *http.Client
+	GOOS            string
+	LookPath        func(file string) (string, error)
+	DownloadTimeout time.Duration
+}
+
+// Manager locates and provisions scrcpy-server and adb without touching existing host processes.
+type Manager struct {
+	cfg Config
+	mu  sync.Mutex
+}
+
+// NewManager creates a zero-config dependency manager using standard environment defaults.
+func NewManager() *Manager {
+	return &Manager{}
+}
+
+// NewManagerWithConfig creates a dependency manager with explicit configuration overrides.
+func NewManagerWithConfig(cfg Config) *Manager {
+	return &Manager{cfg: cfg}
+}
+
+// HomeDir resolves the AeroTest runtime directory (`AEROTEST_HOME` or `~/.aerotest`).
+func (m *Manager) HomeDir() (string, error) {
+	if explicit := strings.TrimSpace(m.cfg.HomeDir); explicit != "" {
+		return explicit, nil
+	}
+	if envHome := strings.TrimSpace(os.Getenv("AEROTEST_HOME")); envHome != "" {
+		return envHome, nil
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("deps: resolve user home directory: %w", err)
+	}
+	return filepath.Join(userHome, ".aerotest"), nil
+}
+
+// ResolveScrcpyServer locates scrcpy-server.jar in priority order:
+//  1. AEROTEST_SCRCPY_SERVER_PATH (if set and regular file exists)
+//  2. <homeDir>/plugins/scrcpy-server.jar (hot-update override slot)
+//  3. <homeDir>/cache/scrcpy-server-v2.7.jar (extracted from embedded v2.7 & SHA-256 verified)
+func (m *Manager) ResolveScrcpyServer() (string, error) {
+	if envPath := strings.TrimSpace(os.Getenv("AEROTEST_SCRCPY_SERVER_PATH")); envPath != "" {
+		if isRegularFile(envPath) {
+			return envPath, nil
+		}
+	}
+
+	homeDir, err := m.HomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	pluginPath := filepath.Join(homeDir, "plugins", "scrcpy-server.jar")
+	if isRegularFile(pluginPath) {
+		return pluginPath, nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	cacheDir := filepath.Join(homeDir, "cache")
+	cachePath := filepath.Join(cacheDir, "scrcpy-server-v2.7.jar")
+	if fileMatchesSHA256(cachePath, EmbeddedScrcpyServerSHA256) {
+		return cachePath, nil
+	}
+
+	sum := sha256.Sum256(embeddedScrcpyServer)
+	if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, EmbeddedScrcpyServerSHA256) {
+		return "", fmt.Errorf("deps: embedded scrcpy-server sha256 mismatch: got %s, want %s", got, EmbeddedScrcpyServerSHA256)
+	}
+
+	if err := writeBytesAtomic(cachePath, embeddedScrcpyServer, 0o644); err != nil {
+		return "", fmt.Errorf("deps: extract embedded scrcpy-server: %w", err)
+	}
+	if !fileMatchesSHA256(cachePath, EmbeddedScrcpyServerSHA256) {
+		return "", errors.New("deps: extracted scrcpy-server failed post-write sha256 verification")
+	}
+	return cachePath, nil
+}
+
+// ResolveADB locates or provisions the Android Platform Tools `adb` binary in priority order:
+//  1. AEROTEST_ADB_PATH (if set and regular file exists)
+//  2. <homeDir>/bin/adb (or adb.exe on Windows)
+//  3. exec.LookPath("adb")
+//  4. On-demand download from AEROTEST_MIRROR_BASE_URL (default Google repository)
+func (m *Manager) ResolveADB(ctx context.Context) (string, error) {
+	if envPath := strings.TrimSpace(os.Getenv("AEROTEST_ADB_PATH")); envPath != "" {
+		if isRegularFile(envPath) {
+			return envPath, nil
+		}
+	}
+
+	homeDir, err := m.HomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	goos := m.goos()
+	exeName := "adb"
+	if goos == "windows" {
+		exeName = "adb.exe"
+	}
+
+	binDir := filepath.Join(homeDir, "bin")
+	localBin := filepath.Join(binDir, exeName)
+	if isRegularFile(localBin) {
+		return localBin, nil
+	}
+
+	lookPath := m.cfg.LookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if sysADB, err := lookPath("adb"); err == nil && sysADB != "" && isRegularFile(sysADB) {
+		return sysADB, nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if isRegularFile(localBin) {
+		return localBin, nil
+	}
+
+	if err := m.downloadAndExtractADB(ctx, homeDir, binDir, goos); err != nil {
+		return "", err
+	}
+	if !isRegularFile(localBin) {
+		return "", fmt.Errorf("deps: extracted adb binary missing at %s", localBin)
+	}
+	return localBin, nil
+}
+
+func (m *Manager) goos() string {
+	if explicit := strings.TrimSpace(m.cfg.GOOS); explicit != "" {
+		return explicit
+	}
+	return runtime.GOOS
+}
+
+func (m *Manager) httpClient() *http.Client {
+	if m.cfg.HTTPClient != nil {
+		return m.cfg.HTTPClient
+	}
+	return http.DefaultClient
+}
+
+func (m *Manager) downloadTimeout() time.Duration {
+	if m.cfg.DownloadTimeout > 0 {
+		return m.cfg.DownloadTimeout
+	}
+	return DefaultDownloadTimeout
+}
+
+func (m *Manager) downloadAndExtractADB(ctx context.Context, homeDir, binDir, goos string) error {
+	allowedFiles, err := platformToolsFilesForOS(goos)
+	if err != nil {
+		return err
+	}
+
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AEROTEST_MIRROR_BASE_URL")), "/")
+	if baseURL == "" {
+		baseURL = DefaultMirrorBaseURL
+	}
+	downloadURL := fmt.Sprintf("%s/platform-tools-latest-%s.zip", baseURL, goos)
+
+	dlCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		dlCtx, cancel = context.WithTimeout(ctx, m.downloadTimeout())
+		defer cancel()
+	}
+
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return fmt.Errorf("deps: build platform-tools download request: %w", err)
+	}
+
+	resp, err := m.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("deps: download platform-tools from %s: %w", downloadURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("deps: download platform-tools from %s returned HTTP %d", downloadURL, resp.StatusCode)
+	}
+
+	cacheDir := filepath.Join(homeDir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return fmt.Errorf("deps: create cache directory: %w", err)
+	}
+
+	tmpZip, err := os.CreateTemp(cacheDir, "platform-tools-*.zip.tmp")
+	if err != nil {
+		return fmt.Errorf("deps: create temp zip file: %w", err)
+	}
+	tmpZipPath := tmpZip.Name()
+	defer func() {
+		_ = tmpZip.Close()
+		_ = os.Remove(tmpZipPath)
+	}()
+
+	hasher := sha256.New()
+	limited := io.LimitReader(resp.Body, maxPlatformToolsZipBytes+1)
+	written, err := io.Copy(io.MultiWriter(tmpZip, hasher), limited)
+	if err != nil {
+		return fmt.Errorf("deps: stream platform-tools zip: %w", err)
+	}
+	if written > maxPlatformToolsZipBytes {
+		return fmt.Errorf("deps: platform-tools archive exceeds safety limit (%d bytes)", maxPlatformToolsZipBytes)
+	}
+
+	if expectedSHA := strings.ToLower(strings.TrimSpace(os.Getenv("AEROTEST_ADB_SHA256"))); expectedSHA != "" {
+		actualSHA := hex.EncodeToString(hasher.Sum(nil))
+		if actualSHA != expectedSHA {
+			return fmt.Errorf("deps: platform-tools sha256 mismatch: got %s, want %s", actualSHA, expectedSHA)
+		}
+	}
+
+	zr, err := zip.NewReader(tmpZip, written)
+	if err != nil {
+		return fmt.Errorf("deps: open platform-tools zip archive: %w", err)
+	}
+
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return fmt.Errorf("deps: create bin directory: %w", err)
+	}
+
+	extracted := make(map[string]bool, len(allowedFiles))
+	for _, zf := range zr.File {
+		if zf.FileInfo().IsDir() {
+			continue
+		}
+		normalizedName := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "./")
+		targetBase, ok := allowedFiles[normalizedName]
+		if !ok {
+			continue
+		}
+		// Defensive base-name check prevents any path traversal even if allowlist ever changes.
+		if filepath.Base(targetBase) != targetBase || strings.Contains(targetBase, "..") {
+			return fmt.Errorf("deps: unsafe target filename %q", targetBase)
+		}
+
+		dstPath := filepath.Join(binDir, targetBase)
+		if err := extractZipEntryAtomic(zf, dstPath, 0o755); err != nil {
+			return fmt.Errorf("deps: extract %s: %w", normalizedName, err)
+		}
+		extracted[targetBase] = true
+	}
+
+	for srcEntry, targetBase := range allowedFiles {
+		if !extracted[targetBase] {
+			return fmt.Errorf("deps: required entry %q missing from platform-tools archive", srcEntry)
+		}
+	}
+	return nil
+}
+
+func platformToolsFilesForOS(goos string) (map[string]string, error) {
+	switch goos {
+	case "darwin", "linux":
+		return map[string]string{
+			"platform-tools/adb": "adb",
+		}, nil
+	case "windows":
+		return map[string]string{
+			"platform-tools/adb.exe":          "adb.exe",
+			"platform-tools/AdbWinApi.dll":    "AdbWinApi.dll",
+			"platform-tools/AdbWinUsbApi.dll": "AdbWinUsbApi.dll",
+		}, nil
+	default:
+		return nil, fmt.Errorf("deps: unsupported GOOS %q for automatic platform-tools download", goos)
+	}
+}
+
+func extractZipEntryAtomic(zf *zip.File, dstPath string, perm os.FileMode) error {
+	rc, err := zf.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
+	tmpFile, err := os.CreateTemp(dir, ".extract-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	success := false
+	defer func() {
+		_ = tmpFile.Close()
+		if !success {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	n, err := io.Copy(tmpFile, io.LimitReader(rc, maxExtractedBinarySizeByte+1))
+	if err != nil {
+		return err
+	}
+	if n > maxExtractedBinarySizeByte {
+		return fmt.Errorf("extracted entry %q exceeds max size (%d bytes)", zf.Name, maxExtractedBinarySizeByte)
+	}
+	if err := tmpFile.Sync(); err != nil {
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+func writeBytesAtomic(dstPath string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
+	tmpFile, err := os.CreateTemp(dir, ".atomic-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	success := false
+	defer func() {
+		_ = tmpFile.Close()
+		if !success {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(data); err != nil {
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+func isRegularFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func fileMatchesSHA256(p, expectedHex string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return strings.EqualFold(hex.EncodeToString(h.Sum(nil)), expectedHex)
+}
