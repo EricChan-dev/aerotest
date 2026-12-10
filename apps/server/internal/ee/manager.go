@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -33,15 +34,18 @@ const (
 	// WorkspaceHeaderName switches the active workspace context on authenticated HTTP requests.
 	WorkspaceHeaderName = "X-AeroTest-Workspace"
 
-	ssoConfigSettingPrefix = "ee_sso_config:"
-	watermarkSettingPrefix = "ee_watermark:"
-	maxSSOHTTPBodyBytes    = 256 * 1024
-	maxSettledSessionCache = 4096
+	ssoConfigSettingPrefix     = "ee_sso_config:"
+	watermarkSettingPrefix     = "ee_watermark:"
+	maxSSOHTTPBodyBytes        = 256 * 1024
+	maxSettledSessionCache     = 4096
+	ssoUserIDPrefix            = "usr_sso_"
+	ssoManagedPasswordSentinel = "!sso_managed_account!"
 )
 
 var (
 	ErrInvalidInput       = errors.New("ee: invalid input")
 	ErrForbidden          = errors.New("ee: forbidden")
+	ErrPermissionDenied   = errors.New("ee: permission denied")
 	ErrWorkspaceNotFound  = errors.New("ee: workspace not found")
 	ErrSSODisabled        = errors.New("ee: enterprise SSO is not enabled for this workspace")
 	ErrSSOAuthFailed      = errors.New("ee: SSO token or credential verification failed")
@@ -148,21 +152,103 @@ func MaskSecret(secret string) string {
 	return trimmed[:4] + "****" + trimmed[len(trimmed)-4:]
 }
 
+// ParseTrustedProxies parses IP addresses and CIDR blocks (matching config.TrustedProxies) into canonical netip.Prefix entries.
+func ParseTrustedProxies(entries []string) []netip.Prefix {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]netip.Prefix, 0, len(entries))
+	for _, raw := range entries {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if pfx, err := netip.ParsePrefix(item); err == nil && pfx.IsValid() {
+			addr := pfx.Addr().WithZone("")
+			if addr.Is4In6() && pfx.Bits() >= 96 {
+				unmapped := addr.Unmap()
+				out = append(out, netip.PrefixFrom(unmapped, pfx.Bits()-96).Masked())
+			} else {
+				out = append(out, netip.PrefixFrom(addr, pfx.Bits()).Masked())
+			}
+			continue
+		}
+		if addr, err := netip.ParseAddr(item); err == nil && addr.IsValid() {
+			clean := addr.WithZone("").Unmap()
+			out = append(out, netip.PrefixFrom(clean, clean.BitLen()))
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isSSOManagedUserID(userID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(userID), ssoUserIDPrefix)
+}
+
+func newSSRFSafeDialContext(
+	dialer *net.Dialer,
+	lookupFn func(ctx context.Context, network, host string) ([]netip.Addr, error),
+) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 5 * time.Second}
+	}
+	if lookupFn == nil {
+		lookupFn = net.DefaultResolver.LookupNetIP
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		host = strings.Trim(host, "[]")
+		if parsedIP, parseErr := netip.ParseAddr(host); parseErr == nil {
+			clean := parsedIP.WithZone("").Unmap()
+			if protocol.IsBlockedSSRFAddr(clean) {
+				return nil, fmt.Errorf("ee: target address %s blocked by SSRF policy", clean.String())
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(clean.String(), port))
+		}
+		ips, err := lookupFn(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("ee: no IP addresses resolved for %q", host)
+		}
+		var safeAddr netip.Addr
+		for _, ip := range ips {
+			clean := ip.WithZone("").Unmap()
+			if protocol.IsBlockedSSRFAddr(clean) {
+				return nil, fmt.Errorf("ee: target address %s (%s) blocked by SSRF policy", host, clean.String())
+			}
+			if !safeAddr.IsValid() {
+				safeAddr = clean
+			}
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(safeAddr.String(), port))
+	}
+}
+
 // Config configures the Open Core Enterprise & Cloud Manager.
 type Config struct {
-	Store      store.Store
-	Auth       auth.AuthProvider
-	HTTPClient *http.Client
-	Now        func() time.Time
+	Store          store.Store
+	Auth           auth.AuthProvider
+	HTTPClient     *http.Client
+	TrustedProxies []netip.Prefix
+	Now            func() time.Time
 }
 
 // Manager coordinates multi-tenant workspaces, fine-grained RBAC, OIDC/LDAP SSO,
 // device borrowing approvals, security audit logs, dynamic watermarks, and Cloud AI/device metering.
 type Manager struct {
-	store      store.Store
-	auth       auth.AuthProvider
-	httpClient *http.Client
-	nowFn      func() time.Time
+	store          store.Store
+	auth           auth.AuthProvider
+	httpClient     *http.Client
+	trustedProxies []netip.Prefix
+	nowFn          func() time.Time
 
 	settledMu    sync.Mutex
 	settledOrder []string
@@ -175,8 +261,17 @@ var _ ai.CreditMeter = (*Manager)(nil)
 func NewManager(cfg Config) *Manager {
 	hc := cfg.HTTPClient
 	if hc == nil {
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		transport := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           newSSRFSafeDialContext(dialer, net.DefaultResolver.LookupNetIP),
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 8 * time.Second,
+			IdleConnTimeout:       30 * time.Second,
+		}
 		hc = &http.Client{
-			Timeout: 8 * time.Second,
+			Timeout:   8 * time.Second,
+			Transport: transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 3 {
 					return errors.New("ee: too many SSO HTTP redirects")
@@ -192,12 +287,17 @@ func NewManager(cfg Config) *Manager {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	var proxies []netip.Prefix
+	if len(cfg.TrustedProxies) > 0 {
+		proxies = append([]netip.Prefix(nil), cfg.TrustedProxies...)
+	}
 	return &Manager{
-		store:      cfg.Store,
-		auth:       cfg.Auth,
-		httpClient: hc,
-		nowFn:      nowFn,
-		settledSet: make(map[string]struct{}),
+		store:          cfg.Store,
+		auth:           cfg.Auth,
+		httpClient:     hc,
+		trustedProxies: proxies,
+		nowFn:          nowFn,
+		settledSet:     make(map[string]struct{}),
 	}
 }
 
@@ -218,6 +318,7 @@ func (m *Manager) ResolvePrincipalWorkspace(
 	p auth.Principal,
 	headerWorkspaceID string,
 ) (auth.Principal, error) {
+	isGlobalSysAdmin := IsSystemAdminRole(p.Role) && !isSSOManagedUserID(p.UserID)
 	homeWS := normalizeWS(p.WorkspaceID)
 	p.WorkspaceID = homeWS
 	targetWS := strings.TrimSpace(headerWorkspaceID)
@@ -226,14 +327,16 @@ func (m *Manager) ResolvePrincipalWorkspace(
 	}
 
 	if m.store == nil {
-		if targetWS != homeWS && !IsSystemAdminRole(p.Role) {
-			return auth.Principal{}, ErrForbidden
+		if !isGlobalSysAdmin {
+			if isSSOManagedUserID(p.UserID) || targetWS != protocol.DefaultWorkspaceID || targetWS != homeWS {
+				return auth.Principal{}, ErrForbidden
+			}
 		}
 		p.WorkspaceID = targetWS
 		return p, nil
 	}
 
-	if IsSystemAdminRole(p.Role) {
+	if isGlobalSysAdmin {
 		if targetWS != homeWS {
 			if _, err := m.store.GetWorkspace(ctx, targetWS); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
@@ -254,15 +357,25 @@ func (m *Manager) ResolvePrincipalWorkspace(
 			}
 			return auth.Principal{}, wsErr
 		}
+		resolvedRole := strings.ToLower(strings.TrimSpace(string(mem.Role)))
+		if IsSystemAdminRole(resolvedRole) {
+			resolvedRole = string(protocol.RoleWorkspaceAdmin)
+		}
 		p.WorkspaceID = targetWS
-		p.Role = string(mem.Role)
+		p.Role = resolvedRole
 		return p, nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return auth.Principal{}, err
 	}
 
-	// Not explicitly listed in workspace_members: only allowed when staying within the user's primary workspace.
+	// Non-default workspaces and all SSO-managed users strictly require an active row in workspace_members
+	// so membership revocation takes effect immediately without waiting for JWT expiry.
+	if targetWS != protocol.DefaultWorkspaceID || isSSOManagedUserID(p.UserID) {
+		return auth.Principal{}, ErrForbidden
+	}
+
+	// Local default-workspace accounts without explicit workspace_members rows may access default workspace.
 	if targetWS == homeWS {
 		return p, nil
 	}
@@ -359,7 +472,7 @@ func (m *Manager) ListAccessibleWorkspaces(ctx context.Context, p auth.Principal
 	if m.store == nil {
 		return []store.WorkspaceRecord{}, nil
 	}
-	if IsSystemAdminRole(p.Role) {
+	if IsSystemAdminRole(p.Role) && !isSSOManagedUserID(p.UserID) {
 		return m.store.ListWorkspaces(ctx)
 	}
 
@@ -367,9 +480,11 @@ func (m *Manager) ListAccessibleWorkspaces(ctx context.Context, p auth.Principal
 	out := make([]store.WorkspaceRecord, 0, 2)
 
 	homeWS := normalizeWS(p.WorkspaceID)
-	if ws, err := m.store.GetWorkspace(ctx, homeWS); err == nil {
-		seen[ws.ID] = struct{}{}
-		out = append(out, ws)
+	if homeWS == protocol.DefaultWorkspaceID && !isSSOManagedUserID(p.UserID) {
+		if ws, err := m.store.GetWorkspace(ctx, homeWS); err == nil {
+			seen[ws.ID] = struct{}{}
+			out = append(out, ws)
+		}
 	}
 	memberWS, err := m.store.ListUserWorkspaces(ctx, p.UserID)
 	if err != nil {
@@ -392,15 +507,20 @@ type UpsertMemberRequest struct {
 	Role     protocol.WorkspaceRole `json:"role"`
 }
 
-// UpsertMember adds or updates a member in workspaceID.
+// UpsertMember adds or updates a member in workspaceID, enforcing actorRole RBAC boundaries.
 func (m *Manager) UpsertMember(
 	ctx context.Context,
 	workspaceID string,
+	actorRole string,
 	req UpsertMemberRequest,
 ) (protocol.WorkspaceMember, error) {
 	if m.store == nil {
 		return protocol.WorkspaceMember{}, errors.New("ee: store not configured")
 	}
+	if !IsWorkspaceAdminRole(actorRole) {
+		return protocol.WorkspaceMember{}, ErrPermissionDenied
+	}
+
 	wsID := normalizeWS(workspaceID)
 	if _, err := m.store.GetWorkspace(ctx, wsID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -413,6 +533,9 @@ func (m *Manager) UpsertMember(
 	if !IsValidWorkspaceRole(role) {
 		return protocol.WorkspaceMember{}, fmt.Errorf("%w: invalid workspace role %q", ErrInvalidInput, req.Role)
 	}
+	if role == protocol.RoleSuperAdmin && !IsSystemAdminRole(actorRole) {
+		return protocol.WorkspaceMember{}, ErrPermissionDenied
+	}
 
 	userID := strings.TrimSpace(req.UserID)
 	username := strings.TrimSpace(req.Username)
@@ -422,15 +545,27 @@ func (m *Manager) UpsertMember(
 	if userID == "" && username != "" {
 		if u, err := m.store.GetUserByUsername(ctx, username); err == nil {
 			userID = u.ID
+		} else if ssoUser, ssoErr := m.store.GetUserByUsername(ctx, fmt.Sprintf("sso:%s:%s", wsID, strings.ToLower(username))); ssoErr == nil {
+			userID = ssoUser.ID
 		} else {
 			userID = "usr_" + sanitizeSlug(username)
 		}
 	} else if username == "" && userID != "" {
-		if u, err := m.store.GetUserByID(ctx, userID); err == nil {
-			username = u.Username
+		if existingMem, err := m.store.GetWorkspaceMember(ctx, wsID, userID); err == nil && strings.TrimSpace(existingMem.Username) != "" {
+			username = existingMem.Username
+		} else if u, err := m.store.GetUserByID(ctx, userID); err == nil {
+			username = strings.TrimPrefix(u.Username, fmt.Sprintf("sso:%s:", wsID))
 		} else {
 			username = userID
 		}
+	}
+
+	if existingMem, err := m.store.GetWorkspaceMember(ctx, wsID, userID); err == nil {
+		if IsSystemAdminRole(string(existingMem.Role)) && !IsSystemAdminRole(actorRole) {
+			return protocol.WorkspaceMember{}, ErrPermissionDenied
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return protocol.WorkspaceMember{}, err
 	}
 
 	member := protocol.WorkspaceMember{
@@ -461,12 +596,24 @@ func (m *Manager) ListMembers(ctx context.Context, workspaceID string) ([]protoc
 	return m.store.ListWorkspaceMembers(ctx, wsID)
 }
 
-// RemoveMember deletes userID from workspaceID.
-func (m *Manager) RemoveMember(ctx context.Context, workspaceID, userID string) error {
+// RemoveMember deletes userID from workspaceID, enforcing actorRole RBAC boundaries.
+func (m *Manager) RemoveMember(ctx context.Context, workspaceID, actorRole, userID string) error {
 	if m.store == nil {
 		return errors.New("ee: store not configured")
 	}
-	return m.store.DeleteWorkspaceMember(ctx, normalizeWS(workspaceID), strings.TrimSpace(userID))
+	if !IsWorkspaceAdminRole(actorRole) {
+		return ErrPermissionDenied
+	}
+	wsID := normalizeWS(workspaceID)
+	uid := strings.TrimSpace(userID)
+	existing, err := m.store.GetWorkspaceMember(ctx, wsID, uid)
+	if err != nil {
+		return err
+	}
+	if IsSystemAdminRole(string(existing.Role)) && !IsSystemAdminRole(actorRole) {
+		return ErrPermissionDenied
+	}
+	return m.store.DeleteWorkspaceMember(ctx, wsID, uid)
 }
 
 // --- 2. Enterprise SSO (OIDC & LDAP) ---
@@ -727,39 +874,41 @@ func (m *Manager) AuthenticateSSO(ctx context.Context, req SSOLoginRequest) (str
 		}
 	}
 
-	username := email
-	if username == "" {
-		username = strings.TrimSpace(ident.Username)
+	displayUsername := email
+	if displayUsername == "" {
+		displayUsername = strings.TrimSpace(ident.Username)
 	}
-	if username == "" {
-		username = strings.TrimSpace(ident.Subject)
+	if displayUsername == "" {
+		displayUsername = strings.TrimSpace(ident.Subject)
 	}
-	if username == "" {
+	if displayUsername == "" {
 		return "", auth.Principal{}, fmt.Errorf("%w: verified SSO identity contains no email or username", ErrSSOAuthFailed)
 	}
+	normalizedIdentity := strings.ToLower(strings.TrimSpace(displayUsername))
+	internalUsername := fmt.Sprintf("sso:%s:%s", wsID, normalizedIdentity)
 
-	assignedRole := cfg.DefaultRole
-	if !IsValidWorkspaceRole(assignedRole) {
+	assignedRole := protocol.WorkspaceRole(strings.ToLower(strings.TrimSpace(string(cfg.DefaultRole))))
+	if !IsValidWorkspaceRole(assignedRole) || IsSystemAdminRole(string(assignedRole)) {
 		assignedRole = protocol.RoleViewer
 	}
 
-	user, userErr := m.store.GetUserByUsername(ctx, username)
+	user, userErr := m.store.GetUserByUsername(ctx, internalUsername)
 	if errors.Is(userErr, store.ErrNotFound) {
-		uid, idErr := randomEEID("usr_sso_", 10)
+		uid, idErr := randomEEID(ssoUserIDPrefix, 10)
 		if idErr != nil {
 			return "", auth.Principal{}, idErr
 		}
 		user = store.User{
 			ID:           uid,
 			WorkspaceID:  wsID,
-			Username:     username,
-			PasswordHash: "!sso_managed_account!",
+			Username:     internalUsername,
+			PasswordHash: ssoManagedPasswordSentinel,
 			Role:         string(assignedRole),
 			CreatedAt:    m.nowFn().UnixMilli(),
 		}
 		if createErr := m.store.CreateUser(ctx, user); createErr != nil {
 			if errors.Is(createErr, store.ErrDuplicateUser) {
-				user, userErr = m.store.GetUserByUsername(ctx, username)
+				user, userErr = m.store.GetUserByUsername(ctx, internalUsername)
 				if userErr != nil {
 					return "", auth.Principal{}, userErr
 				}
@@ -771,28 +920,35 @@ func (m *Manager) AuthenticateSSO(ctx context.Context, req SSOLoginRequest) (str
 		return "", auth.Principal{}, userErr
 	}
 
+	if !isSSOManagedUserID(user.ID) || normalizeWS(user.WorkspaceID) != wsID || user.PasswordHash != ssoManagedPasswordSentinel {
+		return "", auth.Principal{}, fmt.Errorf("%w: SSO identity conflicts with non-SSO or cross-workspace account", ErrSSOAuthFailed)
+	}
+
 	effectiveRole := assignedRole
 	if existingMem, memErr := m.store.GetWorkspaceMember(ctx, wsID, user.ID); memErr == nil {
-		effectiveRole = existingMem.Role
-	} else {
+		memRole := protocol.WorkspaceRole(strings.ToLower(strings.TrimSpace(string(existingMem.Role))))
+		if IsSystemAdminRole(string(memRole)) {
+			effectiveRole = protocol.RoleWorkspaceAdmin
+		} else if IsValidWorkspaceRole(memRole) {
+			effectiveRole = memRole
+		}
+	} else if errors.Is(memErr, store.ErrNotFound) {
 		if upErr := m.store.UpsertWorkspaceMember(ctx, protocol.WorkspaceMember{
 			WorkspaceID: wsID,
 			UserID:      user.ID,
-			Username:    user.Username,
+			Username:    displayUsername,
 			Role:        assignedRole,
 			AddedAt:     m.nowFn().UnixMilli(),
 		}); upErr != nil {
 			return "", auth.Principal{}, upErr
 		}
-	}
-
-	if IsSystemAdminRole(user.Role) {
-		effectiveRole = protocol.WorkspaceRole(user.Role)
+	} else {
+		return "", auth.Principal{}, memErr
 	}
 
 	principal := auth.Principal{
 		UserID:      user.ID,
-		Username:    user.Username,
+		Username:    displayUsername,
 		Role:        string(effectiveRole),
 		WorkspaceID: wsID,
 	}
@@ -1356,9 +1512,22 @@ func (m *Manager) CheckDeviceBorrowAllowed(ctx context.Context, p auth.Principal
 
 // --- 4. Security Audit Logs & Dynamic Anti-Leakage Screen Watermark ---
 
+func addrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
+	if !addr.IsValid() || len(prefixes) == 0 {
+		return false
+	}
+	clean := addr.WithZone("").Unmap()
+	for _, pfx := range prefixes {
+		if pfx.Contains(clean) || pfx.Contains(addr.WithZone("")) {
+			return true
+		}
+	}
+	return false
+}
+
 // ExtractClientIP extracts the normalized client IP address from r, honoring X-Forwarded-For / X-Real-IP
-// only when the immediate TCP peer is a local or private intranet reverse proxy.
-func ExtractClientIP(r *http.Request) string {
+// ONLY when the immediate TCP peer explicitly matches one of trustedProxies (never blindly trusting RFC1918 LAN clients).
+func ExtractClientIP(r *http.Request, trustedProxies ...netip.Prefix) string {
 	if r == nil {
 		return ""
 	}
@@ -1367,23 +1536,46 @@ func ExtractClientIP(r *http.Request) string {
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		directHost = strings.Trim(host, "[]")
 	}
-	directIP := net.ParseIP(directHost)
-	trustProxyHeaders := directIP != nil && (directIP.IsLoopback() || directIP.IsPrivate())
+	directAddr, err := netip.ParseAddr(directHost)
+	if err == nil {
+		directAddr = directAddr.WithZone("").Unmap()
+		directHost = directAddr.String()
+	}
 
-	if trustProxyHeaders {
+	if err == nil && addrInPrefixes(directAddr, trustedProxies) {
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			first := strings.TrimSpace(strings.Split(xff, ",")[0])
-			if ip := net.ParseIP(first); ip != nil {
-				return ip.String()
+			parts := strings.Split(xff, ",")
+			var fallback string
+			for i := len(parts) - 1; i >= 0; i-- {
+				hop, hopErr := netip.ParseAddr(strings.TrimSpace(parts[i]))
+				if hopErr != nil {
+					continue
+				}
+				hop = hop.WithZone("").Unmap()
+				fallback = hop.String()
+				if !addrInPrefixes(hop, trustedProxies) {
+					return hop.String()
+				}
+			}
+			if fallback != "" {
+				return fallback
 			}
 		}
 		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-			if ip := net.ParseIP(xri); ip != nil {
-				return ip.String()
+			if ip, xErr := netip.ParseAddr(xri); xErr == nil {
+				return ip.WithZone("").Unmap().String()
 			}
 		}
 	}
 	return directHost
+}
+
+// ExtractClientIP resolves the client IP using the Manager's configured TrustedProxies.
+func (m *Manager) ExtractClientIP(r *http.Request) string {
+	if m == nil {
+		return ExtractClientIP(r)
+	}
+	return ExtractClientIP(r, m.trustedProxies...)
 }
 
 // RecordAudit appends an immutable operational/security AuditLogEntry using Principal from ctx.
@@ -1420,7 +1612,7 @@ func (m *Manager) RecordAuditWithPrincipal(
 		TargetType:  strings.TrimSpace(targetType),
 		TargetID:    strings.TrimSpace(targetID),
 		Detail:      strings.TrimSpace(detail),
-		RemoteIP:    ExtractClientIP(r),
+		RemoteIP:    m.ExtractClientIP(r),
 		CreatedAt:   m.nowFn().UnixMilli(),
 	})
 }
@@ -1608,6 +1800,15 @@ func (m *Manager) SettleSessionUsage(
 		if errors.Is(err, store.ErrNotFound) {
 			return 0, nil
 		}
+		m.settledMu.Lock()
+		delete(m.settledSet, sessionID)
+		for i := len(m.settledOrder) - 1; i >= 0; i-- {
+			if m.settledOrder[i] == sessionID {
+				m.settledOrder = append(m.settledOrder[:i], m.settledOrder[i+1:]...)
+				break
+			}
+		}
+		m.settledMu.Unlock()
 		return 0, err
 	}
 	return elapsedSec, nil

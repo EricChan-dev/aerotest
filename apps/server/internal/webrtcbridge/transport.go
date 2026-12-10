@@ -349,11 +349,7 @@ func (b *WebRTCBridge) HandleOffer(
 	}
 
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		if dc == nil {
-			return
-		}
-		lbl := strings.TrimSpace(dc.Label())
-		if lbl != "" && lbl != ControlChannelLabel {
+		if dc == nil || dc.Label() != ControlChannelLabel {
 			return
 		}
 		ps.bindControlDataChannel(dc)
@@ -412,10 +408,14 @@ func (b *WebRTCBridge) HandleOffer(
 	}
 
 	b.mu.Lock()
-	if b.closed {
+	if ps.ctx.Err() != nil || b.closed {
+		bridgeClosed := b.closed
 		b.mu.Unlock()
 		ps.abortBeforeRegister()
-		return protocol.WebRTCAnswerResponse{}, ErrBridgeClosed
+		if bridgeClosed {
+			return protocol.WebRTCAnswerResponse{}, ErrBridgeClosed
+		}
+		return protocol.WebRTCAnswerResponse{}, errors.New("webrtcbridge: peer connection closed during ICE gathering")
 	}
 	b.nextPeerID++
 	ps.id = b.nextPeerID
@@ -498,6 +498,7 @@ func (b *WebRTCBridge) Close() error {
 	for _, ps := range b.peers {
 		all = append(all, ps)
 	}
+	clear(b.peers)
 	b.mu.Unlock()
 
 	for _, ps := range all {

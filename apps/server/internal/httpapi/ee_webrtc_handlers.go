@@ -64,6 +64,8 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 
 	if method == http.MethodGet || method == http.MethodHead {
 		switch {
+		case strings.HasPrefix(cleanPath, "/api/v1/sessions/") && strings.HasSuffix(cleanPath, "/stream"):
+			return ee.PermDeviceControl
 		case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/shell"):
 			return ee.PermShellAccess
 		case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/webview/cdp"):
@@ -122,6 +124,9 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 		strings.HasPrefix(cleanPath, "/api/v1/sync-groups"),
 		strings.HasPrefix(cleanPath, "/api/v1/ai/"):
 		return ee.PermCaseWrite
+
+	case strings.HasPrefix(cleanPath, "/api/v1/sessions/") && strings.HasSuffix(cleanPath, "/webrtc/offer"):
+		return ee.PermDeviceControl
 
 	default:
 		return ee.PermDeviceControl
@@ -331,7 +336,8 @@ func (s *Server) handleEEUpsertWorkspaceMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if _, ok := s.requireStore(w); !ok {
+	st, ok := s.requireStore(w)
+	if !ok {
 		return
 	}
 	var req ee.UpsertMemberRequest
@@ -339,6 +345,7 @@ func (s *Server) handleEEUpsertWorkspaceMember(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	req.Role = protocol.WorkspaceRole(strings.ToLower(strings.TrimSpace(string(req.Role))))
 	if req.Role == protocol.RoleSuperAdmin && !ee.IsSystemAdminRole(principal.Role) {
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"error": "forbidden: only super_admin/admin may assign super_admin role",
@@ -346,9 +353,23 @@ func (s *Server) handleEEUpsertWorkspaceMember(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
-	member, err := s.ee.UpsertMember(r.Context(), wsID, req)
+	if !ee.IsSystemAdminRole(principal.Role) && strings.TrimSpace(req.UserID) != "" {
+		if existing, err := st.GetWorkspaceMember(r.Context(), wsID, strings.TrimSpace(req.UserID)); err == nil && ee.IsSystemAdminRole(string(existing.Role)) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": "forbidden: only super_admin/admin may modify a super_admin member",
+				"code":  "RBAC_FORBIDDEN",
+			})
+			return
+		}
+	}
+	member, err := s.ee.UpsertMember(r.Context(), wsID, principal.Role, req)
 	if err != nil {
 		switch {
+		case errors.Is(err, ee.ErrPermissionDenied), errors.Is(err, ee.ErrForbidden):
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": "forbidden: insufficient privileges to assign or modify super_admin role",
+				"code":  "RBAC_FORBIDDEN",
+			})
 		case errors.Is(err, ee.ErrInvalidInput):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, ee.ErrWorkspaceNotFound):
@@ -369,15 +390,31 @@ func (s *Server) handleEEDeleteWorkspaceMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if _, ok := s.requireStore(w); !ok {
+	st, ok := s.requireStore(w)
+	if !ok {
 		return
 	}
-	if err := s.ee.RemoveMember(r.Context(), wsID, userID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "workspace member not found")
+	if !ee.IsSystemAdminRole(principal.Role) && userID != "" {
+		if existing, err := st.GetWorkspaceMember(r.Context(), wsID, userID); err == nil && ee.IsSystemAdminRole(string(existing.Role)) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": "forbidden: only super_admin/admin may remove a super_admin member",
+				"code":  "RBAC_FORBIDDEN",
+			})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to remove workspace member")
+	}
+	if err := s.ee.RemoveMember(r.Context(), wsID, principal.Role, userID); err != nil {
+		switch {
+		case errors.Is(err, ee.ErrPermissionDenied), errors.Is(err, ee.ErrForbidden):
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": "forbidden: only super_admin/admin may remove a super_admin member",
+				"code":  "RBAC_FORBIDDEN",
+			})
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "workspace member not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to remove workspace member")
+		}
 		return
 	}
 	s.recordAudit(r, principal, "workspace.member.delete", "workspace_member", userID, "workspaceId="+wsID)
@@ -624,7 +661,13 @@ func (s *Server) handleEEGetWatermark(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load watermark policy")
 		return
 	}
-	if clientIP := ee.ExtractClientIP(r); clientIP != "" {
+	var clientIP string
+	if s.ee != nil {
+		clientIP = s.ee.ExtractClientIP(r)
+	} else {
+		clientIP = ee.ExtractClientIP(r)
+	}
+	if clientIP != "" {
 		w.Header().Set("X-AeroTest-Client-IP", clientIP)
 	}
 	writeJSON(w, http.StatusOK, policy)
@@ -712,6 +755,13 @@ func (s *Server) handleEEUpdateBillingPlan(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleWebRTCOffer(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.requireAuth(w, r)
 	if !ok {
+		return
+	}
+	if !ee.CheckPermission(principal.Role, ee.PermDeviceControl) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "forbidden: device.control permission required for WebRTC control stream",
+			"code":  "RBAC_FORBIDDEN",
+		})
 		return
 	}
 	if s.webrtc == nil {

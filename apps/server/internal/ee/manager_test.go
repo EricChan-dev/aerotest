@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestCheckPermissionAndMultiTenantWorkspaceResolution(t *testing.T) {
 		t.Fatalf("CreateWorkspace(ws_tenant_b) error: %v", err)
 	}
 
-	_, err = mgr.UpsertMember(ctx, wsA.ID, UpsertMemberRequest{
+	_, err = mgr.UpsertMember(ctx, wsA.ID, "admin", UpsertMemberRequest{
 		UserID:   "usr_alice",
 		Username: "alice",
 		Role:     protocol.RoleViewer,
@@ -498,6 +499,201 @@ func TestAuditRecordingAndDynamicWatermarkPolicy(t *testing.T) {
 	}
 	if logs[0].ActorName != "sec_admin" || logs[0].RemoteIP != "192.168.10.88" || logs[0].TargetID != "DEV_001" {
 		t.Fatalf("unexpected audit log entry: %+v", logs[0])
+	}
+}
+
+type failingDeviceSecondsStore struct {
+	store.Store
+	failNext bool
+}
+
+func (f *failingDeviceSecondsStore) AddWorkspaceDeviceSeconds(ctx context.Context, id string, seconds int64) (store.WorkspaceRecord, error) {
+	if f.failNext {
+		f.failNext = false
+		return store.WorkspaceRecord{}, errors.New("sqlite: transient SQLITE_BUSY error")
+	}
+	return f.Store.AddWorkspaceDeviceSeconds(ctx, id, seconds)
+}
+
+func TestPhase3SecurityHardening_RBAC_SSOTakeover_Revocation_TrustedProxy_SSRF_And_SettleRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1750002000, 0)
+	mgr, st, authProv := newTestEEManager(t, func() time.Time { return now })
+
+	// 1. [Critical #1] Block case-insensitive "SUPER_ADMIN" RBAC privilege escalation + cap non-sysadmin membership
+	wsSec, err := mgr.CreateWorkspace(ctx, CreateWorkspaceRequest{
+		ID:   "ws_sec",
+		Name: "Security Workspace",
+		Plan: protocol.WorkspacePlanEnterprise,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorkspace(ws_sec) error: %v", err)
+	}
+
+	// workspace_admin cannot grant "SUPER_ADMIN" (mixed/upper case)
+	if _, err := mgr.UpsertMember(ctx, wsSec.ID, string(protocol.RoleWorkspaceAdmin), UpsertMemberRequest{
+		UserID:   "usr_escalate",
+		Username: "escalator",
+		Role:     protocol.WorkspaceRole("SUPER_ADMIN"),
+	}); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied for workspace_admin granting SUPER_ADMIN, got %v", err)
+	}
+
+	// System admin grants super_admin; workspace_admin cannot demote or delete that super_admin member
+	if _, err := mgr.UpsertMember(ctx, wsSec.ID, "admin", UpsertMemberRequest{
+		UserID:   "usr_sys_peer",
+		Username: "sys_peer",
+		Role:     protocol.RoleSuperAdmin,
+	}); err != nil {
+		t.Fatalf("admin UpsertMember(super_admin) error: %v", err)
+	}
+	if _, err := mgr.UpsertMember(ctx, wsSec.ID, string(protocol.RoleWorkspaceAdmin), UpsertMemberRequest{
+		UserID:   "usr_sys_peer",
+		Username: "sys_peer",
+		Role:     protocol.RoleViewer,
+	}); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied when workspace_admin modifies super_admin member, got %v", err)
+	}
+	if err := mgr.RemoveMember(ctx, wsSec.ID, string(protocol.RoleWorkspaceAdmin), "usr_sys_peer"); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied when workspace_admin deletes super_admin member, got %v", err)
+	}
+
+	// Even if workspace_members has super_admin for a non-system-admin raw principal, ResolvePrincipalWorkspace caps role to workspace_admin
+	capped, err := mgr.ResolvePrincipalWorkspace(ctx, auth.Principal{
+		UserID:      "usr_sys_peer",
+		Username:    "sys_peer",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	}, wsSec.ID)
+	if err != nil {
+		t.Fatalf("ResolvePrincipalWorkspace(capped) error: %v", err)
+	}
+	if capped.Role != string(protocol.RoleWorkspaceAdmin) || CheckPermission(capped.Role, PermSystemAdmin) {
+		t.Fatalf("expected tenant membership role capped to workspace_admin without PermSystemAdmin, got %+v", capped)
+	}
+
+	// 2. [Critical #2] & [Important #3] Block Multi-Tenant SSO takeover of local "admin" + enforce immediate membership revocation
+	localAdmin, err := authProv.SetupAdmin(ctx, "admin", "SuperStrongLocalAdmin#1")
+	if err != nil {
+		t.Fatalf("SetupAdmin(admin) error: %v", err)
+	}
+	if _, err := mgr.UpdateSSOConfig(ctx, wsSec.ID, SSOConfigUpdateRequest{
+		Enabled:        true,
+		Protocol:       protocol.SSOProtocolLDAP,
+		IssuerURL:      "ldap://idp.tenant-b.example",
+		ClientID:       "tenant-b-ldap",
+		ClientSecret:   "tenant-b-secret-9876",
+		AllowedDomains: nil,
+		DefaultRole:    protocol.RoleDeveloper,
+	}); err != nil {
+		t.Fatalf("UpdateSSOConfig(ws_sec) error: %v", err)
+	}
+	mac := hmac.New(sha256.New, []byte("tenant-b-secret-9876"))
+	_, _ = mac.Write([]byte("admin"))
+	ssoTok, ssoAdminClaimP, err := mgr.AuthenticateSSO(ctx, SSOLoginRequest{
+		WorkspaceID: wsSec.ID,
+		Username:    "admin",
+		Assertion:   hex.EncodeToString(mac.Sum(nil)),
+	})
+	if err != nil || ssoTok == "" {
+		t.Fatalf("AuthenticateSSO(username=admin in ws_sec) error: %v", err)
+	}
+	if ssoAdminClaimP.UserID == localAdmin.UserID || !strings.HasPrefix(ssoAdminClaimP.UserID, "usr_sso_") {
+		t.Fatalf("SSO asserted 'admin' hijacked local admin or lacked usr_sso_ prefix: local=%+v sso=%+v", localAdmin, ssoAdminClaimP)
+	}
+	if ssoAdminClaimP.Username != "admin" || ssoAdminClaimP.Role != string(protocol.RoleDeveloper) || ssoAdminClaimP.WorkspaceID != wsSec.ID {
+		t.Fatalf("unexpected SSO principal for Tenant B 'admin': %+v", ssoAdminClaimP)
+	}
+	persistedSSOUser, err := st.GetUserByID(ctx, ssoAdminClaimP.UserID)
+	if err != nil {
+		t.Fatalf("GetUserByID(%s) error: %v", ssoAdminClaimP.UserID, err)
+	}
+	if persistedSSOUser.Username != "sso:ws_sec:admin" || persistedSSOUser.WorkspaceID != wsSec.ID || persistedSSOUser.PasswordHash != "!sso_managed_account!" {
+		t.Fatalf("unexpected persisted SSO user record: %+v", persistedSSOUser)
+	}
+	// Tenant B SSO user asserting "admin" CANNOT access Tenant A ("default")!
+	if _, err := mgr.ResolvePrincipalWorkspace(ctx, ssoAdminClaimP, protocol.DefaultWorkspaceID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden when Tenant B SSO 'admin' accesses default workspace, got %v", err)
+	}
+	// Removing SSO user's membership immediately revokes access even when targetWS == homeWS!
+	if err := mgr.RemoveMember(ctx, wsSec.ID, "admin", ssoAdminClaimP.UserID); err != nil {
+		t.Fatalf("RemoveMember(sso user) error: %v", err)
+	}
+	if _, err := mgr.ResolvePrincipalWorkspace(ctx, ssoAdminClaimP, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected immediate ErrForbidden after SSO membership deletion (empty header), got %v", err)
+	}
+	if _, err := mgr.ResolvePrincipalWorkspace(ctx, ssoAdminClaimP, wsSec.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected immediate ErrForbidden after SSO membership deletion (explicit header), got %v", err)
+	}
+	accessible, err := mgr.ListAccessibleWorkspaces(ctx, ssoAdminClaimP)
+	if err != nil || len(accessible) != 0 {
+		t.Fatalf("expected 0 accessible workspaces after SSO revocation, got %+v, err=%v", accessible, err)
+	}
+
+	// 3. [Important #4] Harden ExtractClientIP against LAN X-Forwarded-For spoofing
+	lanSpoofReq := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil)
+	lanSpoofReq.RemoteAddr = "192.168.1.50:51234"
+	lanSpoofReq.Header.Set("X-Forwarded-For", "8.8.8.8")
+	lanSpoofReq.Header.Set("X-Real-IP", "1.1.1.1")
+	if got := mgr.ExtractClientIP(lanSpoofReq); got != "192.168.1.50" {
+		t.Fatalf("ExtractClientIP(untrusted LAN peer with spoofed XFF) = %q, want 192.168.1.50", got)
+	}
+	mgr.RecordAuditWithPrincipal(ctx, localAdmin, lanSpoofReq, "lan.spoof.test", "device", "DEV_LAN", "spoof-check")
+	spoofLogs, err := mgr.ListAuditLogs(ctx, protocol.DefaultWorkspaceID, "lan.spoof.test", 5)
+	if err != nil || len(spoofLogs) != 1 || spoofLogs[0].RemoteIP != "192.168.1.50" {
+		t.Fatalf("expected true LAN IP 192.168.1.50 in audit_logs, got %+v, err=%v", spoofLogs, err)
+	}
+
+	trustedMgr := NewManager(Config{
+		Store:          st,
+		Auth:           authProv,
+		TrustedProxies: ParseTrustedProxies([]string{"10.10.0.1", "172.16.0.0/12"}),
+	})
+	proxyReq := httptest.NewRequest(http.MethodGet, "/api/v1/ee/watermark", nil)
+	proxyReq.RemoteAddr = "10.10.0.1:44321"
+	proxyReq.Header.Set("X-Forwarded-For", "8.8.8.8, 192.168.1.50")
+	if got := trustedMgr.ExtractClientIP(proxyReq); got != "192.168.1.50" {
+		t.Fatalf("trustedMgr.ExtractClientIP(trusted proxy) = %q, want 192.168.1.50", got)
+	}
+
+	// 4. [Important #5] DNS Rebinding SSRF DialContext guard on outbound SSO HTTP client
+	dialGuard := newSSRFSafeDialContext(nil, func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		switch host {
+		case "rebind-v4.evil.test":
+			return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+		case "rebind-v6map.evil.test":
+			return []netip.Addr{netip.MustParseAddr("::ffff:169.254.169.254")}, nil
+		case "rebind-ll6.evil.test":
+			return []netip.Addr{netip.MustParseAddr("fe80::1")}, nil
+		default:
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+	})
+	for _, blockedHost := range []string{
+		"rebind-v4.evil.test:80",
+		"rebind-v6map.evil.test:80",
+		"rebind-ll6.evil.test:80",
+		"169.254.169.254:80",
+	} {
+		if conn, dErr := dialGuard(ctx, "tcp", blockedHost); dErr == nil {
+			_ = conn.Close()
+			t.Fatalf("expected SSRF DialContext to block %s", blockedHost)
+		}
+	}
+
+	// 5. [Important #7] SettleSessionUsage transient DB error rolls back settledSet so retry succeeds
+	flakyStore := &failingDeviceSecondsStore{Store: st, failNext: true}
+	retryMgr := NewManager(Config{
+		Store: flakyStore,
+		Auth:  authProv,
+		Now:   func() time.Time { return now },
+	})
+	if _, err := retryMgr.SettleSessionUsage(ctx, "ses_retry_1", wsSec.ID, 1_000, 46_000); err == nil {
+		t.Fatalf("expected transient DB failure on 1st SettleSessionUsage call")
+	}
+	settledSec, err := retryMgr.SettleSessionUsage(ctx, "ses_retry_1", wsSec.ID, 1_000, 46_000)
+	if err != nil || settledSec != 45 {
+		t.Fatalf("expected SettleSessionUsage retry to succeed with 45s, got sec=%d err=%v", settledSec, err)
 	}
 }
 

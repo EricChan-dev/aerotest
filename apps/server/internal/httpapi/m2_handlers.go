@@ -58,11 +58,38 @@ func (s *Server) registerM2Routes() {
 	s.apiMux.HandleFunc("GET /api/v1/devices/{serial}/shell", s.handleDeviceShellWS)
 }
 
-// authorizeDeviceControl verifies that serial exists in principal's workspace, is online, and is either IDLE
-// or BUSY under a lease owned by principal (or principal holds role "admin").
+func (s *Server) checkDeviceBorrowAllowedHTTP(
+	w http.ResponseWriter,
+	ctx context.Context,
+	principal auth.Principal,
+	serial string,
+) bool {
+	if s.ee == nil {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := s.ee.CheckDeviceBorrowAllowed(ctx, principal, serial); err != nil {
+		if errors.Is(err, ee.ErrApprovalRequired) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":  "device borrowing approval required before controlling this device",
+				"code":   "APPROVAL_REQUIRED",
+				"serial": strings.TrimSpace(serial),
+			})
+			return false
+		}
+		writeError(w, http.StatusInternalServerError, "failed to check device borrowing approval")
+		return false
+	}
+	return true
+}
+
+// authorizeDeviceControl verifies that serial exists in principal's workspace, passes borrow-approval policy,
+// is online, and is either IDLE or BUSY under a lease owned by principal (or principal holds workspace/system admin role).
 func (s *Server) authorizeDeviceControl(
 	w http.ResponseWriter,
-	_ *http.Request,
+	r *http.Request,
 	principal auth.Principal,
 	serial string,
 ) (protocol.DeviceSnapshot, hub.ControlSender, bool) {
@@ -75,6 +102,14 @@ func (s *Server) authorizeDeviceControl(
 	dev, exists := s.hub.GetDevice(principal.WorkspaceID, serial)
 	if !exists {
 		writeError(w, http.StatusNotFound, "device not found")
+		return protocol.DeviceSnapshot{}, nil, false
+	}
+
+	reqCtx := context.Background()
+	if r != nil {
+		reqCtx = r.Context()
+	}
+	if !s.checkDeviceBorrowAllowedHTTP(w, reqCtx, principal, dev.Serial) {
 		return protocol.DeviceSnapshot{}, nil, false
 	}
 

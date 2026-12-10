@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -716,5 +717,451 @@ func TestHTTPAPI_EnterpriseMultiTenantRBAC_SSO_Approvals_Audit_Billing_And_WebRT
 	resp, _ = doReq(viewerTok, "ws_bank", http.MethodGet, "/api/v1/devices", nil)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 after viewer_chen was removed from ws_bank, got %d", resp.StatusCode)
+	}
+}
+
+func TestHTTPAPI_Phase3SecurityHardening_Regressions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	st, err := store.OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite() error: %v", err)
+	}
+	defer st.Close()
+
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store:      st,
+		Mode:       auth.ModeServer,
+		JWTSecret:  "phase3-hardening-jwt-secret-0123456789",
+		AgentToken: "agt_phase3_hardening_token",
+		BcryptCost: 4,
+	})
+	if err != nil {
+		t.Fatalf("NewDefaultProvider() error: %v", err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatalf("NewHub() error: %v", err)
+	}
+	rMgr := relay.NewManager(relay.ManagerConfig{OnActivity: h.TouchLease})
+	defer rMgr.Close()
+
+	wBridge := webrtcbridge.NewBridge(webrtcbridge.Config{
+		DisableEnvICE:  true,
+		GatherTimeout:  3 * time.Second,
+		ConnectTimeout: 8 * time.Second,
+		OnActivity:     h.TouchLease,
+	})
+	defer wBridge.Close()
+
+	srv, err := httpapi.NewServer(httpapi.Config{
+		Version: "0.3.1",
+		Auth:    authProv,
+		Hub:     h,
+		Relay:   rMgr,
+		Store:   st,
+		WebRTC:  wBridge,
+	})
+	if err != nil {
+		t.Fatalf("NewServer() error: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	doReq := func(token, workspaceHdr, method, urlPath string, body any) (*http.Response, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			raw, mErr := json.Marshal(body)
+			if mErr != nil {
+				t.Fatalf("json.Marshal() error: %v", mErr)
+			}
+			rdr = bytes.NewReader(raw)
+		}
+		req, rErr := http.NewRequestWithContext(ctx, method, ts.URL+urlPath, rdr)
+		if rErr != nil {
+			t.Fatalf("NewRequest(%s %s) error: %v", method, urlPath, rErr)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if workspaceHdr != "" {
+			req.Header.Set(ee.WorkspaceHeaderName, workspaceHdr)
+		}
+		resp, dErr := ts.Client().Do(req)
+		if dErr != nil {
+			t.Fatalf("HTTP %s %s error: %v", method, urlPath, dErr)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, b
+	}
+
+	// Bootstrap local global "admin" user in "default" workspace via /api/v1/auth/setup
+	resp, body := doReq("", "", http.MethodPost, "/api/v1/auth/setup", map[string]any{
+		"username": "admin",
+		"password": "LocalAdminPassword#2026",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/auth/setup status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var setupOut struct {
+		Token string         `json:"token"`
+		User  auth.Principal `json:"user"`
+	}
+	if err := json.Unmarshal(body, &setupOut); err != nil || setupOut.Token == "" {
+		t.Fatalf("decode setup response: %v", err)
+	}
+	localAdminTok := setupOut.Token
+	localAdminID := setupOut.User.UserID
+
+	// Seed local workspace_admin, qa_engineer, and a global super_admin user
+	nowMs := time.Now().UnixMilli()
+	for _, u := range []store.User{
+		{ID: "usr_ws_mgr", WorkspaceID: protocol.DefaultWorkspaceID, Username: "ws_mgr", PasswordHash: "x", Role: "member", CreatedAt: nowMs},
+		{ID: "usr_qa_sec", WorkspaceID: protocol.DefaultWorkspaceID, Username: "qa_sec", PasswordHash: "x", Role: "member", CreatedAt: nowMs},
+		{ID: "usr_super_ peer", WorkspaceID: protocol.DefaultWorkspaceID, Username: "super_peer", PasswordHash: "x", Role: string(protocol.RoleSuperAdmin), CreatedAt: nowMs},
+	} {
+		u.ID = strings.ReplaceAll(u.ID, " ", "")
+		if err := st.CreateUser(ctx, u); err != nil {
+			t.Fatalf("CreateUser(%s) error: %v", u.Username, err)
+		}
+	}
+	wsMgrTok, _ := authProv.IssueToken(auth.Principal{UserID: "usr_ws_mgr", Username: "ws_mgr", Role: "member", WorkspaceID: protocol.DefaultWorkspaceID})
+	qaSecTok, _ := authProv.IssueToken(auth.Principal{UserID: "usr_qa_sec", Username: "qa_sec", Role: "member", WorkspaceID: protocol.DefaultWorkspaceID})
+	superPeerTok, _ := authProv.IssueToken(auth.Principal{UserID: "usr_super_peer", Username: "super_peer", Role: string(protocol.RoleSuperAdmin), WorkspaceID: protocol.DefaultWorkspaceID})
+
+	// Create Tenant A (ws_sec_a) and Tenant B (ws_sec_b)
+	for _, wsID := range []string{"ws_sec_a", "ws_sec_b"} {
+		resp, body = doReq(localAdminTok, "", http.MethodPost, "/api/v1/ee/workspaces", map[string]any{
+			"id":   wsID,
+			"name": "Tenant " + wsID,
+			"plan": protocol.WorkspacePlanEnterprise,
+		})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create workspace %s status=%d body=%s", wsID, resp.StatusCode, string(body))
+		}
+	}
+
+	// Bind ws_mgr -> workspace_admin, qa_sec -> qa_engineer, and usr_super_peer -> super_admin in ws_sec_a
+	for _, m := range []map[string]any{
+		{"userId": "usr_ws_mgr", "username": "ws_mgr", "role": protocol.RoleWorkspaceAdmin},
+		{"userId": "usr_qa_sec", "username": "qa_sec", "role": protocol.RoleQAEngineer},
+		{"userId": "usr_super_peer", "username": "super_peer", "role": protocol.RoleSuperAdmin},
+	} {
+		resp, body = doReq(localAdminTok, "", http.MethodPost, "/api/v1/ee/workspaces/ws_sec_a/members", m)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("seed member %v status=%d body=%s", m, resp.StatusCode, string(body))
+		}
+	}
+
+	// =========================================================================
+	// Regression #1: Block "SUPER_ADMIN" Case-Insensitive RBAC Privilege Escalation
+	// =========================================================================
+	for _, badRole := range []string{"SUPER_ADMIN", "Super_Admin", "  SUPER_ADMIN  "} {
+		resp, body = doReq(wsMgrTok, "", http.MethodPost, "/api/v1/ee/workspaces/ws_sec_a/members", map[string]any{
+			"userId":   "usr_ws_mgr",
+			"username": "ws_mgr",
+			"role":     badRole,
+		})
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden when workspace_admin grants %q, got status=%d body=%s", badRole, resp.StatusCode, string(body))
+		}
+	}
+	// workspace_admin also CANNOT demote or delete an existing super_admin member!
+	resp, body = doReq(wsMgrTok, "", http.MethodPost, "/api/v1/ee/workspaces/ws_sec_a/members", map[string]any{
+		"userId":   "usr_super_peer",
+		"username": "super_peer",
+		"role":     "viewer",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when workspace_admin modifies super_admin member, got %d body=%s", resp.StatusCode, string(body))
+	}
+	resp, body = doReq(wsMgrTok, "", http.MethodDelete, "/api/v1/ee/workspaces/ws_sec_a/members/usr_super_peer", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when workspace_admin deletes super_admin member, got %d body=%s", resp.StatusCode, string(body))
+	}
+
+	// =========================================================================
+	// Regression #2 & #3: Block Multi-Tenant SSO Takeover of Local "admin" + Immediate Revocation
+	// =========================================================================
+	resp, body = doReq(localAdminTok, "ws_sec_b", http.MethodPut, "/api/v1/ee/sso/config", map[string]any{
+		"enabled":        true,
+		"protocol":       "ldap",
+		"issuerUrl":      "ldap://directory.tenant-b.local",
+		"clientId":       "tenant-b-portal",
+		"clientSecret":   "tenant-b-hmac-secret-2026",
+		"allowedDomains": []string{},
+		"defaultRole":    protocol.RoleDeveloper,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT ws_sec_b SSO config status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	mac := hmac.New(sha256.New, []byte("tenant-b-hmac-secret-2026"))
+	_, _ = mac.Write([]byte("admin"))
+	resp, body = doReq("", "", http.MethodPost, "/api/v1/ee/sso/login", map[string]any{
+		"workspaceId": "ws_sec_b",
+		"username":    "admin",
+		"assertion":   hex.EncodeToString(mac.Sum(nil)),
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/ee/sso/login (username=admin in ws_sec_b) status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ssoAdminLogin struct {
+		Token string         `json:"token"`
+		User  auth.Principal `json:"user"`
+	}
+	if err := json.Unmarshal(body, &ssoAdminLogin); err != nil {
+		t.Fatalf("decode sso login: %v", err)
+	}
+	if ssoAdminLogin.User.UserID == localAdminID || !strings.HasPrefix(ssoAdminLogin.User.UserID, "usr_sso_") {
+		t.Fatalf("Tenant B SSO asserting 'admin' bound to local admin! localID=%s ssoUser=%+v", localAdminID, ssoAdminLogin.User)
+	}
+	if ssoAdminLogin.User.Role != string(protocol.RoleDeveloper) || ssoAdminLogin.User.Username != "admin" {
+		t.Fatalf("unexpected Tenant B SSO user role/username: %+v", ssoAdminLogin.User)
+	}
+
+	// Tenant B SSO "admin" CANNOT access Tenant A ("default" or "ws_sec_a") or system-admin endpoints!
+	resp, _ = doReq(ssoAdminLogin.Token, protocol.DefaultWorkspaceID, http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when Tenant B SSO 'admin' accesses default workspace, got %d", resp.StatusCode)
+	}
+	resp, _ = doReq(ssoAdminLogin.Token, "ws_sec_a", http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when Tenant B SSO 'admin' accesses ws_sec_a, got %d", resp.StatusCode)
+	}
+	resp, _ = doReq(ssoAdminLogin.Token, "", http.MethodPost, "/api/v1/ee/workspaces", map[string]any{
+		"id": "ws_pwned", "name": "Pwned",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when Tenant B SSO 'admin' attempts workspace creation, got %d", resp.StatusCode)
+	}
+
+	// Before revocation, Tenant B SSO user can read ws_sec_b devices
+	resp, _ = doReq(ssoAdminLogin.Token, "", http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for active Tenant B SSO member in ws_sec_b, got %d", resp.StatusCode)
+	}
+
+	// Revoke Tenant B SSO user via DELETE /api/v1/ee/workspaces/ws_sec_b/members/{userId}
+	resp, body = doReq(localAdminTok, "", http.MethodDelete, "/api/v1/ee/workspaces/ws_sec_b/members/"+ssoAdminLogin.User.UserID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE SSO member status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Subsequent requests with that SSO JWT immediately receive 403 Forbidden (both implicit homeWS and explicit header)!
+	resp, body = doReq(ssoAdminLogin.Token, "", http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected immediate 403 after SSO member deletion (no header), got status=%d body=%s", resp.StatusCode, string(body))
+	}
+	resp, body = doReq(ssoAdminLogin.Token, "ws_sec_b", http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected immediate 403 after SSO member deletion (explicit header), got status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// =========================================================================
+	// Regression #6: Enforce CheckDeviceBorrowAllowed on Direct IDLE Device Control Endpoints
+	// =========================================================================
+	agentCtrlFn := func(cCtx context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+		switch env.Type {
+		case protocol.CtrlSessionStart:
+			pl, _ := protocol.DecodeControlPayload[protocol.SessionStartPayload](env)
+			_, sSide := relay.NewMemoryStreamPipePair(pl.SessionID, 32)
+			rMgr.GetOrCreateSession(pl.SessionID).AttachAgentPipe(sSide)
+			return protocol.ControlAckPayload{OK: true}, nil
+		case protocol.CtrlIOSConfigureWDA:
+			raw, _ := json.Marshal(protocol.IOSWDAStatus{Serial: "SEC_IOS_1", WDAURL: "http://198.51.100.10:8100", Reachable: true})
+			return protocol.ControlAckPayload{OK: true, Data: raw}, nil
+		default:
+			return protocol.ControlAckPayload{OK: true}, nil
+		}
+	}
+	if _, err := h.RegisterAgent(ctx, protocol.AgentInfo{
+		ID: "ag_sec_a", WorkspaceID: "ws_sec_a", Name: "Sec Lab", Embedded: true,
+	}, []protocol.DeviceSnapshot{
+		{Serial: "SEC_DEV_1", WorkspaceID: "ws_sec_a", Brand: "Google", Model: "Pixel 9 Pro", Width: 1080, Height: 2400, Battery: 90},
+		{Serial: "SEC_DEV_2", WorkspaceID: "ws_sec_a", Brand: "Samsung", Model: "S24", Width: 1080, Height: 2400, Battery: 85},
+		{Serial: "SEC_IOS_1", WorkspaceID: "ws_sec_a", Platform: protocol.PlatformIOS, Brand: "Apple", Model: "iPhone 16", Width: 1179, Height: 2556, Battery: 99},
+	}, agentCtrlFn); err != nil {
+		t.Fatalf("RegisterAgent(ag_sec_a) error: %v", err)
+	}
+
+	// Verify super_admin role satisfies IsSystemAdminRole on non-loopback iOS WDA URL in ModeServer
+	resp, body = doReq(superPeerTok, "ws_sec_a", http.MethodPost, "/api/v1/devices/SEC_IOS_1/ios/wda", map[string]any{
+		"wdaUrl": "http://198.51.100.10:8100",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected super_admin to pass IsSystemAdminRole on iOS WDA config, got status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Create a test case in ws_sec_a before enabling borrow approval
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/test-cases", map[string]any{
+		"id":   "tc_sec_idle_bypass",
+		"name": "Borrow Bypass Check",
+		"steps": []map[string]any{
+			{"name": "wait", "type": "waitMs", "durationMs": 50},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create test case status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Enable mandatory borrow approval on ws_sec_a
+	resp, body = doReq(wsMgrTok, "ws_sec_a", http.MethodPut, "/api/v1/ee/approvals/policy", map[string]any{
+		"requireBorrowApproval": true,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enable requireBorrowApproval status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Read-only GET /api/v1/devices MUST remain allowed so unapproved user can see devices to request approval!
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodGet, "/api/v1/devices", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "SEC_DEV_1") {
+		t.Fatalf("expected unapproved user GET /api/v1/devices 200 OK, got status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	assertApprovalRequired := func(label string, resp *http.Response, body []byte) {
+		t.Helper()
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "APPROVAL_REQUIRED") {
+			t.Fatalf("%s: expected 403 APPROVAL_REQUIRED, got status=%d body=%s", label, resp.StatusCode, string(body))
+		}
+	}
+
+	// 1) POST /apps/install on IDLE device -> 403 APPROVAL_REQUIRED
+	var apkBuf bytes.Buffer
+	mw := multipart.NewWriter(&apkBuf)
+	fw, _ := mw.CreateFormFile("file", "unapproved.apk")
+	_, _ = fw.Write([]byte("PK\x03\x04dummy"))
+	_ = mw.Close()
+	installReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/v1/devices/SEC_DEV_1/apps/install", &apkBuf)
+	installReq.Header.Set("Content-Type", mw.FormDataContentType())
+	installReq.Header.Set("Authorization", "Bearer "+qaSecTok)
+	installReq.Header.Set(ee.WorkspaceHeaderName, "ws_sec_a")
+	installResp, err := ts.Client().Do(installReq)
+	if err != nil {
+		t.Fatalf("POST /apps/install error: %v", err)
+	}
+	installBody, _ := io.ReadAll(installResp.Body)
+	_ = installResp.Body.Close()
+	assertApprovalRequired("POST /apps/install", installResp, installBody)
+
+	// 2) POST /apps/{pkg}/launch, /stop, DELETE /apps/{pkg} -> 403 APPROVAL_REQUIRED
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/devices/SEC_DEV_1/apps/com.sec.app/launch", nil)
+	assertApprovalRequired("POST /apps/launch", resp, body)
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/devices/SEC_DEV_1/apps/com.sec.app/stop", nil)
+	assertApprovalRequired("POST /apps/stop", resp, body)
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodDelete, "/api/v1/devices/SEC_DEV_1/apps/com.sec.app", nil)
+	assertApprovalRequired("DELETE /apps/{pkg}", resp, body)
+
+	// 3) GET /shell WebSocket -> 403 Forbidden
+	wsBase := "ws" + strings.TrimPrefix(ts.URL, "http")
+	_, shellResp, shellErr := websocket.Dial(ctx, wsBase+"/api/v1/devices/SEC_DEV_1/shell", &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization":        []string{"Bearer " + qaSecTok},
+			ee.WorkspaceHeaderName: []string{"ws_sec_a"},
+		},
+	})
+	if shellErr == nil || shellResp == nil || shellResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on unapproved IDLE /shell WS, got resp=%v err=%v", shellResp, shellErr)
+	}
+
+	// 4) POST /webviews/eval & GET /webview/cdp WebSocket -> 403 APPROVAL_REQUIRED
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/devices/SEC_DEV_1/webviews/eval", map[string]any{
+		"socketName": "chrome_devtools_remote",
+		"targetId":   "page_1",
+		"expression": "document.cookie",
+	})
+	assertApprovalRequired("POST /webviews/eval", resp, body)
+
+	_, cdpResp, cdpErr := websocket.Dial(ctx, wsBase+"/api/v1/devices/SEC_DEV_1/webview/cdp?socket=chrome_devtools_remote&targetId=page_1", &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization":        []string{"Bearer " + qaSecTok},
+			ee.WorkspaceHeaderName: []string{"ws_sec_a"},
+		},
+	})
+	if cdpErr == nil || cdpResp == nil || cdpResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on unapproved IDLE /webview/cdp WS, got resp=%v err=%v", cdpResp, cdpErr)
+	}
+
+	// 5) POST /test-cases/{id}/run -> 403 APPROVAL_REQUIRED
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/test-cases/tc_sec_idle_bypass/run", map[string]any{
+		"serials": []string{"SEC_DEV_1"},
+	})
+	assertApprovalRequired("POST /test-cases/{id}/run", resp, body)
+
+	// 6) POST /sync-groups -> 403 APPROVAL_REQUIRED
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/sync-groups", map[string]any{
+		"masterSerial":    "SEC_DEV_1",
+		"followerSerials": []string{"SEC_DEV_2"},
+	})
+	assertApprovalRequired("POST /sync-groups", resp, body)
+
+	// =========================================================================
+	// Regression #7: Demoted Viewer Cannot Stream or Offer WebRTC Touch Control
+	// =========================================================================
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/ee/approvals", map[string]any{
+		"serial":          "SEC_DEV_1",
+		"durationMinutes": 30,
+		"reason":          "Regression test session",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("submit approval status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ap protocol.DeviceApproval
+	_ = json.Unmarshal(body, &ap)
+	resp, body = doReq(wsMgrTok, "ws_sec_a", http.MethodPost, "/api/v1/ee/approvals/"+ap.ID+"/review", map[string]any{
+		"status": "APPROVED",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve request status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/sessions", map[string]any{
+		"serial":        "SEC_DEV_1",
+		"qualityPreset": "hd",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("acquire session status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var acquired struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(body, &acquired)
+
+	// Demote qa_sec to read-only viewer in ws_sec_a while qa_sec still owns acquired.SessionID
+	resp, body = doReq(wsMgrTok, "", http.MethodPost, "/api/v1/ee/workspaces/ws_sec_a/members", map[string]any{
+		"userId":   "usr_qa_sec",
+		"username": "qa_sec",
+		"role":     protocol.RoleViewer,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("demote qa_sec to viewer status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Demoted viewer CANNOT open /api/v1/sessions/{id}/stream WebSocket or POST /webrtc/offer!
+	_, streamResp, streamErr := websocket.Dial(ctx, wsBase+"/api/v1/sessions/"+acquired.SessionID+"/stream", &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization":        []string{"Bearer " + qaSecTok},
+			ee.WorkspaceHeaderName: []string{"ws_sec_a"},
+		},
+	})
+	if streamErr == nil || streamResp == nil || streamResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when demoted viewer opens /sessions/{id}/stream, got resp=%v err=%v", streamResp, streamErr)
+	}
+
+	resp, body = doReq(qaSecTok, "ws_sec_a", http.MethodPost, "/api/v1/sessions/"+acquired.SessionID+"/webrtc/offer", map[string]any{
+		"sdp":  "v=0\r\n",
+		"type": "offer",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when demoted viewer calls /webrtc/offer, got status=%d body=%s", resp.StatusCode, string(body))
 	}
 }

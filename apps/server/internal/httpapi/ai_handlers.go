@@ -165,6 +165,11 @@ func (s *Server) handleAIDiagnoseLogs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) writeAIServiceError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ee.ErrApprovalRequired):
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": err.Error(),
+			"code":  "APPROVAL_REQUIRED",
+		})
 	case errors.Is(err, ai.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, hub.ErrDeviceNotFound):

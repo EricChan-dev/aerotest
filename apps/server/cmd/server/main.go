@@ -108,14 +108,15 @@ func runWithContextAndLogs(
 	}
 
 	apiServer, err := httpapi.NewServer(httpapi.Config{
-		Version:     httpapi.DefaultVersion,
-		Auth:        authProv,
-		Hub:         h,
-		Relay:       relayMgr,
-		Store:       st,
-		HomeDir:     homeDir,
-		LogProvider: logProvider,
-		Logger:      logger,
+		Version:        httpapi.DefaultVersion,
+		Auth:           authProv,
+		Hub:            h,
+		Relay:          relayMgr,
+		Store:          st,
+		HomeDir:        homeDir,
+		TrustedProxies: cfg.TrustedProxies,
+		LogProvider:    logProvider,
+		Logger:         logger,
 	})
 	if err != nil {
 		return err

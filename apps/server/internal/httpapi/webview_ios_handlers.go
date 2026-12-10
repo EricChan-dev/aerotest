@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 	"github.com/coder/websocket"
@@ -266,7 +267,7 @@ func (s *Server) handleConfigureDeviceIOSWDA(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusBadRequest, "invalid wdaUrl: "+err.Error())
 			return
 		}
-		if !isLoopback && s.auth.Mode() == auth.ModeServer && !strings.EqualFold(strings.TrimSpace(principal.Role), "admin") {
+		if !isLoopback && s.auth.Mode() == auth.ModeServer && !ee.IsSystemAdminRole(principal.Role) {
 			writeError(w, http.StatusForbidden, "forbidden: administrator role required for non-loopback wdaUrl in server mode")
 			return
 		}
@@ -331,7 +332,7 @@ func (s *Server) handleEnsureDeviceIOSDDI(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "invalid downloadUrl: "+err.Error())
 			return
 		}
-		if s.auth.Mode() == auth.ModeServer && !strings.EqualFold(strings.TrimSpace(principal.Role), "admin") {
+		if s.auth.Mode() == auth.ModeServer && !ee.IsSystemAdminRole(principal.Role) {
 			writeError(w, http.StatusForbidden, "forbidden: administrator role required for custom DDI downloadUrl in server mode")
 			return
 		}

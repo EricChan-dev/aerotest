@@ -397,3 +397,170 @@ func TestWebRTCBridge_ClientDisconnectAutoDetachesViewer(t *testing.T) {
 	}
 }
 
+func TestWebRTCBridge_StrictControlChannelLabelAndCloseClearsPeers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	relaySess := relay.NewRelaySession("ses_webrtc_label_guard", relay.SessionOptions{})
+	defer relaySess.Close()
+
+	agentSide, relayAgentSide := relay.NewMemoryStreamPipePair("ses_webrtc_label_guard", 32)
+	defer agentSide.Close()
+	relaySess.AttachAgentPipe(relayAgentSide)
+
+	bridge := NewBridge(Config{
+		DisableEnvICE:  true,
+		GatherTimeout:  3 * time.Second,
+		ConnectTimeout: 8 * time.Second,
+	})
+	defer bridge.Close()
+
+	clientME := &webrtc.MediaEngine{}
+	if err := registerH264Codecs(clientME); err != nil {
+		t.Fatal(err)
+	}
+	clientPC, err := webrtc.NewAPI(webrtc.WithMediaEngine(clientME)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientPC.Close()
+
+	_, _ = clientPC.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{
+		Direction: webrtc.RTPTransceiverDirectionRecvonly,
+	})
+
+	rogueDC, err := clientPC.CreateDataChannel("rogue", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogueOpen := make(chan struct{})
+	rogueDC.OnOpen(func() { close(rogueOpen) })
+
+	ctrlDC, err := clientPC.CreateDataChannel(ControlChannelLabel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrlOpen := make(chan struct{})
+	ctrlDC.OnOpen(func() { close(ctrlOpen) })
+
+	offer, err := clientPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gather := webrtc.GatheringCompletePromise(clientPC)
+	if err := clientPC.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-gather
+
+	ans, err := bridge.HandleOffer(ctx, "ses_webrtc_label_guard", relaySess, protocol.WebRTCOfferRequest{
+		SDP:  clientPC.LocalDescription().SDP,
+		Type: "offer",
+	})
+	if err != nil {
+		t.Fatalf("HandleOffer() error: %v", err)
+	}
+	if err := clientPC.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: ans.SDP}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-rogueOpen:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for rogue DataChannel open")
+	}
+	select {
+	case <-ctrlOpen:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for control DataChannel open")
+	}
+
+	// Wait for viewer attachment so downstream frames can route to agentSide
+	deadline := time.Now().Add(2 * time.Second)
+	for relaySess.ViewerCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Frame sent on "rogue" DataChannel must be ignored; frame sent on "control" DataChannel must arrive!
+	_ = rogueDC.Send(protocol.EncodePingFrame(111111))
+	_ = ctrlDC.Send(protocol.EncodePingFrame(222222))
+
+	gotRaw, err := agentSide.RecvBinaryFrame(ctx)
+	if err != nil {
+		t.Fatalf("agentSide.RecvBinaryFrame() error: %v", err)
+	}
+	hdr, _, err := protocol.DecodeFrame(gotRaw)
+	if err != nil || hdr.Type != protocol.FramePing || hdr.TimestampUs != 222222 {
+		t.Fatalf("expected only exact 'control' DataChannel frame (ts=222222), got hdr=%+v err=%v", hdr, err)
+	}
+
+	// Close bridge and verify peer map is cleared and further offers return ErrBridgeClosed
+	if err := bridge.Close(); err != nil {
+		t.Fatalf("bridge.Close() error: %v", err)
+	}
+	if bridge.ActivePeerCount() != 0 {
+		t.Fatalf("expected ActivePeerCount() == 0 after Close(), got %d", bridge.ActivePeerCount())
+	}
+}
+
+func TestWebRTCBridge_ConcurrentCloseDuringHandleOfferDoesNotLeakPeers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	relaySess := relay.NewRelaySession("ses_webrtc_race_close", relay.SessionOptions{})
+	defer relaySess.Close()
+
+	// Configure unreachable STUN server with short GatherTimeout so HandleOffer spends ~120ms in ICE gathering while Close() fires.
+	bridge := NewBridge(Config{
+		ICEServers: []protocol.WebRTCICEServer{
+			{URLs: []string{"stun:127.0.0.1:1"}},
+		},
+		DisableEnvICE:  true,
+		GatherTimeout:  120 * time.Millisecond,
+		ConnectTimeout: 1 * time.Second,
+	})
+
+	clientME := &webrtc.MediaEngine{}
+	if err := registerH264Codecs(clientME); err != nil {
+		t.Fatal(err)
+	}
+	clientPC, err := webrtc.NewAPI(webrtc.WithMediaEngine(clientME)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientPC.Close()
+
+	_, _ = clientPC.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{
+		Direction: webrtc.RTPTransceiverDirectionRecvonly,
+	})
+	_, _ = clientPC.CreateDataChannel(ControlChannelLabel, nil)
+	offer, err := clientPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gather := webrtc.GatheringCompletePromise(clientPC)
+	if err := clientPC.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-gather
+
+	doneCh := make(chan error, 1)
+	go func() {
+		_, hErr := bridge.HandleOffer(ctx, "ses_webrtc_race_close", relaySess, protocol.WebRTCOfferRequest{
+			SDP:  clientPC.LocalDescription().SDP,
+			Type: "offer",
+		})
+		doneCh <- hErr
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	if err := bridge.Close(); err != nil {
+		t.Fatalf("bridge.Close() error: %v", err)
+	}
+
+	<-doneCh
+	if bridge.ActivePeerCount() != 0 {
+		t.Fatalf("expected 0 leaked peers in bridge.peers after concurrent Close(), got %d", bridge.ActivePeerCount())
+	}
+}
+

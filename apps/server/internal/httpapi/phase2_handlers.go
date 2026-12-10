@@ -95,6 +95,14 @@ func (c *hubDeviceController) resolveAuthorizedDevice(
 	if !exists {
 		return protocol.DeviceSnapshot{}, nil, hub.ErrDeviceNotFound
 	}
+	if p, hasP := auth.PrincipalFromContext(ctx); hasP && c.server.ee != nil {
+		if strings.TrimSpace(p.WorkspaceID) == "" {
+			p.WorkspaceID = workspaceID
+		}
+		if err := c.server.ee.CheckDeviceBorrowAllowed(ctx, p, dev.Serial); err != nil {
+			return protocol.DeviceSnapshot{}, nil, err
+		}
+	}
 	if dev.State == protocol.DeviceStateOffline {
 		return protocol.DeviceSnapshot{}, nil, hub.ErrDeviceOffline
 	}
@@ -604,6 +612,11 @@ func (s *Server) handleRunTestCase(w http.ResponseWriter, r *http.Request) {
 	runs, err := s.runner.StartRunInWorkspace(ctx, principal.WorkspaceID, caseID, serials)
 	if err != nil {
 		switch {
+		case errors.Is(err, ee.ErrApprovalRequired):
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": err.Error(),
+				"code":  "APPROVAL_REQUIRED",
+			})
 		case errors.Is(err, store.ErrNotFound), errors.Is(err, hub.ErrDeviceNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, hub.ErrDeviceOffline):
@@ -699,6 +712,18 @@ func (s *Server) handleCreateSyncGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if master := strings.TrimSpace(req.MasterSerial); master != "" {
+		if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, master) {
+			return
+		}
+	}
+	for _, follower := range req.FollowerSerials {
+		if f := strings.TrimSpace(follower); f != "" {
+			if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, f) {
+				return
+			}
+		}
+	}
 	grp, err := s.syncGroups.Create(
 		principal.WorkspaceID,
 		principal.UserID,
@@ -743,11 +768,29 @@ func (s *Server) handleDispatchSyncGroup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if grp, exists := s.syncGroups.Get(principal.WorkspaceID, groupID); exists {
+		if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, grp.MasterSerial) {
+			return
+		}
+		for _, follower := range grp.FollowerSerials {
+			if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, follower) {
+				return
+			}
+		}
+	}
+
 	ctx := auth.ContextWithPrincipal(r.Context(), principal)
 	outcomes, err := s.syncGroups.Dispatch(ctx, principal.WorkspaceID, groupID, req)
 	if err != nil {
 		if errors.Is(err, automation.ErrSyncGroupNotFound) {
 			writeError(w, http.StatusNotFound, "sync group not found")
+			return
+		}
+		if errors.Is(err, ee.ErrApprovalRequired) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": err.Error(),
+				"code":  "APPROVAL_REQUIRED",
+			})
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

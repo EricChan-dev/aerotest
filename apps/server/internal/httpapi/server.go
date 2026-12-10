@@ -50,6 +50,7 @@ type Config struct {
 	Relay           *relay.Manager
 	Store           store.Store
 	HomeDir         string
+	TrustedProxies  []string
 	Runner          *automation.Runner
 	SyncGroups      *automation.SyncGroupManager
 	Updater         *updater.Manager
@@ -173,8 +174,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if s.ee == nil {
 		s.ee = ee.NewManager(ee.Config{
-			Store: st,
-			Auth:  cfg.Auth,
+			Store:          st,
+			Auth:           cfg.Auth,
+			TrustedProxies: ee.ParseTrustedProxies(cfg.TrustedProxies),
 		})
 	}
 	if s.ai == nil {
@@ -515,6 +517,9 @@ func (s *Server) handleUpdateDeviceAlias(w http.ResponseWriter, r *http.Request)
 	serial := strings.TrimSpace(r.PathValue("serial"))
 	if serial == "" {
 		writeError(w, http.StatusBadRequest, "device serial is required")
+		return
+	}
+	if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, serial) {
 		return
 	}
 
@@ -883,6 +888,13 @@ func (p *viewerTrackingPipe) RecvBinaryFrame(ctx context.Context) ([]byte, error
 func (s *Server) handleViewerStreamWS(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.authenticateViewerWS(w, r)
 	if !ok {
+		return
+	}
+	if !ee.CheckPermission(principal.Role, ee.PermDeviceControl) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "forbidden: device.control permission required for interactive stream",
+			"code":  "RBAC_FORBIDDEN",
+		})
 		return
 	}
 
