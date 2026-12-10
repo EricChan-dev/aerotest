@@ -1,0 +1,86 @@
+package protocol
+
+// DefaultWorkspaceID 是开源社区版单工作区默认标识；企业版通过 AuthProvider 注入多租户 WorkspaceID。
+const DefaultWorkspaceID = "default"
+
+type DeviceState string
+
+const (
+	DeviceStateOffline DeviceState = "OFFLINE"
+	DeviceStateIdle    DeviceState = "IDLE"
+	DeviceStateBusy    DeviceState = "BUSY"
+)
+
+type LeaseInfo struct {
+	SessionID    string `json:"sessionId"`
+	LeaseID      string `json:"leaseId"`
+	OwnerUserID  string `json:"ownerUserId"`
+	OwnerName    string `json:"ownerName"`
+	AcquiredAt   int64  `json:"acquiredAt"`
+	LastActiveAt int64  `json:"lastActiveAt"`
+}
+
+type DeviceSnapshot struct {
+	Serial         string      `json:"serial"`
+	WorkspaceID    string      `json:"workspaceId"`
+	AgentID        string      `json:"agentId"`
+	Alias          string      `json:"alias"`
+	Brand          string      `json:"brand"`
+	Model          string      `json:"model"`
+	AndroidVersion string      `json:"androidVersion"`
+	SDKInt         int         `json:"sdkInt"`
+	ABI            string      `json:"abi"`
+	Width          int         `json:"width"`
+	Height         int         `json:"height"`
+	Battery        int         `json:"battery"`
+	State          DeviceState `json:"state"`
+	Lease          *LeaseInfo  `json:"lease,omitempty"`
+	LastOnlineAt   int64       `json:"lastOnlineAt"`
+}
+
+type AgentInfo struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	OS          string `json:"os"`
+	Arch        string `json:"arch"`
+	Version     string `json:"version"`
+	Embedded    bool   `json:"embedded"`
+	LastSeenAt  int64  `json:"lastSeenAt"`
+}
+
+type QualityPresetName string
+
+const (
+	QualityFluent   QualityPresetName = "fluent"
+	QualityHD       QualityPresetName = "hd"
+	QualityOriginal QualityPresetName = "original"
+)
+
+type QualityConfig struct {
+	MaxSize uint16 `json:"maxSize"`
+	BitRate uint32 `json:"bitRate"`
+	MaxFPS  uint16 `json:"maxFps"`
+}
+
+func ResolveQualityPreset(preset QualityPresetName) QualityConfig {
+	switch preset {
+	case QualityFluent:
+		return QualityConfig{MaxSize: 544, BitRate: 1_500_000, MaxFPS: 30}
+	case QualityOriginal:
+		return QualityConfig{MaxSize: 1088, BitRate: 6_000_000, MaxFPS: 60}
+	case QualityHD:
+		fallthrough
+	default:
+		return QualityConfig{MaxSize: 720, BitRate: 3_000_000, MaxFPS: 60}
+	}
+}
+
+// AlignMacroblock16 将分辨率向下对齐至 16 的整数倍（下限 128），避免展锐等硬件 H.264 编码器报宏块尺寸异常。
+func AlignMacroblock16(size uint16) uint16 {
+	if size < 128 {
+		return 128
+	}
+	return size &^ 15
+}
