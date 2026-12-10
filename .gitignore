@@ -1,0 +1,28 @@
+# Binaries & Build Outputs
+bin/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Node / Frontend
+node_modules/
+.pnpm-store/
+apps/web/dist/
+packages/protocol/ts/dist/
+
+# Runtime Data & Local Cache
+.aerotest/
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
