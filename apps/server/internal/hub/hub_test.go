@@ -454,3 +454,139 @@ func TestHub_WatchdogExpiresAbandonedLeasesOnly(t *testing.T) {
 		t.Fatalf("expected DEV-ACTIVE to remain BUSY, got %+v", snapActive)
 	}
 }
+
+func TestHub_WatchdogExpiresDetachedViewerWithinGraceWithoutRefreshingLastActive(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st := newTestStore(t)
+	evictedCh := make(chan EvictedLease, 4)
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	h, err := NewHub(ctx, Config{
+		Store: st,
+		Now:   nowFn,
+		OnLeaseEvicted: func(ev EvictedLease) {
+			evictedCh <- ev
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	if _, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{sampleDevice("DEV-DETACH")}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	sess, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      "DEV-DETACH",
+		OwnerUserID: "u1",
+		OwnerName:   "DetachTester",
+	})
+	if err != nil {
+		t.Fatalf("AcquireLease: %v", err)
+	}
+
+	advance(100 * time.Millisecond)
+	h.SetViewerAttached(sess.SessionID, true)
+	afterAttach, ok := h.GetSession(sess.SessionID)
+	if !ok || !afterAttach.HadViewer || !afterAttach.ViewerAttached || afterAttach.ViewerDetachedAt != 0 {
+		t.Fatalf("unexpected session state after attach: %+v", afterAttach)
+	}
+	activeAtAttach := afterAttach.LastActiveAt
+
+	// Detach 500ms later: MUST NOT refresh LastActiveAt, and MUST record ViewerDetachedAt
+	advance(500 * time.Millisecond)
+	h.SetViewerAttached(sess.SessionID, false)
+	afterDetach, ok := h.GetSession(sess.SessionID)
+	if !ok || !afterDetach.HadViewer || afterDetach.ViewerAttached || afterDetach.ViewerDetachedAt == 0 {
+		t.Fatalf("unexpected session state after detach: %+v", afterDetach)
+	}
+	if afterDetach.LastActiveAt != activeAtAttach {
+		t.Fatalf("SetViewerAttached(false) must not refresh LastActiveAt: got %d, want %d", afterDetach.LastActiveAt, activeAtAttach)
+	}
+
+	// Advance 3s (= checkInterval grace, well below maxIdle=12s) and sweep -> lease must expire immediately!
+	advance(3 * time.Second)
+	h.sweepExpiredLeases(3*time.Second, 12*time.Second)
+
+	select {
+	case ev := <-evictedCh:
+		if ev.Session.SessionID != sess.SessionID || ev.Reason != "watchdog_viewer_detached" {
+			t.Fatalf("unexpected eviction: %+v", ev)
+		}
+	default:
+		t.Fatal("expected detached viewer lease to expire after graceMillis without waiting for 12s maxIdle")
+	}
+}
+
+func TestHub_ConcurrentClearAliasAndBatteryUpsertNeverResurrectsClearedAlias(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+
+	h, err := NewHub(ctx, Config{Store: st})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+
+	initDev := sampleDevice("Qin2Pro1911000823")
+	initDev.Alias = "待清除别名"
+	if _, err := h.RegisterAgent(ctx, sampleAgent("agent-mac-1"), []protocol.DeviceSnapshot{initDev}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	// Race repeated battery UpsertDevice (Alias="") against clearing & setting UpdateDeviceAlias
+	for round := 0; round < 25; round++ {
+		if _, err := h.UpdateDeviceAlias(ctx, protocol.DefaultWorkspaceID, "Qin2Pro1911000823", "测试备注"); err != nil {
+			t.Fatalf("set alias round %d: %v", round, err)
+		}
+
+		var wg sync.WaitGroup
+		gate := make(chan struct{})
+		wg.Add(2)
+		go func(r int) {
+			defer wg.Done()
+			<-gate
+			bat := sampleDevice("Qin2Pro1911000823")
+			bat.Alias = ""
+			bat.Battery = 50 + (r % 40)
+			_, _ = h.UpsertDevice(ctx, "agent-mac-1", bat)
+		}(round)
+		go func() {
+			defer wg.Done()
+			<-gate
+			_, _ = h.UpdateDeviceAlias(ctx, protocol.DefaultWorkspaceID, "Qin2Pro1911000823", "")
+		}()
+		close(gate)
+		wg.Wait()
+
+		// Perform one more post-clear battery upsert to verify cleared alias stays empty
+		postBat := sampleDevice("Qin2Pro1911000823")
+		postBat.Alias = ""
+		postBat.Battery = 99
+		if _, err := h.UpsertDevice(ctx, "agent-mac-1", postBat); err != nil {
+			t.Fatalf("post-clear UpsertDevice: %v", err)
+		}
+
+		memSnap, ok := h.GetDevice(protocol.DefaultWorkspaceID, "Qin2Pro1911000823")
+		if !ok || memSnap.Alias != "" {
+			t.Fatalf("round %d: cleared alias resurrected in memory: %q", round, memSnap.Alias)
+		}
+		persisted, err := st.ListDevices(ctx, protocol.DefaultWorkspaceID)
+		if err != nil || len(persisted) != 1 || persisted[0].Alias != "" {
+			t.Fatalf("round %d: cleared alias resurrected in SQLite: %+v err=%v", round, persisted, err)
+		}
+	}
+}

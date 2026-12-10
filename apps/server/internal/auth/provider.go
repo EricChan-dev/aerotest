@@ -30,9 +30,10 @@ const (
 	ModeLocal  Mode = "local"
 	ModeServer Mode = "server"
 
-	SessionCookieName  = "aerotest_session"
-	DefaultSessionTTL  = 24 * time.Hour
-	DefaultWSTicketTTL = 30 * time.Second
+	SessionCookieName       = "aerotest_session"
+	DefaultSessionTTL       = 24 * time.Hour
+	DefaultWSTicketTTL      = 30 * time.Second
+	MaxOutstandingWSTickets = 4096
 
 	settingJWTSecret  = "auth.jwt_secret"
 	settingAgentToken = "auth.agent_token"
@@ -106,6 +107,7 @@ type Config struct {
 	TrustedProxies []string
 	SessionTTL     time.Duration
 	WSTicketTTL    time.Duration
+	MaxWSTickets   int
 	BcryptCost     int
 	Now            func() time.Time
 }
@@ -113,6 +115,7 @@ type Config struct {
 type wsTicketEntry struct {
 	principal Principal
 	expiresAt time.Time
+	seq       uint64
 }
 
 // DefaultProvider implements dual-mode authentication (anti-proxy-bypass loopback vs password/JWT + AgentToken).
@@ -125,12 +128,14 @@ type DefaultProvider struct {
 	trustedNets    []*net.IPNet
 	sessionTTL     time.Duration
 	ticketTTL      time.Duration
+	maxTickets     int
 	bcryptCost     int
 	nowFn          func() time.Time
 
-	setupMu  sync.Mutex
-	ticketMu sync.Mutex
-	tickets  map[string]wsTicketEntry
+	setupMu   sync.Mutex
+	ticketMu  sync.Mutex
+	ticketSeq uint64
+	tickets   map[string]wsTicketEntry
 }
 
 var _ AuthProvider = (*DefaultProvider)(nil)
@@ -164,6 +169,10 @@ func NewDefaultProvider(ctx context.Context, cfg Config) (*DefaultProvider, erro
 	if ticketTTL <= 0 {
 		ticketTTL = DefaultWSTicketTTL
 	}
+	maxTickets := cfg.MaxWSTickets
+	if maxTickets <= 0 {
+		maxTickets = MaxOutstandingWSTickets
+	}
 	bcryptCost := cfg.BcryptCost
 	if bcryptCost <= 0 {
 		bcryptCost = bcrypt.DefaultCost
@@ -196,6 +205,7 @@ func NewDefaultProvider(ctx context.Context, cfg Config) (*DefaultProvider, erro
 		trustedNets:    parseTrustedProxyNets(cfg.TrustedProxies),
 		sessionTTL:     sessionTTL,
 		ticketTTL:      ticketTTL,
+		maxTickets:     maxTickets,
 		bcryptCost:     bcryptCost,
 		nowFn:          nowFn,
 		tickets:        make(map[string]wsTicketEntry),
@@ -507,9 +517,31 @@ func (p *DefaultProvider) IssueWSTicket(principal Principal) (string, error) {
 			delete(p.tickets, k)
 		}
 	}
+	for len(p.tickets) >= p.maxTickets {
+		var (
+			oldestKey string
+			oldestExp time.Time
+			oldestSeq uint64
+			first     = true
+		)
+		for k, v := range p.tickets {
+			if first || v.expiresAt.Before(oldestExp) || (v.expiresAt.Equal(oldestExp) && v.seq < oldestSeq) {
+				oldestKey = k
+				oldestExp = v.expiresAt
+				oldestSeq = v.seq
+				first = false
+			}
+		}
+		if first {
+			break
+		}
+		delete(p.tickets, oldestKey)
+	}
+	p.ticketSeq++
 	p.tickets[ticket] = wsTicketEntry{
 		principal: principal,
 		expiresAt: now.Add(p.ticketTTL),
+		seq:       p.ticketSeq,
 	}
 	p.ticketMu.Unlock()
 
@@ -577,7 +609,7 @@ func buildSessionCookieWithNets(r *http.Request, token string, maxAge int, trust
 //  1. Mode is ModeLocal
 //  2. TCP r.RemoteAddr IP is loopback (127.0.0.1 / ::1)
 //  3. r.Host (and Origin header if present) host is localhost, 127.0.0.1, or ::1
-//  4. NO X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-*, or Forwarded headers exist
+//  4. NO X-Real-IP, X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-*, or Forwarded headers exist
 func (p *DefaultProvider) isDirectLoopbackRequest(r *http.Request) bool {
 	if p.mode != ModeLocal || r == nil {
 		return false
@@ -590,7 +622,7 @@ func (p *DefaultProvider) isDirectLoopbackRequest(r *http.Request) bool {
 
 	for hdrName := range r.Header {
 		lower := strings.ToLower(hdrName)
-		if lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") {
+		if lower == "forwarded" || lower == "x-real-ip" || strings.HasPrefix(lower, "x-forwarded-") {
 			return false
 		}
 	}

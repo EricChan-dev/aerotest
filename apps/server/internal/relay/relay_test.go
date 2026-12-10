@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -228,6 +229,208 @@ func TestRelaySession_SlowConsumerDrainsStalePFramesOnNewKeyframe(t *testing.T) 
 
 	if stalePAfterMeta > 1 {
 		t.Fatalf("expected queued stale P-frames to be drained on FRESH_KF2, but viewer received %d stale P-frames", stalePAfterMeta)
+	}
+}
+
+func TestRelaySession_TruncatedGOPSkipsDiscontinuousPostAttachPFramesUntilNextKeyframe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sess := NewRelaySession("ses_trunc_gop", SessionOptions{})
+	defer sess.Close()
+
+	wantMeta := protocol.EncodeScreenMetaFrame(10, protocol.ScreenMeta{
+		CodedWidth: 576, CodedHeight: 1440, PhysicalWidth: 576, PhysicalHeight: 1440,
+	})
+	wantConfig := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 0, 11, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x1f})
+	wantKF1 := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 1000, []byte("KF1"))
+
+	sess.IngestUpstreamFrame(wantMeta)
+	sess.IngestUpstreamFrame(wantConfig)
+	sess.IngestUpstreamFrame(wantKF1)
+
+	// Emit 64 P-frames (total 65 frames in GOP > MaxGOPFrames=60 -> gopComplete becomes false)
+	for i := 1; i <= 64; i++ {
+		sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, uint64(1000+i), []byte{byte(i)}))
+	}
+
+	if got := sess.CachedGOPFrameCount(); got != MaxGOPFrames {
+		t.Fatalf("CachedGOPFrameCount() = %d, want %d", got, MaxGOPFrames)
+	}
+
+	vClient, vServer := NewMemoryStreamPipePair("ses_trunc_gop", 128)
+	defer vClient.Close()
+	go func() {
+		_ = sess.AttachViewer(ctx, vServer)
+	}()
+
+	waitForCondition(t, time.Second, func() bool {
+		return sess.ViewerCount() == 1
+	})
+
+	// Drain the 2 + 60 replayed frames (Meta, Config, KF1, P1..P59)
+	for i := 0; i < 2+MaxGOPFrames; i++ {
+		rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+		got, err := vClient.RecvBinaryFrame(rCtx)
+		rCancel()
+		if err != nil {
+			t.Fatalf("recv replay[%d]: %v", i, err)
+		}
+		if i == 2 && !bytes.Equal(got, wantKF1) {
+			t.Fatalf("replay[2] should be KF1")
+		}
+	}
+
+	// Emit discontinuous mid-GOP P-frames P65 & P66 (PTS 1065, 1066) -> MUST be skipped!
+	sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 1065, []byte("DISCONTINUOUS_P65")))
+	sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 1066, []byte("DISCONTINUOUS_P66")))
+
+	// Non-video frames (e.g. PONG) must still pass through immediately while dropping discontinuous P-frames
+	wantPong := protocol.EncodePongFrame(7777)
+	sess.IngestUpstreamFrame(wantPong)
+
+	// Next IDR keyframe KF2 + its continuous P-frame KF2_P1 -> MUST resume normal delivery!
+	wantKF2 := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 2000, []byte("KF2"))
+	wantKF2P1 := protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 2001, []byte("KF2_P1"))
+	sess.IngestUpstreamFrame(wantKF2)
+	sess.IngestUpstreamFrame(wantKF2P1)
+
+	expectedPostAttach := [][]byte{wantPong, wantKF2, wantKF2P1}
+	for idx, want := range expectedPostAttach {
+		rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+		got, err := vClient.RecvBinaryFrame(rCtx)
+		rCancel()
+		if err != nil {
+			t.Fatalf("recv post-attach[%d]: %v", idx, err)
+		}
+		if !bytes.Equal(got, want) {
+			hdr, _, _ := protocol.DecodeFrame(got)
+			t.Fatalf("post-attach[%d] unexpected frame (type=0x%02x pts=%d), discontinuous P-frame leaked!", idx, hdr.Type, hdr.TimestampUs)
+		}
+	}
+}
+
+func TestRelaySession_SlowConsumerPreservesStrictFIFOMetadataAndControlOrder(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sess := NewRelaySession("ses_fifo", SessionOptions{
+		ViewerQueueSize: 8,
+	})
+	defer sess.Close()
+
+	releaseGate := make(chan struct{})
+	deliveredCh := make(chan []byte, 64)
+	viewerPipe := &gatedViewerPipe{
+		sessionID: "ses_fifo",
+		gate:      releaseGate,
+		outCh:     deliveredCh,
+		blockInCh: make(chan struct{}),
+	}
+
+	go func() {
+		_ = sess.AttachViewer(ctx, viewerPipe)
+	}()
+	waitForCondition(t, time.Second, func() bool {
+		return sess.ViewerCount() == 1
+	})
+
+	meta1 := protocol.EncodeScreenMetaFrame(100, protocol.ScreenMeta{CodedWidth: 576, CodedHeight: 1440, PhysicalWidth: 576, PhysicalHeight: 1440})
+	cfg1 := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 0, 101, []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e})
+	clip1 := protocol.EncodeClipboardEventFrame(102, "first-clip")
+	pong1 := protocol.EncodePongFrame(103)
+	meta2 := protocol.EncodeScreenMetaFrame(200, protocol.ScreenMeta{Rotation: 90, CodedWidth: 1440, CodedHeight: 576, PhysicalWidth: 576, PhysicalHeight: 1440})
+	cfg2 := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 90, 201, []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f})
+	pong2 := protocol.EncodePongFrame(202)
+	kfFinal := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 300, []byte("FINAL_IDR"))
+	pFinal := protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 301, []byte("FINAL_P1"))
+
+	// Interleave metadata, control events, and overflowing video bursts while viewer writer is blocked on meta1
+	sess.IngestUpstreamFrame(meta1)
+	sess.IngestUpstreamFrame(cfg1)
+	sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 110, []byte("OLD_KF1")))
+	for i := 0; i < 10; i++ {
+		sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, uint64(111+i), []byte("OLD_P")))
+	}
+	sess.IngestUpstreamFrame(clip1)
+	sess.IngestUpstreamFrame(pong1)
+	sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 150, []byte("MID_KF")))
+	for i := 0; i < 10; i++ {
+		sess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, uint64(151+i), []byte("MID_P")))
+	}
+	sess.IngestUpstreamFrame(meta2)
+	sess.IngestUpstreamFrame(cfg2)
+	sess.IngestUpstreamFrame(pong2)
+	sess.IngestUpstreamFrame(kfFinal)
+	sess.IngestUpstreamFrame(pFinal)
+
+	close(releaseGate)
+
+	wantStrictSequence := [][]byte{meta1, cfg1, clip1, pong1, meta2, cfg2, pong2, kfFinal, pFinal}
+	for idx, want := range wantStrictSequence {
+		select {
+		case got := <-deliveredCh:
+			if !bytes.Equal(got, want) {
+				gotHdr, _, _ := protocol.DecodeFrame(got)
+				wantHdr, _, _ := protocol.DecodeFrame(want)
+				t.Fatalf("FIFO frame[%d] mismatch: got (type=0x%02x ts=%d), want (type=0x%02x ts=%d)",
+					idx, gotHdr.Type, gotHdr.TimestampUs, wantHdr.Type, wantHdr.TimestampUs)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for FIFO frame[%d]", idx)
+		}
+	}
+}
+
+func TestRelayManager_ServeAgentStreamDoesNotRecreateZombieSessionAndNilsAgentPipe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+
+	// ServeAgentStream on non-existent / already-closed session must return ErrSessionNotFound without creating zombie
+	sess := mgr.GetOrCreateSession("ses_zombie_check")
+	mgr.CloseSession("ses_zombie_check")
+
+	agentClient, agentServer := NewMemoryStreamPipePair("ses_zombie_check", 8)
+	defer agentClient.Close()
+
+	err := mgr.ServeAgentStream(ctx, "ses_zombie_check", agentServer)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("ServeAgentStream after CloseSession = %v, want ErrSessionNotFound", err)
+	}
+	if _, exists := mgr.GetSession("ses_zombie_check"); exists {
+		t.Fatal("ServeAgentStream recreated a zombie RelaySession after CloseSession!")
+	}
+	_ = sess
+
+	// Verify s.agentPipe is nilled out when runAgentReadLoop exits
+	liveSess := mgr.GetOrCreateSession("ses_pipe_cleanup")
+	aClient, aServer := NewMemoryStreamPipePair("ses_pipe_cleanup", 8)
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- mgr.ServeAgentStream(ctx, "ses_pipe_cleanup", aServer)
+	}()
+
+	waitForCondition(t, time.Second, func() bool {
+		liveSess.mu.Lock()
+		defer liveSess.mu.Unlock()
+		return liveSess.agentPipe != nil
+	})
+
+	_ = aClient.Close()
+	select {
+	case <-doneCh:
+	case <-time.After(time.Second):
+		t.Fatal("ServeAgentStream did not return after agent pipe closed")
+	}
+
+	liveSess.mu.Lock()
+	remPipe := liveSess.agentPipe
+	liveSess.mu.Unlock()
+	if remPipe != nil {
+		t.Fatal("expected RelaySession.agentPipe to be nil after agent read loop exited")
 	}
 }
 

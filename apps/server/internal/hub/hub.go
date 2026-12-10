@@ -83,18 +83,20 @@ type AcquireLeaseReq struct {
 
 // SessionRecord stores authoritative metadata for an active remote control session lease.
 type SessionRecord struct {
-	SessionID      string                     `json:"sessionId"`
-	LeaseID        string                     `json:"leaseId"`
-	Serial         string                     `json:"serial"`
-	WorkspaceID    string                     `json:"workspaceId"`
-	AgentID        string                     `json:"agentId"`
-	OwnerUserID    string                     `json:"ownerUserId"`
-	OwnerName      string                     `json:"ownerName"`
-	QualityPreset  protocol.QualityPresetName `json:"qualityPreset"`
-	Quality        protocol.QualityConfig     `json:"quality"`
-	AcquiredAt     int64                      `json:"acquiredAt"`
-	LastActiveAt   int64                      `json:"lastActiveAt"`
-	ViewerAttached bool                       `json:"viewerAttached"`
+	SessionID        string                     `json:"sessionId"`
+	LeaseID          string                     `json:"leaseId"`
+	Serial           string                     `json:"serial"`
+	WorkspaceID      string                     `json:"workspaceId"`
+	AgentID          string                     `json:"agentId"`
+	OwnerUserID      string                     `json:"ownerUserId"`
+	OwnerName        string                     `json:"ownerName"`
+	QualityPreset    protocol.QualityPresetName `json:"qualityPreset"`
+	Quality          protocol.QualityConfig     `json:"quality"`
+	AcquiredAt       int64                      `json:"acquiredAt"`
+	LastActiveAt     int64                      `json:"lastActiveAt"`
+	ViewerAttached   bool                       `json:"viewerAttached"`
+	HadViewer        bool                       `json:"hadViewer"`
+	ViewerDetachedAt int64                      `json:"viewerDetachedAt,omitempty"`
 }
 
 // EvictedLease carries context when an active session lease is evicted due to takeover,
@@ -125,6 +127,7 @@ type Hub struct {
 	store store.Store
 	nowFn func() time.Time
 
+	persistMu      sync.Mutex
 	mu             sync.RWMutex
 	agents         map[string]*agentEntry
 	devices        map[string]protocol.DeviceSnapshot
@@ -308,10 +311,17 @@ func (h *Hub) RegisterAgent(
 	h.mu.Unlock()
 
 	if h.store != nil {
+		h.persistMu.Lock()
 		_ = h.store.UpsertAgent(ctx, info)
 		for _, d := range toPersistDevs {
+			h.mu.RLock()
+			if cur, ok := h.devices[d.Serial]; ok {
+				d.Alias = cur.Alias
+			}
+			h.mu.RUnlock()
 			_ = h.store.UpsertDevice(ctx, d)
 		}
+		h.persistMu.Unlock()
 	}
 
 	if evictCallback != nil {
@@ -476,7 +486,16 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	h.mu.Unlock()
 
 	if h.store != nil {
-		if err := h.store.UpsertDevice(ctx, out); err != nil {
+		h.persistMu.Lock()
+		storeSnap := out
+		h.mu.RLock()
+		if cur, ok := h.devices[dev.Serial]; ok {
+			storeSnap.Alias = cur.Alias
+		}
+		h.mu.RUnlock()
+		err := h.store.UpsertDevice(ctx, storeSnap)
+		h.persistMu.Unlock()
+		if err != nil {
 			return out, err
 		}
 	}
@@ -548,7 +567,7 @@ func (h *Hub) MarkDeviceOffline(_ context.Context, agentID, serial string) {
 	}
 }
 
-// UpdateDeviceAlias updates the custom alias of serial in Store and memory, then broadcasts device.updated.
+// UpdateDeviceAlias updates the custom alias of serial atomically in memory and Store, then broadcasts device.updated.
 func (h *Hub) UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias string) (protocol.DeviceSnapshot, error) {
 	workspaceID = strings.TrimSpace(workspaceID)
 	if workspaceID == "" {
@@ -560,22 +579,40 @@ func (h *Hub) UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias 
 		return protocol.DeviceSnapshot{}, ErrDeviceNotFound
 	}
 
-	h.mu.RLock()
+	h.persistMu.Lock()
+	defer h.persistMu.Unlock()
+
+	h.mu.Lock()
 	existing, inMem := h.devices[serial]
-	h.mu.RUnlock()
 	if !inMem || (existing.WorkspaceID != "" && existing.WorkspaceID != workspaceID) {
+		h.mu.Unlock()
 		return protocol.DeviceSnapshot{}, ErrDeviceNotFound
 	}
+	prevAlias := existing.Alias
+	existing.Alias = alias
+	h.devices[serial] = existing
+	persistSnap := cloneDeviceSnapshot(existing)
+	h.mu.Unlock()
 
 	if h.store != nil {
 		if err := h.store.UpdateDeviceAlias(ctx, workspaceID, serial, alias); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				// Persist full device first if it wasn't flushed yet
-				existing.Alias = alias
-				if upErr := h.store.UpsertDevice(ctx, existing); upErr != nil {
+				if upErr := h.store.UpsertDevice(ctx, persistSnap); upErr != nil {
+					h.mu.Lock()
+					if cur, ok := h.devices[serial]; ok && cur.Alias == alias {
+						cur.Alias = prevAlias
+						h.devices[serial] = cur
+					}
+					h.mu.Unlock()
 					return protocol.DeviceSnapshot{}, upErr
 				}
 			} else {
+				h.mu.Lock()
+				if cur, ok := h.devices[serial]; ok && cur.Alias == alias {
+					cur.Alias = prevAlias
+					h.devices[serial] = cur
+				}
+				h.mu.Unlock()
 				return protocol.DeviceSnapshot{}, err
 			}
 		}
@@ -823,13 +860,22 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 
 	h.mu.Lock()
 	if sess, ok := h.sessions[sessionID]; ok {
-		sess.ViewerAttached = attached
-		sess.LastActiveAt = nowMillis
-		if dev, devOK := h.devices[sess.Serial]; devOK && dev.Lease != nil && dev.Lease.LeaseID == sess.LeaseID {
-			cpLease := *dev.Lease
-			cpLease.LastActiveAt = nowMillis
-			dev.Lease = &cpLease
-			h.devices[sess.Serial] = dev
+		if attached {
+			sess.HadViewer = true
+			sess.ViewerAttached = true
+			sess.ViewerDetachedAt = 0
+			sess.LastActiveAt = nowMillis
+			if dev, devOK := h.devices[sess.Serial]; devOK && dev.Lease != nil && dev.Lease.LeaseID == sess.LeaseID {
+				cpLease := *dev.Lease
+				cpLease.LastActiveAt = nowMillis
+				dev.Lease = &cpLease
+				h.devices[sess.Serial] = dev
+			}
+		} else {
+			sess.ViewerAttached = false
+			if sess.ViewerDetachedAt == 0 {
+				sess.ViewerDetachedAt = nowMillis
+			}
 		}
 	}
 	h.mu.Unlock()
@@ -978,8 +1024,8 @@ func (h *Hub) HandleAgentSessionStopped(sessionID, serial, reason string) {
 	}
 }
 
-// RunWatchdog periodically scans active leases and expires abandoned sessions whose LastActiveAt exceeds maxIdle
-// (default checkInterval=3s, maxIdle=12s).
+// RunWatchdog periodically scans active leases and expires sessions whose viewer detached past grace
+// or whose LastActiveAt exceeds maxIdle (default checkInterval=3s, maxIdle=12s).
 func (h *Hub) RunWatchdog(ctx context.Context, checkInterval, maxIdle time.Duration) {
 	if checkInterval <= 0 {
 		checkInterval = DefaultWatchdogInterval
@@ -996,14 +1042,19 @@ func (h *Hub) RunWatchdog(ctx context.Context, checkInterval, maxIdle time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.sweepExpiredLeases(maxIdle)
+			h.sweepExpiredLeases(checkInterval, maxIdle)
 		}
 	}
 }
 
-func (h *Hub) sweepExpiredLeases(maxIdle time.Duration) {
+func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 	nowMillis := h.nowFn().UnixMilli()
 	maxIdleMillis := maxIdle.Milliseconds()
+	grace := checkInterval
+	if maxIdle < grace {
+		grace = maxIdle
+	}
+	graceMillis := grace.Milliseconds()
 
 	var (
 		evictions     []EvictedLease
@@ -1013,8 +1064,15 @@ func (h *Hub) sweepExpiredLeases(maxIdle time.Duration) {
 	h.mu.Lock()
 	evictCallback = h.onLeaseEvicted
 	for sessionID, sess := range h.sessions {
-		if nowMillis-sess.LastActiveAt < maxIdleMillis {
+		detachedExpired := sess.HadViewer && !sess.ViewerAttached && nowMillis-sess.ViewerDetachedAt >= graceMillis
+		idleExpired := nowMillis-sess.LastActiveAt >= maxIdleMillis
+		if !detachedExpired && !idleExpired {
 			continue
+		}
+
+		reason := "watchdog_idle_timeout"
+		if detachedExpired && !idleExpired {
+			reason = "watchdog_viewer_detached"
 		}
 
 		delete(h.sessions, sessionID)
@@ -1039,7 +1097,7 @@ func (h *Hub) sweepExpiredLeases(maxIdle time.Duration) {
 		evictions = append(evictions, EvictedLease{
 			Session:     *sess,
 			SendControl: ctrlSender,
-			Reason:      "watchdog_idle_timeout",
+			Reason:      reason,
 		})
 	}
 	h.mu.Unlock()

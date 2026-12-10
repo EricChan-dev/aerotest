@@ -119,6 +119,12 @@ func TestDefaultProvider_ModeLocal_LoopbackAndAntiProxyBypass(t *testing.T) {
 			},
 		},
 		{
+			name: "x_real_ip_present",
+			mutate: func(r *http.Request) {
+				r.Header.Set("X-Real-IP", "203.0.113.9")
+			},
+		},
+		{
 			name: "evil_origin_header",
 			mutate: func(r *http.Request) {
 				r.Header.Set("Origin", "http://evil.example")
@@ -453,5 +459,88 @@ func TestDefaultProvider_EnvBootstrapCookieSecurityWSTicketAndAgentToken(t *test
 	}
 	if prov.VerifyAgentToken("agt_fixed_cluster_secreX") || prov.VerifyAgentToken("") || prov.VerifyAgentToken("short") {
 		t.Fatal("VerifyAgentToken accepted invalid token")
+	}
+}
+
+func TestDefaultProvider_WSTicketCapEvictsExpiredFirstAndBoundsOutstandingMap(t *testing.T) {
+	ctx := context.Background()
+	st := newTestSQLiteStore(t)
+
+	var clockMu sync.Mutex
+	currentNow := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return currentNow
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		currentNow = currentNow.Add(d)
+		clockMu.Unlock()
+	}
+
+	prov, err := NewDefaultProvider(ctx, Config{
+		Store:        st,
+		Mode:         ModeServer,
+		Now:          clock,
+		MaxWSTickets: 4,
+		WSTicketTTL:  30 * time.Second,
+		BcryptCost:   bcrypt.MinCost,
+	})
+	if err != nil {
+		t.Fatalf("NewDefaultProvider: %v", err)
+	}
+
+	p := Principal{UserID: "u1", Username: "alice", Role: "admin", WorkspaceID: protocol.DefaultWorkspaceID}
+
+	// Issue 3 tickets at T=0, advance 20s, issue 1 ticket at T=20s (4 total == cap)
+	t1, _ := prov.IssueWSTicket(p)
+	t2, _ := prov.IssueWSTicket(p)
+	_, _ = prov.IssueWSTicket(p)
+	advance(20 * time.Second)
+	t4, _ := prov.IssueWSTicket(p)
+
+	// Advance another 15s (T=35s): t1..t3 are expired (>30s), t4 is still valid (15s old).
+	// Issuing t5 must evict expired t1..t3 FIRST without evicting unexpired t4!
+	advance(15 * time.Second)
+	t5, _ := prov.IssueWSTicket(p)
+
+	if _, err := prov.ConsumeWSTicket(t1); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expired t1 should be unauthorized, got %v", err)
+	}
+	if _, err := prov.ConsumeWSTicket(t4); err != nil {
+		t.Fatalf("valid unexpired t4 should NOT have been evicted when expired entries were swept: %v", err)
+	}
+	if _, err := prov.ConsumeWSTicket(t5); err != nil {
+		t.Fatalf("t5 should be consumable: %v", err)
+	}
+	_ = t2
+
+	// Flood 6 unexpired tickets at same timestamp against MaxWSTickets=4: oldest 2 evicted, newest 4 survive, map len <= 4
+	var issued []string
+	for i := 0; i < 6; i++ {
+		tok, err := prov.IssueWSTicket(p)
+		if err != nil {
+			t.Fatalf("IssueWSTicket[%d]: %v", i, err)
+		}
+		issued = append(issued, tok)
+	}
+
+	prov.ticketMu.Lock()
+	mapLen := len(prov.tickets)
+	prov.ticketMu.Unlock()
+	if mapLen != 4 {
+		t.Fatalf("len(prov.tickets) = %d, want capped at 4", mapLen)
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := prov.ConsumeWSTicket(issued[i]); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("expected oldest flooded ticket[%d] to be evicted, got %v", i, err)
+		}
+	}
+	for i := 2; i < 6; i++ {
+		if _, err := prov.ConsumeWSTicket(issued[i]); err != nil {
+			t.Fatalf("expected newest ticket[%d] to remain valid, got %v", i, err)
+		}
 	}
 }

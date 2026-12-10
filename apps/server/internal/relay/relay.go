@@ -40,17 +40,133 @@ type SessionOptions struct {
 }
 
 type viewerSlot struct {
-	id              uint64
-	sendCh          chan []byte
+	id       uint64
+	maxDepth int
+	wakeCh   chan struct{}
+	closedCh chan struct{}
+
+	mu              sync.Mutex
+	queue           [][]byte
 	droppingPFrames bool
-	closedCh        chan struct{}
+	staleQueue      bool
 	closeOnce       sync.Once
+}
+
+func newViewerSlot(maxDepth int) *viewerSlot {
+	return &viewerSlot{
+		maxDepth: maxDepth,
+		wakeCh:   make(chan struct{}, 1),
+		closedCh: make(chan struct{}),
+		queue:    make([][]byte, 0, maxDepth),
+	}
 }
 
 func (v *viewerSlot) close() {
 	v.closeOnce.Do(func() {
 		close(v.closedCh)
 	})
+}
+
+func (v *viewerSlot) signalWakeLocked() {
+	select {
+	case v.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (v *viewerSlot) pop() ([]byte, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.queue) == 0 {
+		return nil, false
+	}
+	frame := v.queue[0]
+	v.queue[0] = nil
+	v.queue = v.queue[1:]
+	if len(v.queue) == 0 {
+		v.queue = v.queue[:0]
+	}
+	return frame, true
+}
+
+// drainStaleVideoFramesLocked filters out queued 0x02/0x03 video slices in-place under v.mu
+// while strictly preserving the FIFO order of pending critical metadata/control frames
+// (0x04 SCREEN_META, 0x01 VIDEO_CONFIG, 0x05 CLIPBOARD_EVENT, 0x06 PONG).
+func (v *viewerSlot) drainStaleVideoFramesLocked() {
+	keepIdx := 0
+	removedVideo := false
+	for _, item := range v.queue {
+		hdr, _, err := protocol.DecodeFrame(item)
+		if err != nil {
+			continue
+		}
+		if hdr.Type == protocol.FrameVideoPFrame || hdr.Type == protocol.FrameVideoKeyframe {
+			removedVideo = true
+			continue
+		}
+		v.queue[keepIdx] = item
+		keepIdx++
+	}
+	clear(v.queue[keepIdx:])
+	v.queue = v.queue[:keepIdx]
+	if removedVideo {
+		v.droppingPFrames = true
+	}
+}
+
+func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	switch frameType {
+	case protocol.FrameVideoPFrame:
+		if v.droppingPFrames {
+			return
+		}
+		if len(v.queue) < v.maxDepth {
+			v.queue = append(v.queue, frame)
+			v.signalWakeLocked()
+		} else {
+			// Slow consumer queue full: skip P-frames for the rest of this GOP until a fresh keyframe arrives.
+			v.droppingPFrames = true
+			v.staleQueue = true
+		}
+
+	case protocol.FrameVideoKeyframe:
+		if v.staleQueue || len(v.queue) >= v.maxDepth {
+			v.drainStaleVideoFramesLocked()
+			v.staleQueue = false
+		}
+		if len(v.queue) < v.maxDepth {
+			v.queue = append(v.queue, frame)
+			v.droppingPFrames = false
+			v.signalWakeLocked()
+		} else {
+			v.droppingPFrames = true
+			v.staleQueue = true
+		}
+
+	case protocol.FrameScreenMeta, protocol.FrameVideoConfig:
+		if len(v.queue) >= v.maxDepth {
+			v.drainStaleVideoFramesLocked()
+			v.staleQueue = false
+		}
+		if len(v.queue) < v.maxDepth {
+			v.queue = append(v.queue, frame)
+			v.signalWakeLocked()
+		}
+
+	default:
+		// ClipboardEvent (0x05) / Pong (0x06)
+		if len(v.queue) >= v.maxDepth {
+			v.drainStaleVideoFramesLocked()
+			v.staleQueue = false
+		}
+		if len(v.queue) < v.maxDepth {
+			v.queue = append(v.queue, frame)
+			v.signalWakeLocked()
+		}
+	}
 }
 
 // RelaySession caches the latest 0x04 SCREEN_META, 0x01 VIDEO_CONFIG (SPS/PPS), and current H.264 GOP
@@ -77,6 +193,7 @@ type RelaySession struct {
 	lastVideoConfig []byte
 	gopCache        [][]byte
 	gopBytes        int
+	gopComplete     bool
 
 	nextViewerID uint64
 	viewers      map[uint64]*viewerSlot
@@ -211,6 +328,14 @@ func (s *RelaySession) ServeAgentPipe(ctx context.Context, pipe protocol.StreamP
 }
 
 func (s *RelaySession) runAgentReadLoop(ctx context.Context, pipe protocol.StreamPipe) {
+	defer func() {
+		s.mu.Lock()
+		if s.agentPipe == pipe {
+			s.agentPipe = nil
+			s.agentPumpCancel = nil
+		}
+		s.mu.Unlock()
+	}()
 	for {
 		raw, err := pipe.RecvBinaryFrame(ctx)
 		if err != nil {
@@ -247,104 +372,36 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 	case protocol.FrameVideoConfig:
 		s.lastVideoConfig = frame
 		// Reset prior GOP slices when codec parameters change; a fresh keyframe immediately follows.
+		clear(s.gopCache)
 		s.gopCache = s.gopCache[:0]
 		s.gopBytes = 0
+		s.gopComplete = false
 
 	case protocol.FrameVideoKeyframe:
+		clear(s.gopCache)
 		s.gopCache = s.gopCache[:0]
 		s.gopBytes = 0
 		if len(frame) <= MaxGOPBytes {
 			s.gopCache = append(s.gopCache, frame)
 			s.gopBytes = len(frame)
+			s.gopComplete = true
+		} else {
+			s.gopComplete = false
 		}
 
 	case protocol.FrameVideoPFrame:
-		if len(s.gopCache) > 0 && len(s.gopCache) < MaxGOPFrames && s.gopBytes+len(frame) <= MaxGOPBytes {
+		if s.gopComplete && len(s.gopCache) > 0 && len(s.gopCache) < MaxGOPFrames && s.gopBytes+len(frame) <= MaxGOPBytes {
 			s.gopCache = append(s.gopCache, frame)
 			s.gopBytes += len(frame)
+		} else {
+			s.gopComplete = false
 		}
 	}
 
 	for _, viewer := range s.viewers {
-		enqueueToViewerLocked(viewer, hdr.Type, frame)
+		viewer.enqueue(hdr.Type, frame)
 	}
 	s.mu.Unlock()
-}
-
-func enqueueToViewerLocked(v *viewerSlot, frameType protocol.FrameType, frame []byte) {
-	switch frameType {
-	case protocol.FrameVideoPFrame:
-		if v.droppingPFrames {
-			return
-		}
-		select {
-		case v.sendCh <- frame:
-		default:
-			// Slow consumer queue full: skip P-frames for the rest of this GOP until a fresh keyframe arrives.
-			v.droppingPFrames = true
-		}
-
-	case protocol.FrameVideoKeyframe:
-		if v.droppingPFrames {
-			drainQueuedStaleVideoFrames(v.sendCh)
-		}
-		select {
-		case v.sendCh <- frame:
-			v.droppingPFrames = false
-		default:
-			drainQueuedStaleVideoFrames(v.sendCh)
-			select {
-			case v.sendCh <- frame:
-				v.droppingPFrames = false
-			default:
-			}
-		}
-
-	case protocol.FrameScreenMeta, protocol.FrameVideoConfig:
-		select {
-		case v.sendCh <- frame:
-		default:
-			drainQueuedStaleVideoFrames(v.sendCh)
-			select {
-			case v.sendCh <- frame:
-			default:
-			}
-		}
-
-	default:
-		// ClipboardEvent / Pong
-		select {
-		case v.sendCh <- frame:
-		default:
-		}
-	}
-}
-
-// drainQueuedStaleVideoFrames removes queued 0x02/0x03 video slices while preserving pending
-// critical metadata/control frames (0x04 SCREEN_META, 0x01 VIDEO_CONFIG, 0x05 CLIPBOARD, 0x06 PONG).
-func drainQueuedStaleVideoFrames(ch chan []byte) {
-	var preserved [][]byte
-	for {
-		select {
-		case item := <-ch:
-			hdr, _, err := protocol.DecodeFrame(item)
-			if err != nil {
-				continue
-			}
-			if hdr.Type == protocol.FrameVideoPFrame || hdr.Type == protocol.FrameVideoKeyframe {
-				continue
-			}
-			preserved = append(preserved, item)
-		default:
-			for _, keep := range preserved {
-				select {
-				case ch <- keep:
-				default:
-				}
-			}
-			return
-		}
-	}
 }
 
 // AttachViewer attaches a Web viewer StreamPipe, immediately replays lastScreenMeta -> lastVideoConfig -> gopCache
@@ -354,10 +411,7 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 		return errors.New("relay: viewer StreamPipe must not be nil")
 	}
 
-	vSlot := &viewerSlot{
-		sendCh:   make(chan []byte, s.viewerQueueSize),
-		closedCh: make(chan struct{}),
-	}
+	vSlot := newViewerSlot(s.viewerQueueSize)
 
 	s.mu.Lock()
 	if s.closed {
@@ -368,25 +422,31 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 
 	// Atomically enqueue cached ScreenMeta -> VideoConfig -> GOP frames under s.mu before registering
 	// in s.viewers so zero frames are duplicated, reordered, or missed between cache replay and live stream.
-	if s.lastScreenMeta != nil {
-		select {
-		case vSlot.sendCh <- s.lastScreenMeta:
-		default:
-		}
+	vSlot.mu.Lock()
+	if s.lastScreenMeta != nil && len(vSlot.queue) < vSlot.maxDepth {
+		vSlot.queue = append(vSlot.queue, s.lastScreenMeta)
 	}
-	if s.lastVideoConfig != nil {
-		select {
-		case vSlot.sendCh <- s.lastVideoConfig:
-		default:
-		}
+	if s.lastVideoConfig != nil && len(vSlot.queue) < vSlot.maxDepth {
+		vSlot.queue = append(vSlot.queue, s.lastVideoConfig)
 	}
 	for _, gopFrame := range s.gopCache {
-		select {
-		case vSlot.sendCh <- gopFrame:
-		default:
+		if len(vSlot.queue) < vSlot.maxDepth {
+			vSlot.queue = append(vSlot.queue, gopFrame)
+		} else {
 			vSlot.droppingPFrames = true
+			vSlot.staleQueue = true
+			break
 		}
 	}
+	if !s.gopComplete {
+		// GOP cache is either not yet populated or was truncated at MaxGOPFrames / MaxGOPBytes:
+		// display the clean replayed prefix immediately and skip discontinuous mid-GOP P-frames until the next IDR keyframe.
+		vSlot.droppingPFrames = true
+	}
+	if len(vSlot.queue) > 0 {
+		vSlot.signalWakeLocked()
+	}
+	vSlot.mu.Unlock()
 
 	s.nextViewerID++
 	vSlot.id = s.nextViewerID
@@ -424,6 +484,26 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 	go func() {
 		defer loopWG.Done()
 		for {
+			for {
+				select {
+				case <-vCtx.Done():
+					errCh <- vCtx.Err()
+					return
+				case <-vSlot.closedCh:
+					errCh <- nil
+					return
+				default:
+				}
+				frame, ok := vSlot.pop()
+				if !ok {
+					break
+				}
+				if err := viewerPipe.SendBinaryFrame(vCtx, frame); err != nil {
+					errCh <- err
+					return
+				}
+			}
+
 			select {
 			case <-vCtx.Done():
 				errCh <- vCtx.Err()
@@ -431,11 +511,7 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 			case <-vSlot.closedCh:
 				errCh <- nil
 				return
-			case frame := <-vSlot.sendCh:
-				if err := viewerPipe.SendBinaryFrame(vCtx, frame); err != nil {
-					errCh <- err
-					return
-				}
+			case <-vSlot.wakeCh:
 			}
 		}
 	}()
@@ -543,8 +619,10 @@ func (s *RelaySession) Close() error {
 		}
 		s.lastScreenMeta = nil
 		s.lastVideoConfig = nil
+		clear(s.gopCache)
 		s.gopCache = nil
 		s.gopBytes = 0
+		s.gopComplete = false
 		s.mu.Unlock()
 
 		s.cancel()
@@ -635,9 +713,15 @@ func (m *Manager) AttachViewer(ctx context.Context, sessionID string, viewerPipe
 	return sess.AttachViewer(ctx, viewerPipe)
 }
 
-// ServeAgentStream attaches a distributed Agent's per-session StreamPipe to sessionID and blocks until closed.
+// ServeAgentStream attaches a distributed Agent's per-session StreamPipe to an existing RelaySession and blocks until closed.
 func (m *Manager) ServeAgentStream(ctx context.Context, sessionID string, agentPipe protocol.StreamPipe) error {
-	sess := m.GetOrCreateSession(sessionID)
+	sess, ok := m.GetSession(sessionID)
+	if !ok {
+		if agentPipe != nil {
+			_ = agentPipe.Close()
+		}
+		return ErrSessionNotFound
+	}
 	return sess.ServeAgentPipe(ctx, agentPipe)
 }
 
