@@ -1264,9 +1264,24 @@ func resolveLocalADBBinary() (string, bool) {
 }
 
 func isDeviceConnectedViaADB(adbBin, serial string) bool {
+	adbAddr := strings.TrimSpace(os.Getenv("AEROTEST_ADB_SERVER_ADDR"))
+	if adbAddr == "" {
+		adbAddr = "127.0.0.1:5037"
+	}
+	conn, err := net.DialTimeout("tcp", adbAddr, 250*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+
+	args := []string{"devices"}
+	if host, port, err := net.SplitHostPort(adbAddr); err == nil && host != "" && port != "" {
+		args = []string{"-H", host, "-P", port, "devices"}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, adbBin, "devices").Output()
+	out, err := exec.CommandContext(ctx, adbBin, args...).Output()
 	if err != nil {
 		return false
 	}

@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go-backend:
+    name: Go Race Tests & Zero-CGO Cross-Compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Run go vet
+        run: go vet ./packages/protocol/go/... ./apps/agent/... ./apps/server/...
+
+      - name: Run Go unit & integration tests with -race
+        env:
+          AEROTEST_ADB_SERVER_ADDR: "127.0.0.1:59999"
+        run: go test -race -count=1 ./packages/protocol/go/... ./apps/agent/... ./apps/server/...
+
+      - name: Verify Zero-CGO cross-compilation (Linux / macOS / Windows)
+        run: |
+          set -e
+          for target in "linux/amd64" "linux/arm64" "darwin/arm64" "darwin/amd64" "windows/amd64"; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            ext=""
+            if [ "$goos" = "windows" ]; then ext=".exe"; fi
+            echo "Verifying CGO_ENABLED=0 build for ${goos}/${goarch}..."
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "/tmp/aerotest-server-${goos}-${goarch}${ext}" ./apps/server/cmd/server
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "/tmp/aerotest-agent-${goos}-${goarch}${ext}" ./apps/agent/cmd/agent
+          done
+
+  web-and-desktop:
+    name: TypeScript Typecheck, Vitest & Bundle Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go (for Desktop Sidecar real-binary integration test)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run TypeScript strict typecheck
+        run: pnpm -r typecheck
+
+      - name: Pre-build local Go server binary for Desktop Sidecar tests
+        run: |
+          mkdir -p bin
+          CGO_ENABLED=0 go build -o bin/aerotest-server ./apps/server/cmd/server
+
+      - name: Run all Vitest test suites (Protocol + Web + Desktop)
+        run: pnpm -r test
+
+      - name: Verify production Web & Desktop builds
+        run: |
+          pnpm --filter @aerotest/web build
+          pnpm --filter @aerotest/desktop build
+
+  docker-smoke:
+    name: Docker Multi-Stage Build & Health Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build All-in-One Docker image
+        run: docker build -t aerotest:ci-smoke .
+
+      - name: Boot container & verify /api/v1/health and embedded React 19 SPA
+        run: |
+          set -e
+          docker run -d --name aerotest-smoke \
+            -p 18080:8080 \
+            -e AEROTEST_EMBED_AGENT=false \
+            -e AEROTEST_ADMIN_USER=admin \
+            -e AEROTEST_ADMIN_PASSWORD=ci-smoke-pass \
+            aerotest:ci-smoke
+
+          cleanup() {
+            echo "=== Container Logs ==="
+            docker logs aerotest-smoke || true
+            docker rm -f aerotest-smoke || true
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/v1/health | grep -q '"ok":true'; then
+              echo "Health endpoint ready on attempt ${i}!"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Timed out waiting for container /api/v1/health"
+              exit 1
+            fi
+            sleep 0.5
+          done
+
+          curl -fsS http://127.0.0.1:18080/api/v1/health
+          echo ""
+          curl -fsS http://127.0.0.1:18080/ | grep -qi "<!doctype html>"
+          echo "Embedded React 19 SPA verified successfully!"

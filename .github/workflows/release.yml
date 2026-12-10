@@ -1,0 +1,365 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to build & publish (e.g. v0.1.1)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  cli-binaries:
+    name: Build 5-Platform Zero-CGO Archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      semver: ${{ steps.meta.outputs.semver }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag & semver
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          SEMVER="${TAG#v}"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release_tag=${TAG} semver=${SEMVER}"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: Build React 19 Web Studio & stage into Go embed dir
+        run: |
+          pnpm install --frozen-lockfile --filter @aerotest/web...
+          pnpm --filter @aerotest/web build
+          mkdir -p apps/server/internal/webdist/dist
+          find apps/server/internal/webdist/dist -mindepth 1 -maxdepth 1 ! -name '.keep' -exec rm -rf {} +
+          cp -R apps/web/dist/. apps/server/internal/webdist/dist/
+
+      - name: Cross-compile 5 OS/Arch archives & hot-update bundles
+        run: |
+          set -e
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          mkdir -p out
+
+          # Package standalone web bundle & scrcpy-server for built-in SHA-256 Hot Updater
+          tar -czf "out/aerotest-web-bundle-${TAG}.tar.gz" -C apps/web/dist .
+          cp apps/agent/internal/deps/assets/scrcpy-server-v2.7.jar "out/scrcpy-server-v2.7.jar"
+
+          build_pkg() {
+            local goos=$1
+            local goarch=$2
+            local ext=$3
+            local dir="out/aerotest-${TAG}-${goos}-${goarch}"
+            mkdir -p "$dir"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "${dir}/aerotest-server${ext}" ./apps/server/cmd/server
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "${dir}/aerotest-agent${ext}" ./apps/agent/cmd/agent
+            cp LICENSE THIRD_PARTY_LICENSES.md README.md docker-compose.yml "$dir/"
+            if [ "$goos" = "windows" ]; then
+              (cd out && zip -qr "aerotest-${TAG}-${goos}-${goarch}.zip" "aerotest-${TAG}-${goos}-${goarch}")
+            else
+              (cd out && tar -czf "aerotest-${TAG}-${goos}-${goarch}.tar.gz" "aerotest-${TAG}-${goos}-${goarch}")
+            fi
+            rm -rf "$dir"
+          }
+
+          build_pkg darwin arm64 ""
+          build_pkg darwin amd64 ""
+          build_pkg linux amd64 ""
+          build_pkg linux arm64 ""
+          build_pkg windows amd64 ".exe"
+          ls -lh out/
+
+      - name: Upload CLI release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-binaries
+          path: out/*
+          if-no-files-found: error
+
+  desktop-installers:
+    name: Build Desktop Installer (${{ matrix.label }})
+    needs: cli-binaries
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            eb_args: "--mac dmg zip --arm64"
+          - label: macos-x64
+            runner: macos-latest
+            goos: darwin
+            goarch: amd64
+            eb_args: "--mac dmg zip --x64"
+          - label: windows-x64
+            runner: windows-latest
+            goos: windows
+            goarch: amd64
+            eb_args: "--win nsis zip --x64"
+          - label: linux-x64
+            runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            eb_args: "--linux AppImage deb --x64"
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux packaging tools
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2 rpm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: Install workspace dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Build embedded Web Studio & matching ${{ matrix.goos }}/${{ matrix.goarch }} Go sidecars
+        shell: bash
+        run: |
+          set -e
+          pnpm --filter @aerotest/web build
+          mkdir -p apps/server/internal/webdist/dist bin
+          find apps/server/internal/webdist/dist -mindepth 1 -maxdepth 1 ! -name '.keep' -exec rm -rf {} +
+          cp -R apps/web/dist/. apps/server/internal/webdist/dist/
+
+          ext=""
+          if [ "${{ matrix.goos }}" = "windows" ]; then ext=".exe"; fi
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" go build -trimpath -ldflags="-s -w" -o "bin/aerotest-server${ext}" ./apps/server/cmd/server
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" go build -trimpath -ldflags="-s -w" -o "bin/aerotest-agent${ext}" ./apps/agent/cmd/agent
+
+      - name: Sync Desktop package version & package native installers
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -e
+          SEMVER="${{ needs.cli-binaries.outputs.semver }}"
+          node -e '
+            const fs = require("fs");
+            const p = "apps/desktop/package.json";
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            pkg.version = process.argv[1];
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$SEMVER"
+
+          pnpm --filter @aerotest/desktop build
+          pnpm --filter @aerotest/desktop stage-bin
+
+          SIGN_ARGS=""
+          if [ "${{ matrix.goos }}" = "darwin" ] && [ -z "${CSC_LINK}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            SIGN_ARGS="-c.mac.identity=null"
+          fi
+
+          (cd apps/desktop && pnpm exec electron-builder ${{ matrix.eb_args }} $SIGN_ARGS --publish never)
+
+          mkdir -p desktop-out
+          find apps/desktop/release -maxdepth 1 -type f \( \
+            -name "*.dmg" -o \
+            -name "*.exe" -o \
+            -name "*.AppImage" -o \
+            -name "*.deb" -o \
+            -name "AeroTest-Desktop-*.zip" \
+          \) ! -name "*.blockmap" -exec cp {} desktop-out/ \;
+          ls -lh desktop-out/
+
+      - name: Upload Desktop installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: desktop-out/*
+          if-no-files-found: error
+
+  docker-ghcr:
+    name: Publish Multi-Arch Docker Image (GHCR)
+    needs: cli-binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Optional log in to Docker Hub
+        if: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Prepare image tags
+        id: tags
+        env:
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          TAG="${{ needs.cli-binaries.outputs.release_tag }}"
+          SEMVER="${{ needs.cli-binaries.outputs.semver }}"
+          TAGS="ghcr.io/${REPO_LOWER}:${TAG},ghcr.io/${REPO_LOWER}:${SEMVER},ghcr.io/${REPO_LOWER}:latest"
+          if [ -n "${DOCKERHUB_USER}" ]; then
+            TAGS="${TAGS},${DOCKERHUB_USER}/aerotest:${TAG},${DOCKERHUB_USER}/aerotest:latest"
+          fi
+          echo "image_tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "Publishing tags: ${TAGS}"
+
+      - name: Build and push linux/amd64 & linux/arm64 images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.image_tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    name: Assemble SHA-256, Hot-Update Feed & Publish GitHub Release
+    needs:
+      - cli-binaries
+      - desktop-installers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: raw-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & update-manifest.json
+        run: |
+          set -e
+          TAG="${{ needs.cli-binaries.outputs.release_tag }}"
+          SEMVER="${{ needs.cli-binaries.outputs.semver }}"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+
+          cd raw-artifacts
+          rm -f SHA256SUMS.txt update-manifest.json
+
+          WEB_TAR="aerotest-web-bundle-${TAG}.tar.gz"
+          AGENT_TAR="aerotest-${TAG}-linux-amd64.tar.gz"
+          SCRCPY_JAR="scrcpy-server-v2.7.jar"
+
+          WEB_SHA=$(sha256sum "$WEB_TAR" | awk '{print $1}')
+          AGENT_SHA=$(sha256sum "$AGENT_TAR" | awk '{print $1}')
+          SCRCPY_SHA=$(sha256sum "$SCRCPY_JAR" | awk '{print $1}')
+
+          cat <<EOF > update-manifest.json
+          {
+            "items": [
+              {
+                "component": "web",
+                "version": "${SEMVER}",
+                "downloadUrl": "${BASE_URL}/${WEB_TAR}",
+                "sha256": "${WEB_SHA}",
+                "releaseNotes": "AeroTest Web Studio ${TAG}"
+              },
+              {
+                "component": "agent",
+                "version": "${SEMVER}",
+                "downloadUrl": "${BASE_URL}/${AGENT_TAR}",
+                "sha256": "${AGENT_SHA}",
+                "releaseNotes": "AeroTest Agent Runtime ${TAG}"
+              },
+              {
+                "component": "scrcpy-server",
+                "version": "2.7",
+                "downloadUrl": "${BASE_URL}/${SCRCPY_JAR}",
+                "sha256": "${SCRCPY_SHA}",
+                "releaseNotes": "Official Genymobile scrcpy-server v2.7 (Apache-2.0)"
+              }
+            ]
+          }
+          EOF
+
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${{ needs.cli-binaries.outputs.release_tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing GitHub Release ${TAG} with freshly built cross-platform assets..."
+            gh release upload "$TAG" raw-artifacts/* --clobber
+          else
+            gh release create "$TAG" raw-artifacts/* \
+              --title "AeroTest ${TAG}" \
+              --generate-notes
+          fi

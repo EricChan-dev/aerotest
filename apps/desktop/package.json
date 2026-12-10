@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "stage-bin": "node scripts/stage-resources.mjs",
     "start": "pnpm run build && electron .",
-    "pack": "pnpm run build && pnpm run stage-bin && electron-builder --dir -c.mac.identity=null"
+    "pack": "pnpm run build && pnpm run stage-bin && electron-builder --dir -c.mac.identity=null",
+    "dist": "pnpm run build && pnpm run stage-bin && electron-builder --publish never"
   },
   "devDependencies": {
     "@types/node": "^20.17.10",

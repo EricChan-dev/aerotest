@@ -2,13 +2,17 @@
 FROM node:20-alpine AS web-builder
 WORKDIR /src
 
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
 RUN corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/protocol/ts/package.json ./packages/protocol/ts/package.json
 COPY apps/web/package.json ./apps/web/package.json
+COPY apps/desktop/package.json ./apps/desktop/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @aerotest/web...
 
 COPY packages/protocol/ts ./packages/protocol/ts
 COPY apps/web ./apps/web
@@ -16,10 +20,10 @@ COPY apps/web ./apps/web
 RUN pnpm --filter @aerotest/web build
 
 # Stage 2: Compile static pure-Go binaries (CGO_ENABLED=0) with go:embed web bundle
-FROM golang:1.23-alpine AS go-builder
+FROM golang:1.24-alpine AS go-builder
 WORKDIR /src
 
-COPY go.work ./
+COPY go.work go.work.sum ./
 COPY packages/protocol/go/go.mod ./packages/protocol/go/go.mod
 COPY apps/agent/go.mod apps/agent/go.sum ./apps/agent/
 COPY apps/server/go.mod apps/server/go.sum ./apps/server/

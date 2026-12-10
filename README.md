@@ -1,9 +1,11 @@
 # AeroTest · 下一代极轻量跨平台真机云测与 AI 自动化工作台
 
+[![CI](https://github.com/EricChan-dev/aerotest/actions/workflows/ci.yml/badge.svg)](https://github.com/EricChan-dev/aerotest/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/EricChan-dev/aerotest?color=2563eb&label=Release)](https://github.com/EricChan-dev/aerotest/releases)
+[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2Fericchan--dev%2Faerotest-0ea5e9.svg)](https://github.com/EricChan-dev/aerotest/pkgs/container/aerotest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
 [![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B%20Zero--CGO-00ADD8.svg)](./go.work)
 [![React 19](https://img.shields.io/badge/Web-React%2019%20%2B%20TypeScript-61DAFB.svg)](./apps/web)
-[![Desktop](https://img.shields.io/badge/Desktop-Electron%20macOS%20App-47848F.svg)](./apps/desktop)
 
 **AeroTest**（Open Core 架构，Apache-2.0 许可）是一套面向个人开发者、移动 QA 团队与大型金融机构打造的**单文件零依赖真机远控、跨平台 UI 自动化与 AI 智能自愈云测平台**。无需安装 Java、Node.js、MySQL、Redis 或 RethinkDB，单个二进制即可同时承载控制平面、内嵌 React 19 Web 工作台、SQLite 持久化存储以及本地 Android / iOS 设备采集节点。
 
@@ -135,7 +137,7 @@ docker compose up -d
 
 ## 四、源码构建与质量验证 (Build & Test)
 
-环境要求：**Go 1.24+**、**Node.js 22+**、**pnpm 9/10+**。
+环境要求：**Go 1.24+**、**Node.js 20+**、**pnpm 9+**。
 
 ```bash
 # 1. 运行全栈测试套件（Go -race 并发竞态测试 + Vitest 前端测试 + TypeScript 严格类型检查）

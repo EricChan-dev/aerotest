@@ -1,6 +1,7 @@
 appId: dev.aerotest.desktop
 productName: AeroTest
-copyright: Copyright © 2026 AeroTest
+copyright: Copyright © 2026 AeroTest Contributors
+artifactName: "AeroTest-Desktop-${version}-${os}-${arch}.${ext}"
 
 directories:
   output: release
@@ -19,14 +20,27 @@ extraResources:
 
 mac:
   category: public.app-category.developer-tools
-  identity: null
   target:
-    - dir
+    - dmg
+    - zip
+
+dmg:
+  writeUpdateInfo: false
 
 win:
   target:
-    - dir
+    - nsis
+    - zip
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
 
 linux:
+  category: Development
+  synopsis: Lightweight AI-Driven Cross-Platform Mobile Cloud Farm
+  maintainer: AeroTest Contributors <opensource@aerotest.dev>
   target:
-    - dir
+    - AppImage
+    - deb
