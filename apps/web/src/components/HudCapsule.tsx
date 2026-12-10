@@ -13,6 +13,7 @@ import React from "react";
 import type {
   SessionConnectionState,
   SessionHudStats,
+  SessionTransportMode,
 } from "../features/remote/sessionController";
 import type { RecorderMode } from "./RecorderDrawer";
 
@@ -20,11 +21,14 @@ export interface HudCapsuleProps {
   stats: SessionHudStats;
   connectionState: SessionConnectionState;
   panelOpen: boolean;
+  transportMode?: SessionTransportMode;
+  switchingTransport?: boolean;
   recorderMode?: RecorderMode;
   recordedStepsCount?: number;
   activeSyncFollowersCount?: number;
   onQuickRecordAction?: () => void;
   onOpenSyncPanel?: () => void;
+  onSwitchTransportMode?: (mode: SessionTransportMode) => void;
   onSelectQuality: (preset: QualityPresetName) => void;
   onTogglePanel: () => void;
   onExit: () => void;
@@ -50,15 +54,20 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
   stats,
   connectionState,
   panelOpen,
+  transportMode,
+  switchingTransport = false,
   recorderMode = "idle",
   recordedStepsCount = 0,
   activeSyncFollowersCount = 0,
   onQuickRecordAction,
   onOpenSyncPanel,
+  onSwitchTransportMode,
   onSelectQuality,
   onTogglePanel,
   onExit,
 }) => {
+  const effectiveTransport: SessionTransportMode =
+    transportMode ?? stats.transportMode ?? "ws";
   const rtt = stats.rttMs;
   let rttDotClass = "bg-slate-400";
   let rttTextClass = "text-[var(--text-secondary)]";
@@ -113,24 +122,66 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
 
         {/* Active Decoder Engine Badge */}
         <span
+          data-testid="hud-decoder-engine-badge"
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
-            stats.engineName === "WebCodecs GPU"
-              ? "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300"
-              : stats.engineName === "MJPEG Canvas"
-                ? "border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300"
-                : "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+            stats.engineName === "WebRTC H.264"
+              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : stats.engineName === "WebCodecs GPU"
+                ? "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                : stats.engineName === "MJPEG Canvas"
+                  ? "border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300"
+                  : "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300"
           }`}
           title={
-            stats.engineName === "WebCodecs GPU"
-              ? "浏览器硬件加速 WebCodecs H.264 零缓冲直解"
-              : stats.engineName === "MJPEG Canvas"
-                ? "iOS WDA createImageBitmap 零泄漏 Canvas 渲染引擎"
-                : "JMuxer MediaSource 低延迟兼容解码 (支持非 HTTPS 局域网)"
+            stats.engineName === "WebRTC H.264"
+              ? "纯 Go pion/webrtc 零转码 H.264 RTP + DataChannel P2P 传输"
+              : stats.engineName === "WebCodecs GPU"
+                ? "浏览器硬件加速 WebCodecs H.264 零缓冲直解"
+                : stats.engineName === "MJPEG Canvas"
+                  ? "iOS WDA createImageBitmap 零泄漏 Canvas 渲染引擎"
+                  : "JMuxer MediaSource 低延迟兼容解码 (支持非 HTTPS 局域网)"
           }
         >
           <Cpu className="h-3 w-3" />
           {stats.engineName}
         </span>
+
+        {/* Transport Mode Pill Selector: WS 中继 / WebRTC P2P */}
+        {onSwitchTransportMode && stats.engineName !== "MJPEG Canvas" && (
+          <div
+            role="group"
+            aria-label="传输引擎切换"
+            data-testid="hud-transport-selector"
+            className="inline-flex items-center rounded-full border border-subtle bg-canvas p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              disabled={switchingTransport}
+              onClick={() => onSwitchTransportMode("ws")}
+              data-testid="hud-transport-ws-btn"
+              className={`rounded-full px-2.5 py-0.5 font-semibold transition-all ${
+                effectiveTransport === "ws"
+                  ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              WS 中继
+            </button>
+            <button
+              type="button"
+              disabled={switchingTransport}
+              onClick={() => onSwitchTransportMode("webrtc")}
+              data-testid="hud-transport-webrtc-btn"
+              className={`rounded-full px-2.5 py-0.5 font-semibold transition-all ${
+                effectiveTransport === "webrtc"
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              WebRTC P2P
+            </button>
+          </div>
+        )}
 
         {activeSyncFollowersCount > 0 && (
           <button

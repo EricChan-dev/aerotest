@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ScrollText,
   Search,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -18,6 +19,7 @@ import {
   buildDeviceShellWsUrl,
   clearLogcat,
 } from "../lib/api";
+import { AILogDiagnosisModal } from "./AILogDiagnosisModal";
 
 export type LogcatLevel = "V" | "D" | "I" | "W" | "E" | "F";
 
@@ -107,6 +109,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
   const [keyword, setKeyword] = useState("");
   const [paused, setPaused] = useState(false);
   const [clearingDeviceLog, setClearingDeviceLog] = useState(false);
+  const [aiDiagOpen, setAiDiagOpen] = useState(false);
 
   const logSeqRef = useRef(0);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -642,6 +645,17 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
 
               <button
                 type="button"
+                onClick={() => setAiDiagOpen(true)}
+                data-testid="logcat-ai-diagnose-btn"
+                title="使用 AI 排障助手分析当前 Logcat 日志"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-600 hover:text-white dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>✨ AI 智能排障</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={filteredLogLines.length === 0}
                 onClick={handleExportLogFile}
                 title="导出当前日志为 .log 文件"
@@ -805,6 +819,17 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
           )}
         </div>
       )}
+      <AILogDiagnosisModal
+        open={aiDiagOpen}
+        onClose={() => setAiDiagOpen(false)}
+        source="logcat"
+        deviceModel={serial}
+        title="实时 Logcat AI 智能排障助手"
+        logs={(filteredLogLines.length > 0 ? filteredLogLines : logLines)
+          .slice(-180)
+          .map((item) => item.raw)
+          .join("\n")}
+      />
     </section>
   );
 };

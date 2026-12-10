@@ -1,5 +1,6 @@
 import type { AuthUser } from "@aerotest/protocol";
 import {
+  Building2,
   ChevronLeft,
   Cpu,
   FlaskConical,
@@ -14,11 +15,12 @@ import {
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { useThemeStore } from "../stores/themeStore";
+import { useWorkspaceStore } from "../stores/workspaceStore";
 import type { SidecarStatus } from "../types/desktop";
 import { DesktopHostModal } from "./DesktopHostModal";
 import { UpdaterDiagModal } from "./UpdaterDiagModal";
 
-export type TopWorkspaceNav = "hub" | "automation";
+export type TopWorkspaceNav = "hub" | "automation" | "enterprise";
 
 export interface HeaderBarProps {
   version?: string;
@@ -46,6 +48,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onLogout,
 }) => {
   const { theme, toggleTheme } = useThemeStore();
+  const {
+    workspaceId,
+    workspaces,
+    setWorkspaceId,
+    loadWorkspaces,
+  } = useWorkspaceStore();
   const desktopBridge =
     typeof window !== "undefined" && window.aerotestDesktop?.isDesktop
       ? window.aerotestDesktop
@@ -56,6 +64,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   );
   const [desktopModalOpen, setDesktopModalOpen] = useState<boolean>(false);
   const [updaterModalOpen, setUpdaterModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (authenticated) {
+      void loadWorkspaces();
+    }
+  }, [authenticated, loadWorkspaces]);
 
   useEffect(() => {
     if (!desktopBridge) {
@@ -151,6 +165,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 <FlaskConical className="h-3.5 w-3.5" />
                 <span>自动化与报告</span>
               </button>
+              <button
+                type="button"
+                data-testid="nav-tab-enterprise"
+                onClick={() => onNavigate("enterprise")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all ${
+                  activeNav === "enterprise"
+                    ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                <span>企业与云管理</span>
+              </button>
             </nav>
           )}
 
@@ -204,6 +231,25 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <Cpu className="h-3.5 w-3.5" />
               <span>{desktopPillLabel}</span>
             </button>
+          )}
+
+          {authenticated && !activeDeviceLabel && (
+            <div className="hidden items-center gap-1.5 rounded-lg border border-subtle bg-surface/80 px-2 py-1 text-xs sm:flex">
+              <Building2 className="h-3.5 w-3.5 text-blue-500" />
+              <select
+                value={workspaceId}
+                aria-label="切换当前工作区"
+                data-testid="header-workspace-select"
+                onChange={(e) => setWorkspaceId(e.target.value)}
+                className="max-w-[150px] truncate bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none"
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.id})
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           {authenticated && (

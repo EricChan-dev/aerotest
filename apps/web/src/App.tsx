@@ -11,9 +11,11 @@ import {
 import { AuthPage } from "./pages/AuthPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { DeviceHubPage } from "./pages/DeviceHubPage";
+import { EnterpriseCloudPage } from "./pages/EnterpriseCloudPage";
 import { RemoteStudioPage } from "./pages/RemoteStudioPage";
 import { useAuthStore } from "./stores/authStore";
 import { useDeviceStore } from "./stores/deviceStore";
+import { useWorkspaceStore } from "./stores/workspaceStore";
 
 export const App: React.FC = () => {
   const {
@@ -28,12 +30,15 @@ export const App: React.FC = () => {
 
   const { wsConnected, loadDevices, connectEvents, disconnect, reset } =
     useDeviceStore();
+  const activeWorkspaceId = useWorkspaceStore((s) => s.workspaceId);
 
   const [activeSession, setActiveSession] =
     useState<CreateSessionResponse | null>(null);
   const [activeNav, setActiveNav] = useState<TopWorkspaceNav>("hub");
   const [connectingSerial, setConnectingSerial] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [approvalPromptDevice, setApprovalPromptDevice] =
+    useState<DeviceSnapshot | null>(null);
 
   useEffect(() => {
     void initialize();
@@ -50,7 +55,13 @@ export const App: React.FC = () => {
     return () => {
       disconnect();
     };
-  }, [authenticated, loadDevices, connectEvents, disconnect]);
+  }, [
+    authenticated,
+    activeWorkspaceId,
+    loadDevices,
+    connectEvents,
+    disconnect,
+  ]);
 
   const handleStartRemote = useCallback(
     async (device: DeviceSnapshot, takeover: boolean) => {
@@ -64,7 +75,12 @@ export const App: React.FC = () => {
         });
         setActiveSession(created);
       } catch (err) {
-        if (err instanceof ApiError && err.code === "DEVICE_BUSY") {
+        if (err instanceof ApiError && err.code === "APPROVAL_REQUIRED") {
+          setApprovalPromptDevice(device);
+          setConnectError(
+            `设备 ${formatDeviceDisplayName(device)} 需完成借用审批后方可远控，请在弹窗中提交借用申请`
+          );
+        } else if (err instanceof ApiError && err.code === "DEVICE_BUSY") {
           setConnectError(
             `设备 ${formatDeviceDisplayName(device)} 正在被 ${
               err.ownerName || "其他成员"
@@ -91,6 +107,7 @@ export const App: React.FC = () => {
   const handleLogout = useCallback(async () => {
     setActiveSession(null);
     reset();
+    useWorkspaceStore.getState().reset();
     await logout();
   }, [logout, reset]);
 
@@ -133,11 +150,15 @@ export const App: React.FC = () => {
         />
       ) : activeNav === "automation" ? (
         <AutomationPage currentUser={user} />
+      ) : activeNav === "enterprise" ? (
+        <EnterpriseCloudPage currentUser={user} />
       ) : (
         <DeviceHubPage
           currentUser={user}
           connectingSerial={connectingSerial}
           connectError={connectError}
+          approvalPromptDevice={approvalPromptDevice}
+          onClearApprovalPrompt={() => setApprovalPromptDevice(null)}
           onDismissError={() => setConnectError(null)}
           onStartRemote={(dev, takeover) =>
             void handleStartRemote(dev, takeover)

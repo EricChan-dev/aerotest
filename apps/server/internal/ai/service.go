@@ -25,6 +25,7 @@ import (
 var (
 	ErrInvalidInput        = errors.New("ai: invalid input")
 	ErrSelfHealingDisabled = errors.New("ai: locator self-healing is disabled")
+	ErrRunStillRunning     = errors.New("ai: cannot analyze test run while it is still running")
 )
 
 const (
@@ -599,6 +600,9 @@ func (s *Service) AnalyzeTestRun(
 	if err != nil {
 		return protocol.AIRunAnalysisResponse{}, err
 	}
+	if run.Status == protocol.TestRunStatusRunning {
+		return protocol.AIRunAnalysisResponse{}, ErrRunStillRunning
+	}
 
 	if err := s.consumeCredit(ctx, ws, "analyze_run"); err != nil {
 		return protocol.AIRunAnalysisResponse{}, err
@@ -630,11 +634,17 @@ func (s *Service) AnalyzeTestRun(
 		resp.Recommendations = []string{"建议结合真机实时 UI 树核对步骤定位策略，并为关键步骤开启语义指纹定位。"}
 	}
 
-	run.AISummary = resp.Summary
-	if strings.TrimSpace(resp.RootCause) != "" && !strings.Contains(run.AISummary, resp.RootCause) {
-		run.AISummary = resp.Summary + "｜根因：" + resp.RootCause
+	aiSummary := resp.Summary
+	if strings.TrimSpace(resp.RootCause) != "" && !strings.Contains(aiSummary, resp.RootCause) {
+		aiSummary = resp.Summary + "｜根因：" + resp.RootCause
 	}
-	if err := s.store.UpdateTestRun(ctx, run); err != nil {
+	// Re-fetch latest TestRun right before persisting AISummary so concurrent updates are never overwritten.
+	latestRun, err := s.store.GetTestRun(ctx, ws, runID)
+	if err != nil {
+		return protocol.AIRunAnalysisResponse{}, err
+	}
+	latestRun.AISummary = aiSummary
+	if err := s.store.UpdateTestRun(ctx, latestRun); err != nil {
 		return protocol.AIRunAnalysisResponse{}, err
 	}
 

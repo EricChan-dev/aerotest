@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/pkg/agentcore"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -700,6 +701,138 @@ func TestAIService_MockOpenAIGateway_MultimodalVisionAndAllFourCapabilities(t *t
 	}
 	if logDiag.EngineUsed != protocol.AIEngineLLM || logDiag.Severity != protocol.AISeverityCritical || logDiag.Category != "APP_CRASH" {
 		t.Fatalf("unexpected LLM log diagnosis: %+v", logDiag)
+	}
+}
+
+type tenantRecordingCreditMeter struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (m *tenantRecordingCreditMeter) ConsumeAICredit(_ context.Context, workspaceID, feature string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, workspaceID+":"+feature)
+	return nil
+}
+
+func TestAnalyzeRunningRejectAndMultiTenantHealerBilling(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "ai_polish.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctrl := newFakeAIDeviceController()
+	meter := &tenantRecordingCreditMeter{}
+	svc := NewService(ServiceConfig{
+		Store:       st,
+		Controller:  ctrl,
+		CreditMeter: meter,
+	})
+
+	// 1. AnalyzeTestRun rejects RUNNING test runs with ErrRunStillRunning without consuming AI credits.
+	runningRun := protocol.TestRun{
+		ID:           "run_still_active",
+		WorkspaceID:  protocol.DefaultWorkspaceID,
+		ProjectID:    protocol.DefaultProjectID,
+		CaseID:       "tc_1",
+		CaseName:     "执行中用例",
+		DeviceSerial: "SER_1",
+		DeviceModel:  "Pixel 8",
+		Status:       protocol.TestRunStatusRunning,
+		TotalSteps:   2,
+		StartedAt:    time.Now().UnixMilli(),
+	}
+	if err := st.CreateTestRun(ctx, runningRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AnalyzeTestRun(ctx, protocol.DefaultWorkspaceID, runningRun.ID); !errors.Is(err, ErrRunStillRunning) {
+		t.Fatalf("expected ErrRunStillRunning, got %v", err)
+	}
+	if len(meter.calls) != 0 {
+		t.Fatalf("expected 0 credits consumed when run is still RUNNING, got %v", meter.calls)
+	}
+
+	// 2. StartRunInWorkspace injects WorkspaceID into background Principal even when caller ctx Principal had another WorkspaceID.
+	tenantWS := "ws_tenant_alpha"
+	serial := "TENANT_DEV_1"
+	ctrl.devices[serial] = protocol.DeviceSnapshot{
+		Serial:      serial,
+		WorkspaceID: tenantWS,
+		Brand:       "Google",
+		Model:       "Pixel 9",
+		Width:       1080,
+		Height:      2400,
+		State:       protocol.DeviceStateIdle,
+	}
+	ctrl.trees[serial] = buildDemoLoginTree(serial)
+
+	tc := protocol.TestCase{
+		ID:          "tc_tenant_heal",
+		WorkspaceID: tenantWS,
+		ProjectID:   protocol.DefaultProjectID,
+		Name:        "多租户自愈计费校验",
+		Platform:    protocol.PlatformAndroid,
+		Steps: []protocol.TestStep{
+			{
+				ID:        "s1",
+				Order:     1,
+				Name:      "输入用户名自愈",
+				Type:      protocol.StepTap,
+				Strategy:  protocol.LocatorID,
+				Selector:  "com.shop.app:id/et_username_legacy_broken",
+				TimeoutMs: 50,
+				Target: &protocol.SemanticTarget{
+					ContentDesc: "用户名输入框",
+					ResourceID:  "com.shop.app:id/et_username_legacy_broken",
+				},
+			},
+		},
+	}
+	if err := st.CreateOrUpdateTestCase(ctx, tc); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := automation.NewRunner(automation.RunnerConfig{
+		Store:        st,
+		Controller:   ctrl,
+		Healer:       svc,
+		PollInterval: 15 * time.Millisecond,
+	})
+	defer runner.Close()
+
+	callerCtx := auth.ContextWithPrincipal(ctx, auth.Principal{
+		UserID:      "u_admin",
+		Username:    "admin",
+		Role:        "super_admin",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	runs, err := runner.StartRunInWorkspace(callerCtx, tenantWS, tc.ID, []string{serial})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	var done protocol.TestRun
+	for time.Now().Before(deadline) {
+		r, rErr := st.GetTestRun(ctx, tenantWS, runs[0].ID)
+		if rErr == nil && r.Status != protocol.TestRunStatusRunning {
+			done = r
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if done.Status != protocol.TestRunStatusPassed || done.HealedSteps != 1 {
+		t.Fatalf("expected multi-tenant healed run PASSED, got %+v", done)
+	}
+
+	meter.mu.Lock()
+	gotCalls := append([]string(nil), meter.calls...)
+	meter.mu.Unlock()
+	if len(gotCalls) != 1 || gotCalls[0] != tenantWS+":self_heal" {
+		t.Fatalf("expected self_heal credit billed against %s, got %v", tenantWS, gotCalls)
 	}
 }
 

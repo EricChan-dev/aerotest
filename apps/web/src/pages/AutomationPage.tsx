@@ -1,4 +1,5 @@
 import type {
+  AIRunAnalysisResponse,
   AuthUser,
   LocatorStrategy,
   Project,
@@ -14,6 +15,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  Bot,
   CheckCircle2,
   Clock,
   FileCheck2,
@@ -24,6 +26,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Settings2,
   Sparkles,
   Trash2,
   Wrench,
@@ -31,17 +34,23 @@ import {
   XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AIConfigModal } from "../components/AIConfigModal";
 import { formatDeviceDisplayName } from "../components/DeviceCard";
 import {
+  clampNorm,
   LOCATOR_STRATEGY_OPTIONS,
   nextDraftStepId,
+  normalizeStepOnTypeChange,
+  normalizeStepsForSave,
   STEP_TYPE_OPTIONS,
 } from "../features/automation/recorderEngine";
 import {
+  analyzeTestRunAI,
   createProject,
   createTestCase,
   deleteElement,
   deleteTestCase,
+  generateAICase,
   getTestRun,
   listElements,
   listProjects,
@@ -52,6 +61,7 @@ import {
   updateTestCase,
 } from "../lib/api";
 import { useDeviceStore } from "../stores/deviceStore";
+import { useWorkspaceStore } from "../stores/workspaceStore";
 
 export interface AutomationPageProps {
   currentUser: AuthUser | null;
@@ -84,6 +94,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   currentUser,
 }) => {
   const devicesMap = useDeviceStore((s) => s.devices);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.workspaceId);
 
   const [subView, setSubView] = useState<SubViewTab>("cases");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -129,6 +140,24 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   // Lightbox Screenshot Viewer
   const [previewImageSrc, setPreviewImageSrc] = useState<string | null>(null);
 
+  // Phase 3: AI Config, AI Case Generator & AI Run Root-Cause Analysis State
+  const [aiConfigOpen, setAiConfigOpen] = useState(false);
+  const [aiGenOpen, setAiGenOpen] = useState(false);
+  const [aiGenName, setAiGenName] = useState("");
+  const [aiGenPrompt, setAiGenPrompt] = useState("");
+  const [aiGenPlatform, setAiGenPlatform] = useState<string>("android");
+  const [aiGenSerial, setAiGenSerial] = useState<string>("");
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [lastAiEngineBadge, setLastAiEngineBadge] = useState<{
+    engineUsed: string;
+    notes: string;
+  } | null>(null);
+
+  const [analyzingRunId, setAnalyzingRunId] = useState<string | null>(null);
+  const [aiRunAnalysisByRunId, setAiRunAnalysisByRunId] = useState<
+    Record<string, AIRunAnalysisResponse>
+  >({});
+
   const loadAll = useCallback(async (projFilter: string) => {
     setLoading(true);
     setError(null);
@@ -172,7 +201,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   useEffect(() => {
     void loadAll(selectedProjectId);
-  }, [selectedProjectId, loadAll]);
+  }, [selectedProjectId, activeWorkspaceId, loadAll]);
 
   // Auto-select first existing case once loaded if editor is untouched
   const selectCaseIntoEditor = (tc: TestCase) => {
@@ -301,7 +330,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
         name: trimmed,
         description: caseDesc.trim(),
         platform: casePlatform,
-        steps: normalizeStepOrders(caseSteps),
+        steps: normalizeStepsForSave(caseSteps),
       };
       const saved = editingCaseId
         ? await updateTestCase(editingCaseId, payload)
@@ -336,7 +365,11 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   };
 
   const onlineRunnableDevices = useMemo(() => {
-    const isAdmin = currentUser?.role?.toLowerCase() === "admin";
+    const roleLower = currentUser?.role?.toLowerCase() ?? "";
+    const isAdmin =
+      roleLower === "admin" ||
+      roleLower === "super_admin" ||
+      roleLower === "workspace_admin";
     return Object.values(devicesMap).filter((d) => {
       if (d.state === "OFFLINE") {
         return false;
@@ -352,6 +385,87 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
       );
     });
   }, [devicesMap, currentUser]);
+
+  const handleOpenAIGenerateModal = () => {
+    setAiGenPlatform(casePlatform || "android");
+    const firstDev = onlineRunnableDevices.find(
+      (d) => (d.platform || "android") === (casePlatform || "android")
+    );
+    setAiGenSerial(firstDev ? firstDev.serial : "");
+    setAiGenOpen(true);
+  };
+
+  const handleGenerateAICase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const prompt = aiGenPrompt.trim();
+    if (!prompt || aiGenerating) {
+      return;
+    }
+    setAiGenerating(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const resp = await generateAICase({
+        projectId: selectedProjectId || "default",
+        name: aiGenName.trim() || undefined,
+        prompt,
+        platform: aiGenPlatform,
+        serial: aiGenSerial || undefined,
+      });
+      const tc = resp.testCase;
+      setCases((prev) => {
+        const exists = prev.some((c) => c.id === tc.id);
+        return exists
+          ? prev.map((c) => (c.id === tc.id ? tc : c))
+          : [tc, ...prev];
+      });
+      selectCaseIntoEditor(tc);
+      setLastAiEngineBadge({
+        engineUsed: resp.engineUsed,
+        notes: resp.notes,
+      });
+      setAiGenOpen(false);
+      setAiGenName("");
+      setAiGenPrompt("");
+      setSubView("cases");
+      setNotice(
+        `AI 已生成用例「${tc.name}」(${tc.steps.length} 步)${
+          resp.notes ? ` · ${resp.notes}` : ""
+        }`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI 智能生成用例失败");
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleAnalyzeRunAI = async (run: TestRun) => {
+    if (!run || run.status === "RUNNING" || analyzingRunId === run.id) {
+      return;
+    }
+    setAnalyzingRunId(run.id);
+    setError(null);
+    try {
+      const analysis = await analyzeTestRunAI(run.id);
+      setAiRunAnalysisByRunId((prev) => ({
+        ...prev,
+        [run.id]: analysis,
+      }));
+      const fresh = await getTestRun(run.id).catch(() => ({
+        ...run,
+        aiSummary: analysis.rootCause
+          ? `${analysis.summary}｜根因：${analysis.rootCause}`
+          : analysis.summary,
+      }));
+      setSelectedRunDetail(fresh);
+      setRuns((prev) => prev.map((r) => (r.id === fresh.id ? fresh : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI 根因诊断执行失败");
+    } finally {
+      setAnalyzingRunId(null);
+    }
+  };
 
   const openRunMatrixModal = (tc: TestCase) => {
     setRunModalCase(tc);
@@ -564,6 +678,26 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
           <button
             type="button"
+            onClick={handleOpenAIGenerateModal}
+            data-testid="open-ai-generate-btn"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI 智能生成用例</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAiConfigOpen(true)}
+            data-testid="open-ai-config-btn"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-500/20 dark:text-indigo-300"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span>AI 配置</span>
+          </button>
+
+          <button
+            type="button"
             disabled={loading}
             onClick={() => void loadAll(selectedProjectId)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-canvas px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:border-blue-500/40 hover:text-[var(--text-primary)]"
@@ -694,11 +828,27 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           <section className="rounded-xl border border-subtle bg-surface p-4 shadow-sm lg:col-span-8">
             <form onSubmit={handleSaveCase} className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle pb-3">
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  {editingCaseId
-                    ? `编辑用例 · ${caseName || editingCaseId}`
-                    : "创建自动化测试用例"}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {editingCaseId
+                      ? `编辑用例 · ${caseName || editingCaseId}`
+                      : "创建自动化测试用例"}
+                  </h2>
+                  {lastAiEngineBadge && (
+                    <span
+                      data-testid="ai-case-engine-badge"
+                      title={lastAiEngineBadge.notes || undefined}
+                      className="inline-flex items-center gap-1 rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300"
+                    >
+                      <Bot className="h-3 w-3" />
+                      <span>
+                        {lastAiEngineBadge.engineUsed === "llm"
+                          ? "LLM 大模型生成"
+                          : "实时控件树智能合成"}
+                      </span>
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   {editingCaseId && (
                     <button
@@ -824,11 +974,16 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                           <select
                             value={step.type}
                             aria-label={`编排步骤 ${idx + 1} 类型`}
-                            onChange={(e) =>
-                              updateEditorStep(idx, {
-                                type: e.target.value as StepType,
-                              })
-                            }
+                            onChange={(e) => {
+                              const nextType = e.target.value as StepType;
+                              setCaseSteps((prev) =>
+                                prev.map((s, i) =>
+                                  i === idx
+                                    ? normalizeStepOnTypeChange(s, nextType)
+                                    : s
+                                )
+                              );
+                            }}
                             className="h-7 rounded-lg border border-subtle bg-surface px-2 text-xs text-[var(--text-primary)]"
                           >
                             {STEP_TYPE_OPTIONS.map((opt) => (
@@ -897,6 +1052,127 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {step.type === "swipe" && (
+                        <div className="grid grid-cols-2 gap-2 font-mono text-[11px] md:grid-cols-4">
+                          <label className="flex items-center justify-between gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1">
+                            <span className="text-[var(--text-muted)]">
+                              起点 normX
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={1}
+                              value={step.target?.normX ?? 0.5}
+                              aria-label={`编排步骤 ${idx + 1} 起点 normX`}
+                              onChange={(e) => {
+                                const nx = clampNorm(
+                                  Number.parseFloat(e.target.value || "0.5")
+                                );
+                                const ny = step.target?.normY ?? 0.75;
+                                const ex = step.endNormX ?? 0.5;
+                                const ey = step.endNormY ?? 0.25;
+                                updateEditorStep(idx, {
+                                  strategy: "coordinates",
+                                  target: {
+                                    ...(step.target ?? {}),
+                                    normX: nx,
+                                    normY: ny,
+                                  },
+                                  selector: `${nx},${ny}->${ex},${ey}`,
+                                });
+                              }}
+                              className="w-16 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1">
+                            <span className="text-[var(--text-muted)]">
+                              起点 normY
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={1}
+                              value={step.target?.normY ?? 0.75}
+                              aria-label={`编排步骤 ${idx + 1} 起点 normY`}
+                              onChange={(e) => {
+                                const nx = step.target?.normX ?? 0.5;
+                                const ny = clampNorm(
+                                  Number.parseFloat(e.target.value || "0.75")
+                                );
+                                const ex = step.endNormX ?? 0.5;
+                                const ey = step.endNormY ?? 0.25;
+                                updateEditorStep(idx, {
+                                  strategy: "coordinates",
+                                  target: {
+                                    ...(step.target ?? {}),
+                                    normX: nx,
+                                    normY: ny,
+                                  },
+                                  selector: `${nx},${ny}->${ex},${ey}`,
+                                });
+                              }}
+                              className="w-16 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1">
+                            <span className="text-[var(--text-muted)]">
+                              终点 endNormX
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={1}
+                              value={step.endNormX ?? 0.5}
+                              aria-label={`编排步骤 ${idx + 1} 终点 endNormX`}
+                              onChange={(e) => {
+                                const nx = step.target?.normX ?? 0.5;
+                                const ny = step.target?.normY ?? 0.75;
+                                const ex = clampNorm(
+                                  Number.parseFloat(e.target.value || "0.5")
+                                );
+                                const ey = step.endNormY ?? 0.25;
+                                updateEditorStep(idx, {
+                                  strategy: "coordinates",
+                                  endNormX: ex,
+                                  selector: `${nx},${ny}->${ex},${ey}`,
+                                });
+                              }}
+                              className="w-16 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1">
+                            <span className="text-[var(--text-muted)]">
+                              终点 endNormY
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={1}
+                              value={step.endNormY ?? 0.25}
+                              aria-label={`编排步骤 ${idx + 1} 终点 endNormY`}
+                              onChange={(e) => {
+                                const nx = step.target?.normX ?? 0.5;
+                                const ny = step.target?.normY ?? 0.75;
+                                const ex = step.endNormX ?? 0.5;
+                                const ey = clampNorm(
+                                  Number.parseFloat(e.target.value || "0.25")
+                                );
+                                updateEditorStep(idx, {
+                                  strategy: "coordinates",
+                                  endNormY: ey,
+                                  selector: `${nx},${ny}->${ex},${ey}`,
+                                });
+                              }}
+                              className="w-16 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      )}
 
                       {needsLocator(step.type) && (
                         <div className="grid grid-cols-1 gap-2 md:grid-cols-12">
@@ -1293,7 +1569,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-3">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-base font-semibold text-[var(--text-primary)]">
                         {selectedRunDetail.caseName}
                       </h2>
@@ -1309,6 +1585,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                       >
                         {selectedRunDetail.status}
                       </span>
+                      {selectedRunDetail.healedSteps > 0 && (
+                        <span
+                          data-testid="selected-run-healed-badge"
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                        >
+                          <Wrench className="h-3 w-3" />
+                          <span>
+                            AI 自愈 {selectedRunDetail.healedSteps} 步
+                          </span>
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 font-mono text-xs text-[var(--text-secondary)]">
                       真机: {selectedRunDetail.deviceModel} (
@@ -1321,20 +1608,84 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                         : ""}
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      selectedRunDetail.status === "RUNNING" ||
+                      analyzingRunId === selectedRunDetail.id
+                    }
+                    onClick={() => void handleAnalyzeRunAI(selectedRunDetail)}
+                    data-testid="ai-analyze-run-btn"
+                    title={
+                      selectedRunDetail.status === "RUNNING"
+                        ? "请等待测试执行完成后再启动 AI 根因诊断"
+                        : "结合失败步骤截图、自愈轨迹与机型系统版本生成根因诊断"
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {analyzingRunId === selectedRunDetail.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>AI 根因诊断</span>
+                  </button>
                 </div>
 
-                {selectedRunDetail.aiSummary && (
+                {(selectedRunDetail.aiSummary ||
+                  aiRunAnalysisByRunId[selectedRunDetail.id]) && (
                   <div
                     data-testid="run-ai-summary-card"
-                    className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5 text-xs"
+                    className="space-y-2.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5 text-xs"
                   >
-                    <div className="flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                      <Sparkles className="h-4 w-4" />
-                      <span>AI 诊断与根因摘要</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                        <Sparkles className="h-4 w-4" />
+                        <span>AI 诊断与根因摘要</span>
+                      </div>
+                      {aiRunAnalysisByRunId[selectedRunDetail.id]
+                        ?.engineUsed && (
+                        <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                          {aiRunAnalysisByRunId[selectedRunDetail.id]
+                            ?.engineUsed === "llm"
+                            ? "LLM 大模型诊断"
+                            : "离线启发式规则引擎"}
+                        </span>
+                      )}
                     </div>
-                    <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[var(--text-primary)]">
-                      {selectedRunDetail.aiSummary}
+                    <p className="whitespace-pre-wrap leading-relaxed text-[var(--text-primary)]">
+                      {aiRunAnalysisByRunId[selectedRunDetail.id]?.summary ||
+                        selectedRunDetail.aiSummary}
                     </p>
+                    {aiRunAnalysisByRunId[selectedRunDetail.id]?.rootCause && (
+                      <div className="rounded-lg border border-indigo-500/25 bg-surface/80 p-2.5 text-[11px] leading-relaxed text-[var(--text-primary)]">
+                        <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                          深层根因：
+                        </span>
+                        {aiRunAnalysisByRunId[selectedRunDetail.id]?.rootCause}
+                      </div>
+                    )}
+                    {(
+                      aiRunAnalysisByRunId[selectedRunDetail.id]
+                        ?.recommendations ?? []
+                    ).length > 0 && (
+                      <ol className="space-y-1 rounded-lg border border-subtle bg-surface/80 p-2.5 text-[11px] text-[var(--text-primary)]">
+                        {aiRunAnalysisByRunId[
+                          selectedRunDetail.id
+                        ]!.recommendations.map((rec, idx) => (
+                          <li
+                            key={`${idx}-${rec.slice(0, 16)}`}
+                            className="flex items-start gap-1.5"
+                          >
+                            <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                              {idx + 1}.
+                            </span>
+                            <span>{rec}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                   </div>
                 )}
 
@@ -1557,6 +1908,142 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* AI Natural-Language + Live UI Tree Case Generation Modal */}
+      {aiGenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI 智能生成自动化用例"
+          data-testid="ai-generate-case-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle bg-canvas/70 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600/15 text-indigo-600 dark:text-indigo-400">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    AI 智能生成自动化用例
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    输入自然语言测试意图，可选绑定在线真机实时控件树精准合成可执行步骤流
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiGenOpen(false)}
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-slate-500/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleGenerateAICase}
+              className="space-y-3.5 p-5 text-xs"
+            >
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div>
+                  <label className="block font-medium text-[var(--text-secondary)]">
+                    用例名称 (可选，留空自动提取)
+                  </label>
+                  <input
+                    type="text"
+                    value={aiGenName}
+                    onChange={(e) => setAiGenName(e.target.value)}
+                    placeholder="例如：登录并校验首页余额"
+                    aria-label="AI 用例名称"
+                    data-testid="ai-gen-name-input"
+                    className="mt-1 h-8 w-full rounded-lg border border-subtle bg-canvas px-2.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-[var(--text-secondary)]">
+                    目标平台
+                  </label>
+                  <select
+                    value={aiGenPlatform}
+                    aria-label="AI 用例目标平台"
+                    onChange={(e) => setAiGenPlatform(e.target.value)}
+                    className="mt-1 h-8 w-full rounded-lg border border-subtle bg-canvas px-2.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="android">Android</option>
+                    <option value="ios">iOS (WDA)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-medium text-[var(--text-secondary)]">
+                  关联在线真机实时 UI 控件树 (可选 · 推荐开启以自动绑定真实 Resource-ID)
+                </label>
+                <select
+                  value={aiGenSerial}
+                  aria-label="关联在线真机"
+                  data-testid="ai-gen-device-select"
+                  onChange={(e) => setAiGenSerial(e.target.value)}
+                  className="mt-1 h-8 w-full rounded-lg border border-subtle bg-canvas px-2.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">不绑定真机（纯自然语言语义合成）</option>
+                  {onlineRunnableDevices.map((dev) => (
+                    <option key={dev.serial} value={dev.serial}>
+                      {dev.alias || formatDeviceDisplayName(dev)} ({dev.serial})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-medium text-[var(--text-secondary)]">
+                  自然语言测试需求描述
+                </label>
+                <textarea
+                  rows={4}
+                  value={aiGenPrompt}
+                  onChange={(e) => setAiGenPrompt(e.target.value)}
+                  placeholder="例如：打开 com.demo.shop 应用，在账号框输入 tester@aerotest.dev，点击立即登录按钮，等待 1500ms 后断言页面包含 欢迎回来 并截图"
+                  aria-label="自然语言测试需求描述"
+                  data-testid="ai-gen-prompt-input"
+                  className="mt-1 w-full rounded-xl border border-subtle bg-canvas p-3 text-xs leading-relaxed text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setAiGenOpen(false)}
+                  className="h-8 rounded-lg border border-subtle bg-canvas px-3 text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={!aiGenPrompt.trim() || aiGenerating}
+                  data-testid="confirm-ai-generate-btn"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {aiGenerating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>立即生成并载入编排器</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <AIConfigModal
+        open={aiConfigOpen}
+        onClose={() => setAiConfigOpen(false)}
+      />
 
       {/* Screenshot Lightbox Modal */}
       {previewImageSrc && (

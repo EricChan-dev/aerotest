@@ -3,7 +3,9 @@ import {
   AlertCircle,
   Cable,
   CheckCircle2,
+  ClipboardSignature,
   Layers,
+  Loader2,
   MonitorPlay,
   RefreshCw,
   Search,
@@ -11,9 +13,13 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import React, { useMemo, useState } from "react";
-import { DeviceCard } from "../components/DeviceCard";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  DeviceCard,
+  formatDeviceDisplayName,
+} from "../components/DeviceCard";
 import { IOSWDAModal } from "../components/IOSWDAModal";
+import { createApproval } from "../lib/api";
 import {
   type DevicePlatformFilter,
   type DeviceStateFilter,
@@ -26,6 +32,8 @@ export interface DeviceHubPageProps {
   currentUser: AuthUser | null;
   connectingSerial: string | null;
   connectError: string | null;
+  approvalPromptDevice?: DeviceSnapshot | null;
+  onClearApprovalPrompt?: () => void;
   onDismissError: () => void;
   onStartRemote: (device: DeviceSnapshot, takeover: boolean) => void;
 }
@@ -47,6 +55,8 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
   currentUser,
   connectingSerial,
   connectError,
+  approvalPromptDevice,
+  onClearApprovalPrompt,
   onDismissError,
   onStartRemote,
 }) => {
@@ -66,6 +76,59 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
   const [wdaModalDevice, setWdaModalDevice] = useState<DeviceSnapshot | null>(
     null
   );
+
+  // Device Borrowing Approval Dialog State
+  const [borrowModalDevice, setBorrowModalDevice] =
+    useState<DeviceSnapshot | null>(null);
+  const [borrowDuration, setBorrowDuration] = useState<number>(60);
+  const [borrowReason, setBorrowReason] = useState<string>(
+    "版本回归与真机远程联调测试"
+  );
+  const [submittingBorrow, setSubmittingBorrow] = useState(false);
+  const [borrowErr, setBorrowErr] = useState<string | null>(null);
+  const [borrowToast, setBorrowToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (approvalPromptDevice) {
+      setBorrowModalDevice(approvalPromptDevice);
+      setBorrowErr(null);
+    }
+  }, [approvalPromptDevice]);
+
+  const closeBorrowModal = () => {
+    setBorrowModalDevice(null);
+    setBorrowErr(null);
+    onClearApprovalPrompt?.();
+  };
+
+  const handleSubmitBorrowRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!borrowModalDevice || submittingBorrow) {
+      return;
+    }
+    setSubmittingBorrow(true);
+    setBorrowErr(null);
+    try {
+      const created = await createApproval({
+        serial: borrowModalDevice.serial,
+        durationMinutes: Math.max(5, borrowDuration || 30),
+        reason: borrowReason.trim() || "远控真机调试申请",
+      });
+      const devLabel =
+        borrowModalDevice.alias || formatDeviceDisplayName(borrowModalDevice);
+      setBorrowToast(
+        `已提交设备「${devLabel}」(${created.serial}) 借用申请（${created.durationMinutes} 分钟），待管理员审批后即可立即远控`
+      );
+      closeBorrowModal();
+      onDismissError();
+    } catch (err) {
+      setBorrowErr(
+        err instanceof Error ? err.message : "提交设备借用申请失败"
+      );
+    } finally {
+      setSubmittingBorrow(false);
+    }
+  };
 
   const allDevices = useMemo(() => Object.values(devices), [devices]);
 
@@ -198,6 +261,28 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Borrow Request Confirmation Toast */}
+      {borrowToast && (
+        <div
+          role="status"
+          data-testid="borrow-approval-toast"
+          className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="font-medium">{borrowToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBorrowToast(null)}
+            aria-label="关闭借用申请提示"
+            className="rounded p-1 hover:bg-emerald-500/15"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Error Banner */}
       {connectError && (
@@ -366,6 +451,10 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
               onConnect={onStartRemote}
               onRenameAlias={renameAlias}
               onConfigureWDA={(d) => setWdaModalDevice(d)}
+              onRequestBorrow={(d) => {
+                setBorrowModalDevice(d);
+                setBorrowErr(null);
+              }}
             />
           ))}
         </section>
@@ -375,6 +464,126 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
         onClose={() => setWdaModalDevice(null)}
         onConfigured={() => void loadDevices()}
       />
+
+      {/* Device Borrowing Approval Request Modal */}
+      {borrowModalDevice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="申请借用真机审批"
+          data-testid="borrow-approval-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle bg-canvas/70 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400">
+                  <ClipboardSignature className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    提交设备借用申请
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    当前工作区已启用真机借用准入控制，审批通过后有效期内可直接远控
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeBorrowModal}
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-slate-500/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSubmitBorrowRequest}
+              className="space-y-3.5 p-5 text-xs"
+            >
+              {borrowErr && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-rose-700 dark:text-rose-300"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{borrowErr}</span>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-subtle bg-canvas/55 p-3">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  {borrowModalDevice.alias ||
+                    formatDeviceDisplayName(borrowModalDevice)}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                  序列号: {borrowModalDevice.serial}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-medium text-[var(--text-secondary)]">
+                  申请借用时长 (分钟)
+                </label>
+                <select
+                  value={borrowDuration}
+                  aria-label="申请借用时长"
+                  data-testid="borrow-duration-select"
+                  onChange={(e) =>
+                    setBorrowDuration(
+                      Number.parseInt(e.target.value || "60", 10) || 60
+                    )
+                  }
+                  className="mt-1 h-8 w-full rounded-lg border border-subtle bg-canvas px-2.5 text-xs text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
+                >
+                  <option value={30}>30 分钟</option>
+                  <option value={60}>60 分钟 (1 小时)</option>
+                  <option value={120}>120 分钟 (2 小时)</option>
+                  <option value={240}>240 分钟 (半天)</option>
+                  <option value={480}>480 分钟 (1 个工作日)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-medium text-[var(--text-secondary)]">
+                  借用事由说明
+                </label>
+                <textarea
+                  rows={3}
+                  value={borrowReason}
+                  onChange={(e) => setBorrowReason(e.target.value)}
+                  placeholder="说明测试任务、迭代分支或紧急线上问题排查用途..."
+                  aria-label="借用事由说明"
+                  data-testid="borrow-reason-input"
+                  className="mt-1 w-full rounded-xl border border-subtle bg-canvas p-2.5 text-xs text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={closeBorrowModal}
+                  className="h-8 rounded-lg border border-subtle bg-canvas px-3 text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingBorrow}
+                  data-testid="submit-borrow-approval-btn"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  {submittingBorrow && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  <span>提交借用审批</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 };

@@ -69,23 +69,24 @@ export const UpdaterDiagModal: React.FC<UpdaterDiagModalProps> = ({
     void refreshStatus();
   }, [open, refreshStatus]);
 
-  // Poll live progress while updater is actively downloading or verifying
+  // Poll live progress while updater is actively checking, applying, downloading or verifying
+  const shouldPollStatus =
+    open &&
+    (applyingComponent !== null ||
+      checking ||
+      status?.state === "checking" ||
+      status?.state === "downloading" ||
+      status?.state === "verifying");
+
   useEffect(() => {
-    if (!open || !status) {
-      return;
-    }
-    if (
-      status.state !== "checking" &&
-      status.state !== "downloading" &&
-      status.state !== "verifying"
-    ) {
+    if (!shouldPollStatus) {
       return;
     }
     const timer = setInterval(() => {
       void refreshStatus();
     }, 600);
     return () => clearInterval(timer);
-  }, [open, status, refreshStatus]);
+  }, [shouldPollStatus, refreshStatus]);
 
   if (!open) {
     return null;
@@ -348,6 +349,12 @@ export const UpdaterDiagModal: React.FC<UpdaterDiagModalProps> = ({
               <a
                 href={getDiagnosticsBundleUrl()}
                 download
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (!downloadingDiag) {
+                    void handleExportDiagnostics();
+                  }
+                }}
                 data-testid="diagnostics-direct-link"
                 className="inline-flex items-center gap-1.5 font-mono text-[11px] text-blue-600 underline-offset-2 hover:underline dark:text-blue-400"
               >

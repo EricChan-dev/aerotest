@@ -200,10 +200,16 @@ func (r *Runner) StartRunInWorkspace(
 		created = append(created, run)
 	}
 
-	// Detach from short-lived HTTP request ctx while preserving Principal authorization context.
+	// Detach from short-lived HTTP request ctx while preserving Principal authorization context
+	// and binding Principal.WorkspaceID strictly to run.WorkspaceID for multi-tenant AI self-healing & credit metering.
 	bgBaseCtx := r.closeCtx
 	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		p.WorkspaceID = workspaceID
 		bgBaseCtx = auth.ContextWithPrincipal(bgBaseCtx, p)
+	} else {
+		bgBaseCtx = auth.ContextWithPrincipal(bgBaseCtx, auth.Principal{
+			WorkspaceID: workspaceID,
+		})
 	}
 
 	for i := range created {

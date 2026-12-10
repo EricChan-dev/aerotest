@@ -271,3 +271,156 @@ export function buildRecordedTouchStep(params: {
     onError: "abort",
   };
 }
+
+const NO_LOCATOR_STEP_TYPES = new Set<StepType>([
+  "waitMs",
+  "keyEvent",
+  "launchApp",
+  "stopApp",
+  "screenshot",
+]);
+
+/**
+ * Normalizes `step.strategy` and companion fields whenever `step.type` changes in visual editors:
+ * - "swipe" -> strategy: "coordinates" with default/editable target.normX/normY & endNormX/endNormY
+ * - "assertTextContains" with empty selector -> strategy: "text"
+ * - "waitMs" | "keyEvent" | "launchApp" | "stopApp" | "screenshot" -> clear strategy/selector/elementId/target
+ */
+export function normalizeStepOnTypeChange(
+  step: TestStep,
+  nextType: StepType
+): TestStep {
+  if (NO_LOCATOR_STEP_TYPES.has(nextType)) {
+    return {
+      ...step,
+      type: nextType,
+      strategy: undefined,
+      selector: undefined,
+      elementId: undefined,
+      target: undefined,
+      durationMs:
+        nextType === "waitMs"
+          ? step.durationMs && step.durationMs > 0
+            ? step.durationMs
+            : 1000
+          : step.durationMs,
+      keyCode:
+        nextType === "keyEvent" ? (step.keyCode ?? 4) : step.keyCode,
+    };
+  }
+
+  if (nextType === "swipe") {
+    const startX =
+      typeof step.target?.normX === "number" &&
+      Number.isFinite(step.target.normX)
+        ? clampNorm(step.target.normX)
+        : 0.5;
+    const startY =
+      typeof step.target?.normY === "number" &&
+      Number.isFinite(step.target.normY)
+        ? clampNorm(step.target.normY)
+        : 0.75;
+    const endX =
+      typeof step.endNormX === "number" && Number.isFinite(step.endNormX)
+        ? clampNorm(step.endNormX)
+        : 0.5;
+    const endY =
+      typeof step.endNormY === "number" && Number.isFinite(step.endNormY)
+        ? clampNorm(step.endNormY)
+        : 0.25;
+    return {
+      ...step,
+      type: "swipe",
+      strategy: "coordinates",
+      elementId: undefined,
+      target: {
+        ...(step.target ?? {}),
+        normX: startX,
+        normY: startY,
+      },
+      endNormX: endX,
+      endNormY: endY,
+      selector: `${startX},${startY}->${endX},${endY}`,
+      durationMs:
+        step.durationMs && step.durationMs > 0 ? step.durationMs : 350,
+    };
+  }
+
+  if (nextType === "assertTextContains") {
+    const hasSelector = Boolean(step.selector?.trim());
+    return {
+      ...step,
+      type: "assertTextContains",
+      strategy: hasSelector ? step.strategy || "text" : "text",
+      target: hasSelector ? step.target : undefined,
+    };
+  }
+
+  return {
+    ...step,
+    type: nextType,
+    strategy: step.strategy || "id",
+  };
+}
+
+/**
+ * Normalizes step orders and locator fields right before persisting a TestCase:
+ * - Re-indexes `order: idx + 1`
+ * - Clears `strategy`/`selector` on non-locator step types
+ * - Clears `strategy` on `inputText` | `clearText` when both `selector` and `elementId` are empty
+ * - Ensures `strategy: "text"` on `assertTextContains` when `selector` is empty
+ */
+export function normalizeStepsForSave(list: TestStep[]): TestStep[] {
+  return list.map((raw, idx) => {
+    const step: TestStep = {
+      ...raw,
+      order: idx + 1,
+    };
+
+    if (NO_LOCATOR_STEP_TYPES.has(step.type)) {
+      delete step.strategy;
+      delete step.selector;
+      delete step.elementId;
+      delete step.target;
+      return step;
+    }
+
+    if (step.type === "swipe") {
+      const startX = clampNorm(step.target?.normX ?? 0.5);
+      const startY = clampNorm(step.target?.normY ?? 0.75);
+      const endX = clampNorm(step.endNormX ?? 0.5);
+      const endY = clampNorm(step.endNormY ?? 0.25);
+      step.strategy = step.strategy || "coordinates";
+      if (step.strategy === "coordinates") {
+        step.target = {
+          ...(step.target ?? {}),
+          normX: startX,
+          normY: startY,
+        };
+        step.endNormX = endX;
+        step.endNormY = endY;
+        step.selector = `${startX},${startY}->${endX},${endY}`;
+      }
+      return step;
+    }
+
+    if (step.type === "assertTextContains" && !step.selector?.trim()) {
+      step.strategy = "text";
+      delete step.target;
+      return step;
+    }
+
+    if (
+      (step.type === "inputText" || step.type === "clearText") &&
+      !step.selector?.trim() &&
+      !step.elementId?.trim()
+    ) {
+      delete step.strategy;
+      delete step.selector;
+      delete step.target;
+      return step;
+    }
+
+    return step;
+  });
+}

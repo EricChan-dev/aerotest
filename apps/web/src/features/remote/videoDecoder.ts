@@ -1,7 +1,11 @@
 import JMuxer, { type JMuxerFeedData, type JMuxerOptions } from "jmuxer";
 import { extractAvcCodecString, FALLBACK_AVC_CODEC } from "./spsParser";
 
-export type DecoderEngineName = "WebCodecs GPU" | "JMuxer MSE" | "MJPEG Canvas";
+export type DecoderEngineName =
+  | "WebCodecs GPU"
+  | "JMuxer MSE"
+  | "MJPEG Canvas"
+  | "WebRTC H.264";
 
 export interface VideoDecoderEngine {
   readonly engineName: DecoderEngineName;

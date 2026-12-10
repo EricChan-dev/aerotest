@@ -169,6 +169,11 @@ func (s *Server) writeAIServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, hub.ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, ai.ErrRunStillRunning):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": err.Error(),
+			"code":  "RUN_STILL_RUNNING",
+		})
 	case errors.Is(err, hub.ErrDeviceBusy):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": err.Error(),

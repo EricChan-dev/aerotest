@@ -1,7 +1,17 @@
 import type {
+  AIConfig,
+  AIConfigUpdateRequest,
+  AIGenerateCaseRequest,
+  AIGenerateCaseResponse,
+  AILogDiagnosisRequest,
+  AILogDiagnosisResponse,
+  AIRunAnalysisResponse,
   AppPackageInfo,
+  AuditLogEntry,
   AuthModeResponse,
   AuthUser,
+  DeviceApproval,
+  DeviceApprovalStatus,
   DeviceSnapshot,
   FollowerSyncOutcome,
   IOSDDIStatus,
@@ -10,6 +20,8 @@ import type {
   QualityConfig,
   QualityPresetName,
   SavedElement,
+  SSOConfig,
+  SSOProtocol,
   SyncDispatchRequest,
   SyncGroup,
   TestCase,
@@ -19,8 +31,15 @@ import type {
   UpdateComponent,
   UpdateManifestItem,
   UpdateStatus,
+  WatermarkPolicy,
+  WebRTCAnswerResponse,
+  WebRTCOfferRequest,
   WebViewEvalResult,
   WebViewTarget,
+  WorkspaceInfo,
+  WorkspaceMember,
+  WorkspacePlan,
+  WorkspaceRole,
 } from "@aerotest/protocol";
 
 export interface AuthSessionResponse {
@@ -78,8 +97,36 @@ export class ApiError extends Error {
   }
 }
 
+export const WORKSPACE_HEADER_NAME = "X-AeroTest-Workspace";
+export const WORKSPACE_STORAGE_KEY = "aerotest_workspace_id";
+
+function readStoredWorkspaceId(): string {
+  if (typeof window === "undefined") {
+    return "default";
+  }
+  try {
+    const fromSession = window.sessionStorage
+      ?.getItem(WORKSPACE_STORAGE_KEY)
+      ?.trim();
+    if (fromSession) {
+      return fromSession;
+    }
+    const fromLocal = window.localStorage
+      ?.getItem(WORKSPACE_STORAGE_KEY)
+      ?.trim();
+    if (fromLocal) {
+      return fromLocal;
+    }
+  } catch {
+    // Ignore storage security errors
+  }
+  return "default";
+}
+
 let bearerToken: string | null = null;
 let cachedAuthMode: "loopback" | "password" | null = null;
+let activeWorkspaceId: string = readStoredWorkspaceId();
+let detectedClientIp = "";
 
 export function setAccessToken(token: string | null): void {
   bearerToken = token && token.trim().length > 0 ? token.trim() : null;
@@ -91,6 +138,33 @@ export function getAccessToken(): string | null {
 
 export function setCachedAuthMode(mode: "loopback" | "password" | null): void {
   cachedAuthMode = mode;
+}
+
+export function setActiveWorkspaceId(
+  workspaceId: string | null,
+  persist = true
+): void {
+  const next =
+    workspaceId && workspaceId.trim().length > 0
+      ? workspaceId.trim()
+      : "default";
+  activeWorkspaceId = next;
+  if (persist && typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.setItem(WORKSPACE_STORAGE_KEY, next);
+      window.localStorage?.setItem(WORKSPACE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+}
+
+export function getActiveWorkspaceId(): string {
+  return activeWorkspaceId || "default";
+}
+
+export function getDetectedClientIp(): string {
+  return detectedClientIp;
 }
 
 function parseJsonSafe(text: string): Record<string, unknown> | null {
@@ -133,12 +207,20 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   if (bearerToken && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${bearerToken}`);
   }
+  if (activeWorkspaceId && !headers.has(WORKSPACE_HEADER_NAME)) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
 
   const res = await fetch(path, {
     ...init,
     credentials: init.credentials ?? "include",
     headers,
   });
+
+  const hdrClientIp = res.headers?.get?.("X-AeroTest-Client-IP")?.trim();
+  if (hdrClientIp) {
+    detectedClientIp = hdrClientIp;
+  }
 
   const text = await res.text();
   const parsed = parseJsonSafe(text);
@@ -275,6 +357,9 @@ export function releaseSessionBeacon(sessionId: string, ticket?: string): boolea
     if (bearerToken) {
       headers.set("Authorization", `Bearer ${bearerToken}`);
     }
+    if (activeWorkspaceId) {
+      headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+    }
     void fetch(url, {
       method: "POST",
       credentials: "include",
@@ -308,6 +393,12 @@ export async function buildAuthenticatedWsUrl(
   if (mode === "password") {
     const { ticket } = await issueWsTicket();
     url.searchParams.set("ticket", ticket);
+  } else if (
+    activeWorkspaceId &&
+    activeWorkspaceId !== "default" &&
+    !url.searchParams.has("workspaceId")
+  ) {
+    url.searchParams.set("workspaceId", activeWorkspaceId);
   }
 
   return url.toString();
@@ -343,6 +434,9 @@ export async function installApp(
       xhr.withCredentials = true;
       if (bearerToken) {
         xhr.setRequestHeader("Authorization", `Bearer ${bearerToken}`);
+      }
+      if (activeWorkspaceId) {
+        xhr.setRequestHeader(WORKSPACE_HEADER_NAME, activeWorkspaceId);
       }
 
       if (xhr.upload && onProgress) {
@@ -758,6 +852,9 @@ export async function downloadDiagnosticsBundle(): Promise<Blob> {
   if (bearerToken) {
     headers.set("Authorization", `Bearer ${bearerToken}`);
   }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
   const res = await fetch(getDiagnosticsBundleUrl(), {
     method: "GET",
     credentials: "include",
@@ -791,4 +888,347 @@ export async function downloadDiagnosticsBundle(): Promise<Blob> {
   }
 
   return blob;
+}
+
+// --- Phase 3: AI Suite (Config, Case Generation, Run Analysis, Log Diagnostics) ---
+
+export async function getAIConfig(): Promise<AIConfig> {
+  return requestJson<AIConfig>("/api/v1/ai/config", {
+    method: "GET",
+  });
+}
+
+export async function updateAIConfig(
+  req: AIConfigUpdateRequest
+): Promise<AIConfig> {
+  return requestJson<AIConfig>("/api/v1/ai/config", {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function generateAICase(
+  req: AIGenerateCaseRequest
+): Promise<AIGenerateCaseResponse> {
+  return requestJson<AIGenerateCaseResponse>("/api/v1/ai/generate-case", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function analyzeTestRunAI(
+  runId: string
+): Promise<AIRunAnalysisResponse> {
+  return requestJson<AIRunAnalysisResponse>(
+    `/api/v1/test-runs/${encodeURIComponent(runId)}/ai-analyze`,
+    {
+      method: "POST",
+    }
+  );
+}
+
+export async function diagnoseLogsAI(
+  req: AILogDiagnosisRequest
+): Promise<AILogDiagnosisResponse> {
+  return requestJson<AILogDiagnosisResponse>("/api/v1/ai/diagnose-logs", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+// --- Phase 3: Enterprise Multi-Tenant RBAC, SSO, Approvals, Audit, Watermark & Cloud Billing ---
+
+export interface WorkspaceRecordView extends WorkspaceInfo {
+  usedDeviceSeconds?: number;
+  requireBorrowApproval?: boolean;
+}
+
+export interface ListWorkspacesResponse {
+  workspaces: WorkspaceRecordView[];
+  activeWorkspaceId: string;
+  role: string;
+}
+
+export interface CreateWorkspaceInput {
+  id?: string;
+  name: string;
+  plan?: WorkspacePlan | string;
+  maxConcurrentRuns?: number;
+  monthlyAiCredits?: number;
+  requireBorrowApproval?: boolean;
+}
+
+export async function listWorkspaces(): Promise<ListWorkspacesResponse> {
+  const resp = await requestJson<{
+    workspaces?: WorkspaceRecordView[];
+    activeWorkspaceId?: string;
+    role?: string;
+  }>("/api/v1/ee/workspaces", {
+    method: "GET",
+  });
+  return {
+    workspaces: Array.isArray(resp.workspaces) ? resp.workspaces : [],
+    activeWorkspaceId: resp.activeWorkspaceId || activeWorkspaceId || "default",
+    role: resp.role || "viewer",
+  };
+}
+
+export async function createWorkspace(
+  req: CreateWorkspaceInput
+): Promise<WorkspaceRecordView> {
+  return requestJson<WorkspaceRecordView>("/api/v1/ee/workspaces", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function listWorkspaceMembers(
+  workspaceId: string
+): Promise<WorkspaceMember[]> {
+  const resp = await requestJson<{ members?: WorkspaceMember[] }>(
+    `/api/v1/ee/workspaces/${encodeURIComponent(workspaceId)}/members`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.members) ? resp.members : [];
+}
+
+export interface UpsertWorkspaceMemberInput {
+  userId?: string;
+  username?: string;
+  role: WorkspaceRole;
+}
+
+export async function upsertWorkspaceMember(
+  workspaceId: string,
+  req: UpsertWorkspaceMemberInput
+): Promise<WorkspaceMember> {
+  return requestJson<WorkspaceMember>(
+    `/api/v1/ee/workspaces/${encodeURIComponent(workspaceId)}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export async function removeWorkspaceMember(
+  workspaceId: string,
+  userId: string
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/ee/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" }
+  );
+}
+
+export interface SSOConfigView extends SSOConfig {
+  clientSecretMasked?: string;
+}
+
+export interface SSOConfigUpdateInput {
+  enabled: boolean;
+  protocol: SSOProtocol | string;
+  issuerUrl: string;
+  clientId: string;
+  clientSecret?: string;
+  allowedDomains: string[];
+  defaultRole: WorkspaceRole;
+}
+
+export async function getSSOConfig(): Promise<SSOConfigView> {
+  return requestJson<SSOConfigView>("/api/v1/ee/sso/config", {
+    method: "GET",
+  });
+}
+
+export async function updateSSOConfig(
+  req: SSOConfigUpdateInput
+): Promise<SSOConfigView> {
+  return requestJson<SSOConfigView>("/api/v1/ee/sso/config", {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+export interface SSOLoginInput {
+  workspaceId?: string;
+  idToken?: string;
+  accessToken?: string;
+  code?: string;
+  redirectUri?: string;
+  email?: string;
+  username?: string;
+  assertion?: string;
+  password?: string;
+}
+
+export interface SSOLoginResponse {
+  token: string;
+  user: AuthUser;
+  workspaceId: string;
+}
+
+export async function ssoLogin(req: SSOLoginInput): Promise<SSOLoginResponse> {
+  const resp = await requestJson<SSOLoginResponse>("/api/v1/ee/sso/login", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+  setAccessToken(resp.token);
+  cachedAuthMode = "password";
+  if (resp.workspaceId || resp.user?.workspaceId) {
+    setActiveWorkspaceId(resp.workspaceId || resp.user.workspaceId);
+  }
+  return resp;
+}
+
+export interface ListApprovalsResponse {
+  approvals: DeviceApproval[];
+  requireBorrowApproval: boolean;
+}
+
+export async function listApprovals(
+  status?: string
+): Promise<ListApprovalsResponse> {
+  const qs =
+    status && status.trim().length > 0
+      ? `?status=${encodeURIComponent(status.trim())}`
+      : "";
+  const resp = await requestJson<{
+    approvals?: DeviceApproval[];
+    requireBorrowApproval?: boolean;
+  }>(`/api/v1/ee/approvals${qs}`, {
+    method: "GET",
+  });
+  return {
+    approvals: Array.isArray(resp.approvals) ? resp.approvals : [],
+    requireBorrowApproval: Boolean(resp.requireBorrowApproval),
+  };
+}
+
+export interface CreateApprovalInput {
+  serial: string;
+  durationMinutes: number;
+  reason: string;
+}
+
+export async function createApproval(
+  req: CreateApprovalInput
+): Promise<DeviceApproval> {
+  return requestJson<DeviceApproval>("/api/v1/ee/approvals", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export interface ReviewApprovalInput {
+  approved?: boolean;
+  status?: DeviceApprovalStatus | string;
+}
+
+export async function reviewApproval(
+  approvalId: string,
+  req: ReviewApprovalInput
+): Promise<DeviceApproval> {
+  return requestJson<DeviceApproval>(
+    `/api/v1/ee/approvals/${encodeURIComponent(approvalId)}/review`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export async function updateApprovalPolicy(
+  requireBorrowApproval: boolean
+): Promise<{
+  ok: boolean;
+  workspaceId: string;
+  requireBorrowApproval: boolean;
+}> {
+  return requestJson<{
+    ok: boolean;
+    workspaceId: string;
+    requireBorrowApproval: boolean;
+  }>("/api/v1/ee/approvals/policy", {
+    method: "PUT",
+    body: JSON.stringify({ requireBorrowApproval }),
+  });
+}
+
+export async function listAuditLogs(opts?: {
+  action?: string;
+  limit?: number;
+}): Promise<AuditLogEntry[]> {
+  const params = new URLSearchParams();
+  if (opts?.action?.trim()) {
+    params.set("action", opts.action.trim());
+  }
+  if (opts?.limit && opts.limit > 0) {
+    params.set("limit", String(opts.limit));
+  }
+  const qs = params.toString();
+  const resp = await requestJson<{ logs?: AuditLogEntry[] }>(
+    `/api/v1/ee/audit-logs${qs ? `?${qs}` : ""}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.logs) ? resp.logs : [];
+}
+
+export async function getWatermarkPolicy(): Promise<WatermarkPolicy> {
+  return requestJson<WatermarkPolicy>("/api/v1/ee/watermark", {
+    method: "GET",
+  });
+}
+
+export async function updateWatermarkPolicy(
+  req: WatermarkPolicy
+): Promise<WatermarkPolicy> {
+  return requestJson<WatermarkPolicy>("/api/v1/ee/watermark", {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+export interface BillingUsageResponse extends WorkspaceInfo {
+  workspaceId: string;
+  remainingAiCredits: number;
+  usedDeviceSeconds: number;
+  requireBorrowApproval: boolean;
+}
+
+export async function getBillingUsage(): Promise<BillingUsageResponse> {
+  return requestJson<BillingUsageResponse>("/api/v1/ee/billing/usage", {
+    method: "GET",
+  });
+}
+
+export interface UpdateBillingPlanInput {
+  plan?: WorkspacePlan | string;
+  maxConcurrentRuns?: number;
+  monthlyAiCredits?: number;
+  resetUsedCredits?: boolean;
+}
+
+export async function updateBillingPlan(
+  req: UpdateBillingPlanInput
+): Promise<BillingUsageResponse> {
+  return requestJson<BillingUsageResponse>("/api/v1/ee/billing/plan", {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+// --- Phase 3: WebRTC P2P / HTTP Signaling ---
+
+export async function negotiateWebRTCOffer(
+  sessionId: string,
+  offer: WebRTCOfferRequest
+): Promise<WebRTCAnswerResponse> {
+  return requestJson<WebRTCAnswerResponse>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`,
+    {
+      method: "POST",
+      body: JSON.stringify(offer),
+    }
+  );
 }

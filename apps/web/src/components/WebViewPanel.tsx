@@ -12,7 +12,7 @@ import {
   RotateCw,
   Trash2,
 } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildWebViewCdpWsUrl,
   evalWebView,
@@ -60,6 +60,22 @@ export const WebViewPanel: React.FC<WebViewPanelProps> = ({
 
   const [cdpWsUrl, setCdpWsUrl] = useState<string>("");
   const [copiedCdpUrl, setCopiedCdpUrl] = useState(false);
+
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      if (navRefreshTimerRef.current !== null) {
+        clearTimeout(navRefreshTimerRef.current);
+        navRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const makeTargetKey = (t: WebViewTarget) => `${t.socketName}::${t.id}`;
 
@@ -137,7 +153,13 @@ export const WebViewPanel: React.FC<WebViewPanelProps> = ({
       const ok = await copyTextToHostClipboard(url);
       if (ok) {
         setCopiedCdpUrl(true);
-        setTimeout(() => setCopiedCdpUrl(false), 1600);
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedCdpUrl(false);
+        }, 1600);
       }
     } catch {
       // Ignore clipboard failure
@@ -193,12 +215,22 @@ export const WebViewPanel: React.FC<WebViewPanelProps> = ({
     setNavBusy(true);
     setError(null);
     try {
-      await evalWebView(serial, {
+      const res = await evalWebView(serial, {
         socketName: activeTarget.socketName,
         targetId: activeTarget.id,
         expression: `__cdp__:Page.navigate:${targetUrl}`,
       });
-      setTimeout(() => void loadTargets(), 500);
+      if (res.isError) {
+        setError(res.result || "页面跳转失败");
+        return;
+      }
+      if (navRefreshTimerRef.current !== null) {
+        clearTimeout(navRefreshTimerRef.current);
+      }
+      navRefreshTimerRef.current = setTimeout(() => {
+        navRefreshTimerRef.current = null;
+        void loadTargets();
+      }, 500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "页面跳转失败");
     } finally {
@@ -213,11 +245,14 @@ export const WebViewPanel: React.FC<WebViewPanelProps> = ({
     setNavBusy(true);
     setError(null);
     try {
-      await evalWebView(serial, {
+      const res = await evalWebView(serial, {
         socketName: activeTarget.socketName,
         targetId: activeTarget.id,
         expression: "__cdp__:Page.reload",
       });
+      if (res.isError) {
+        setError(res.result || "刷新页面失败");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "刷新页面失败");
     } finally {

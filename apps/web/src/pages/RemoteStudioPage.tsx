@@ -32,6 +32,7 @@ import {
   SyncGroupPanel,
 } from "../components/SyncGroupPanel";
 import { UIInspectorPanel } from "../components/UIInspectorPanel";
+import { WatermarkOverlay } from "../components/WatermarkOverlay";
 import { WebViewPanel } from "../components/WebViewPanel";
 import {
   buildRecordedTouchStep,
@@ -45,6 +46,7 @@ import {
   RemoteSessionController,
   type SessionConnectionState,
   type SessionHudStats,
+  type SessionTransportMode,
 } from "../features/remote/sessionController";
 import { computeStageRect } from "../features/remote/touchMapper";
 import { createVideoDecoderEngine } from "../features/remote/videoDecoder";
@@ -98,6 +100,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const touchSurfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const controllerRef = useRef<RemoteSessionController | null>(null);
   const mountedSessionIdRef = useRef<string | null>(null);
@@ -109,6 +112,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     useState<RemoteSessionController | null>(null);
   const [connectionState, setConnectionState] =
     useState<SessionConnectionState>("connecting");
+  const [switchingTransport, setSwitchingTransport] = useState(false);
   const [disconnectReason, setDisconnectReason] = useState<string | null>(null);
   const [screenMeta, setScreenMeta] = useState<ScreenMeta | null>(null);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
@@ -290,6 +294,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       initialQualityPreset: activeSession.qualityPreset || "hd",
       decoder,
       touchElement: touchEl,
+      webrtcVideoElement: webrtcVideoRef.current,
       onStateChange: (st, reason) => {
         if (controllerRef.current !== ctrl) {
           return;
@@ -701,10 +706,27 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     isDeviceUnplugged ||
     ((connectionState === "closed" || connectionState === "error") &&
       Boolean(disconnectReason));
+  const isWebRTCEngine = hudStats.engineName === "WebRTC H.264";
   const isCanvasEngine =
     hudStats.engineName === "WebCodecs GPU" ||
     hudStats.engineName === "MJPEG Canvas";
   const isInspectorTabActive = panelOpen && activeRightTab === "inspector";
+
+  const handleSwitchTransportMode = useCallback(
+    async (mode: SessionTransportMode) => {
+      const ctrl = controllerRef.current;
+      if (!ctrl || switchingTransport) {
+        return;
+      }
+      setSwitchingTransport(true);
+      try {
+        await ctrl.switchTransportMode(mode);
+      } finally {
+        setSwitchingTransport(false);
+      }
+    },
+    [switchingTransport]
+  );
 
   const resolvedExtensionTabs = useMemo<StudioTabDescriptor[]>(() => {
     const base = extensionTabs ?? DEFAULT_STUDIO_EXTENSION_SLOTS;
@@ -820,6 +842,8 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         stats={hudStats}
         connectionState={connectionState}
         panelOpen={panelOpen}
+        transportMode={hudStats.transportMode ?? "ws"}
+        switchingTransport={switchingTransport}
         recorderMode={recorderMode}
         recordedStepsCount={recordedSteps.length}
         activeSyncFollowersCount={
@@ -830,6 +854,11 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
           setPanelOpen(true);
           setActiveRightTab("sync");
         }}
+        onSwitchTransportMode={
+          device.platform === "ios"
+            ? undefined
+            : (mode) => void handleSwitchTransportMode(mode)
+        }
         onSelectQuality={(preset: QualityPresetName) =>
           controllerRef.current?.setQuality(preset)
         }
@@ -918,11 +947,27 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                       muted
                       playsInline
                       className={
-                        !isCanvasEngine
+                        !isCanvasEngine && !isWebRTCEngine
                           ? "block h-full w-full object-fill pointer-events-none"
                           : "hidden"
                       }
                     />
+                    <video
+                      ref={webrtcVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      data-testid="webrtc-video-surface"
+                      onLoadedData={() => setHasFirstFrame(true)}
+                      className={
+                        isWebRTCEngine
+                          ? "block h-full w-full object-fill pointer-events-none"
+                          : "hidden"
+                      }
+                    />
+
+                    {/* Dynamic Anti-Leakage Enterprise Screen Watermark */}
+                    <WatermarkOverlay username={currentUser?.name} />
 
                     {/* First-frame handshake overlay */}
                     {!hasFirstFrame && !isStreamInterrupted && (

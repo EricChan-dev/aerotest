@@ -9,6 +9,7 @@ import {
   Network,
   RefreshCw,
   Search,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -21,6 +22,7 @@ import type {
   SidecarLogEntry,
   SidecarStatus,
 } from "../types/desktop";
+import { AILogDiagnosisModal } from "./AILogDiagnosisModal";
 
 export interface DesktopHostModalProps {
   open: boolean;
@@ -57,6 +59,7 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [aiDiagOpen, setAiDiagOpen] = useState<boolean>(false);
 
   const logViewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -506,6 +509,16 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => setAiDiagOpen(true)}
+                  data-testid="desktop-btn-ai-diagnose"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-500/45 bg-indigo-500/20 px-2.5 text-[11px] font-semibold text-indigo-200 transition-colors hover:bg-indigo-600 hover:text-white"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>✨ AI 智能排障</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleCopyLogs}
                   data-testid="desktop-btn-copy-logs"
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
@@ -574,6 +587,20 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
           </div>
         </div>
       </div>
+      <AILogDiagnosisModal
+        open={aiDiagOpen}
+        onClose={() => setAiDiagOpen(false)}
+        source="sidecar"
+        deviceModel={nodeName || mode}
+        title="桌面 Sidecar 引擎 AI 智能排障助手"
+        logs={(filteredLogs.length > 0 ? filteredLogs : logs)
+          .slice(-180)
+          .map(
+            (l) =>
+              `[${formatLogTime(l.ts)}] [${l.stream.toUpperCase()}] ${l.text}`
+          )
+          .join("\n")}
+      />
     </div>
   );
 };

@@ -6,6 +6,7 @@ import {
   BatteryMedium,
   Cable,
   Check,
+  ClipboardSignature,
   Copy,
   Cpu,
   MonitorPlay,
@@ -25,6 +26,7 @@ export interface DeviceCardProps {
   onConnect: (device: DeviceSnapshot, takeover: boolean) => void;
   onRenameAlias: (serial: string, alias: string) => Promise<unknown>;
   onConfigureWDA?: (device: DeviceSnapshot) => void;
+  onRequestBorrow?: (device: DeviceSnapshot) => void;
 }
 
 export function formatDeviceDisplayName(device: DeviceSnapshot): string {
@@ -52,6 +54,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   onConnect,
   onRenameAlias,
   onConfigureWDA,
+  onRequestBorrow,
 }) => {
   const [editingAlias, setEditingAlias] = useState(false);
   const [aliasDraft, setAliasDraft] = useState(device.alias || "");
@@ -80,7 +83,11 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   const isBusy = device.state === "BUSY";
   const isOffline = device.state === "OFFLINE";
 
-  const isAdmin = currentUser?.role?.toLowerCase() === "admin";
+  const roleLower = currentUser?.role?.toLowerCase() ?? "";
+  const isAdmin =
+    roleLower === "admin" ||
+    roleLower === "super_admin" ||
+    roleLower === "workspace_admin";
   const isSameOwner =
     Boolean(currentUser?.id) &&
     currentUser?.id === device.lease?.ownerUserId;
@@ -383,6 +390,19 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
             </button>
           )}
         </div>
+
+        {!isOffline && onRequestBorrow && (
+          <button
+            type="button"
+            onClick={() => onRequestBorrow(device)}
+            title="提交设备借用审批申请"
+            data-testid={`borrow-request-btn-${device.serial}`}
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-subtle bg-canvas px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-blue-600 dark:hover:text-blue-400"
+          >
+            <ClipboardSignature className="h-3.5 w-3.5" />
+            <span>申请借用</span>
+          </button>
+        )}
 
         {isIOS && !isOffline && onConfigureWDA && (
           <button

@@ -21,8 +21,11 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  clampNorm,
   LOCATOR_STRATEGY_OPTIONS,
   nextDraftStepId,
+  normalizeStepOnTypeChange,
+  normalizeStepsForSave,
   STEP_TYPE_OPTIONS,
 } from "../features/automation/recorderEngine";
 import { createProject, createTestCase, listProjects } from "../lib/api";
@@ -164,7 +167,7 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
         name: trimmedName,
         description: `由远控工作台非阻塞语义录制生成 (${steps.length} 步)`,
         platform,
-        steps: normalizeOrders(steps),
+        steps: normalizeStepsForSave(steps),
       });
       if (mode !== "idle") {
         onStop();
@@ -391,9 +394,15 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
                 <select
                   value={step.type}
                   aria-label={`步骤 ${idx + 1} 类型`}
-                  onChange={(e) =>
-                    updateStep(idx, { type: e.target.value as StepType })
-                  }
+                  onChange={(e) => {
+                    const normalized = normalizeStepOnTypeChange(
+                      step,
+                      e.target.value as StepType
+                    );
+                    onChangeSteps(
+                      steps.map((s, i) => (i === idx ? normalized : s))
+                    );
+                  }}
                   className="h-7 rounded-lg border border-subtle bg-surface px-2 text-[11px] text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
                 >
                   {STEP_TYPE_OPTIONS.map((opt) => (
@@ -417,6 +426,111 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
                   <option value="continue">失败继续 (continue)</option>
                 </select>
               </div>
+
+              {step.type === "swipe" && (
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  <label className="flex items-center justify-between gap-1 rounded-lg border border-subtle bg-surface px-2 py-1">
+                    <span className="text-[var(--text-muted)]">起X</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={1}
+                      value={step.target?.normX ?? 0.5}
+                      aria-label={`步骤 ${idx + 1} 起点 normX`}
+                      onChange={(e) => {
+                        const nx = clampNorm(
+                          Number.parseFloat(e.target.value || "0.5")
+                        );
+                        const ny = step.target?.normY ?? 0.75;
+                        const ex = step.endNormX ?? 0.5;
+                        const ey = step.endNormY ?? 0.25;
+                        updateStep(idx, {
+                          strategy: "coordinates",
+                          target: { ...(step.target ?? {}), normX: nx, normY: ny },
+                          selector: `${nx},${ny}->${ex},${ey}`,
+                        });
+                      }}
+                      className="w-14 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-lg border border-subtle bg-surface px-2 py-1">
+                    <span className="text-[var(--text-muted)]">起Y</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={1}
+                      value={step.target?.normY ?? 0.75}
+                      aria-label={`步骤 ${idx + 1} 起点 normY`}
+                      onChange={(e) => {
+                        const nx = step.target?.normX ?? 0.5;
+                        const ny = clampNorm(
+                          Number.parseFloat(e.target.value || "0.75")
+                        );
+                        const ex = step.endNormX ?? 0.5;
+                        const ey = step.endNormY ?? 0.25;
+                        updateStep(idx, {
+                          strategy: "coordinates",
+                          target: { ...(step.target ?? {}), normX: nx, normY: ny },
+                          selector: `${nx},${ny}->${ex},${ey}`,
+                        });
+                      }}
+                      className="w-14 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-lg border border-subtle bg-surface px-2 py-1">
+                    <span className="text-[var(--text-muted)]">终X</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={1}
+                      value={step.endNormX ?? 0.5}
+                      aria-label={`步骤 ${idx + 1} 终点 endNormX`}
+                      onChange={(e) => {
+                        const nx = step.target?.normX ?? 0.5;
+                        const ny = step.target?.normY ?? 0.75;
+                        const ex = clampNorm(
+                          Number.parseFloat(e.target.value || "0.5")
+                        );
+                        const ey = step.endNormY ?? 0.25;
+                        updateStep(idx, {
+                          strategy: "coordinates",
+                          endNormX: ex,
+                          selector: `${nx},${ny}->${ex},${ey}`,
+                        });
+                      }}
+                      className="w-14 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-lg border border-subtle bg-surface px-2 py-1">
+                    <span className="text-[var(--text-muted)]">终Y</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={1}
+                      value={step.endNormY ?? 0.25}
+                      aria-label={`步骤 ${idx + 1} 终点 endNormY`}
+                      onChange={(e) => {
+                        const nx = step.target?.normX ?? 0.5;
+                        const ny = step.target?.normY ?? 0.75;
+                        const ex = step.endNormX ?? 0.5;
+                        const ey = clampNorm(
+                          Number.parseFloat(e.target.value || "0.25")
+                        );
+                        updateStep(idx, {
+                          strategy: "coordinates",
+                          endNormY: ey,
+                          selector: `${nx},${ny}->${ex},${ey}`,
+                        });
+                      }}
+                      className="w-14 bg-transparent text-right text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
 
               {needsLocator(step.type) && (
                 <div className="flex items-center gap-1.5">
