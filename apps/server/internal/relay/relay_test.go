@@ -855,3 +855,65 @@ func (s *fakeInMemorySession) Stop() error {
 	s.wg.Wait()
 	return nil
 }
+
+func TestRawStreamRelay_BidirectionalAndEmbeddedBridge(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+
+	if !IsRawStreamID("raw_shell_123") || IsRawStreamID("ses_video_123") {
+		t.Fatal("unexpected IsRawStreamID classification")
+	}
+
+	h, err := hub.NewHub(context.Background(), hub.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge := NewLocalMemoryBridge(h, mgr)
+	defer bridge.Close()
+
+	const streamID = "raw_shell_test_01"
+	rawSess := mgr.GetOrCreateRawStream(streamID)
+
+	agentPipe, err := bridge.OpenSessionStream(context.Background(), streamID)
+	if err != nil {
+		t.Fatalf("OpenSessionStream(%s) error: %v", streamID, err)
+	}
+	defer agentPipe.Close()
+
+	// Send initial shell prompt from Agent BEFORE viewer attaches to ensure zero startup data loss!
+	if err := agentPipe.SendBinaryFrame(context.Background(), []byte("s9863a:/ $ ")); err != nil {
+		t.Fatalf("agent SendBinaryFrame error: %v", err)
+	}
+
+	viewerClient, viewerServer := NewMemoryStreamPipePair(streamID, 16)
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- rawSess.ServeViewer(context.Background(), viewerServer)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	prompt, err := viewerClient.RecvBinaryFrame(ctx)
+	if err != nil || string(prompt) != "s9863a:/ $ " {
+		t.Fatalf("viewer RecvBinaryFrame = %q, err=%v", string(prompt), err)
+	}
+
+	// Viewer writes command downstream -> Agent receives 1:1 raw bytes (not filtered by 0x10..0x17 video rules!)
+	if err := viewerClient.SendBinaryFrame(ctx, []byte("echo aerotest_ok\n")); err != nil {
+		t.Fatalf("viewer SendBinaryFrame error: %v", err)
+	}
+	cmdIn, err := agentPipe.RecvBinaryFrame(ctx)
+	if err != nil || string(cmdIn) != "echo aerotest_ok\n" {
+		t.Fatalf("agent RecvBinaryFrame = %q, err=%v", string(cmdIn), err)
+	}
+
+	// Closing viewer tears down ServeViewer promptly
+	_ = viewerClient.Close()
+	select {
+	case <-serveDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeViewer did not terminate after viewer closed")
+	}
+}
+

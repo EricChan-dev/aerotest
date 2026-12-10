@@ -63,6 +63,9 @@ type Server struct {
 	webMu sync.RWMutex
 	webFS fs.FS
 
+	transfersMu sync.Mutex
+	transfers   map[string]apkTransferEntry
+
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
 	wsMu           sync.Mutex
@@ -111,6 +114,7 @@ func NewServer(cfg Config) (*Server, error) {
 		logger:          logger,
 		apiMux:          http.NewServeMux(),
 		webFS:           cfg.WebFS,
+		transfers:       make(map[string]apkTransferEntry),
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
 	}
@@ -200,6 +204,9 @@ func (s *Server) registerRoutes() {
 	// Distributed Agent WebSockets
 	s.apiMux.HandleFunc("GET /api/v1/agent/control", s.handleAgentControlWS)
 	s.apiMux.HandleFunc("GET /api/v1/agent/stream/{sessionId}", s.handleAgentStreamWS)
+
+	// M2 App Management, UI Hierarchy Inspector, Live Logcat & Interactive Shell endpoints
+	s.registerM2Routes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.
@@ -1050,11 +1057,19 @@ func (s *Server) handleAgentStreamWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, relayExists := s.relay.GetSession(sessionID)
-	_, hubExists := s.hub.GetSession(sessionID)
-	if !relayExists && !hubExists {
-		writeError(w, http.StatusNotFound, "session not found")
-		return
+	isRaw := relay.IsRawStreamID(sessionID)
+	if isRaw {
+		if _, rawExists := s.relay.GetRawStream(sessionID); !rawExists {
+			writeError(w, http.StatusNotFound, "raw stream not found")
+			return
+		}
+	} else {
+		_, relayExists := s.relay.GetSession(sessionID)
+		_, hubExists := s.hub.GetSession(sessionID)
+		if !relayExists && !hubExists {
+			writeError(w, http.StatusNotFound, "session not found")
+			return
+		}
 	}
 
 	wsCtx, leaveWS, wsOK := s.enterWS(r.Context())
@@ -1068,7 +1083,12 @@ func (s *Server) handleAgentStreamWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	pipe := relay.NewWSStreamPipe(sessionID, conn, s.wsPingInterval)
+	var pipe protocol.StreamPipe
+	if isRaw {
+		pipe = relay.NewRawWSStreamPipe(sessionID, conn, s.wsPingInterval)
+	} else {
+		pipe = relay.NewWSStreamPipe(sessionID, conn, s.wsPingInterval)
+	}
 	defer pipe.Close()
 
 	_ = s.relay.ServeAgentStream(wsCtx, sessionID, pipe)

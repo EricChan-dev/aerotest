@@ -100,10 +100,12 @@ type Runtime struct {
 
 	mu         sync.Mutex
 	stopping   bool
+	runCtx     context.Context
 	rawStates  map[string]string
 	inspecting map[string]bool
 	devices    map[string]protocol.DeviceSnapshot
 	sessions   map[string]ActiveSession
+	streams    map[string]*activeRawStream
 
 	closeOnce sync.Once
 	cancelFn  context.CancelFunc
@@ -197,6 +199,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		inspecting:             make(map[string]bool),
 		devices:                make(map[string]protocol.DeviceSnapshot),
 		sessions:               make(map[string]ActiveSession),
+		streams:                make(map[string]*activeRawStream),
 	}
 
 	if cfg.SessionStarter != nil {
@@ -232,6 +235,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		cancel()
 		return nil
 	}
+	r.runCtx = runCtx
 	r.cancelFn = cancel
 	r.mu.Unlock()
 	defer cancel()
@@ -354,6 +358,9 @@ func (r *Runtime) HandleControl(ctx context.Context, env protocol.ControlEnvelop
 		return protocol.ControlAckPayload{OK: true}, nil
 
 	default:
+		if ack, handled, err := r.handleM2Control(ctx, env); handled {
+			return ack, err
+		}
 		return failAck(fmt.Errorf("unsupported control type %q", env.Type))
 	}
 }
@@ -524,10 +531,18 @@ func (r *Runtime) stopAllSessions() {
 		active = append(active, sess)
 		delete(r.sessions, id)
 	}
+	rawActive := make([]*activeRawStream, 0, len(r.streams))
+	for id, st := range r.streams {
+		rawActive = append(rawActive, st)
+		delete(r.streams, id)
+	}
 	r.mu.Unlock()
 
 	for _, sess := range active {
 		_ = sess.Stop()
+	}
+	for _, st := range rawActive {
+		st.stop()
 	}
 }
 
@@ -641,6 +656,7 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 	var (
 		offlineSerials   []string
 		sessionsToStop   []ActiveSession
+		streamsToStop    []*activeRawStream
 		serialsToInspect []string
 	)
 
@@ -658,6 +674,12 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 				if sess.Serial() == serial {
 					sessionsToStop = append(sessionsToStop, sess)
 					delete(r.sessions, id)
+				}
+			}
+			for id, st := range r.streams {
+				if st.serial == serial {
+					streamsToStop = append(streamsToStop, st)
+					delete(r.streams, id)
 				}
 			}
 		}
@@ -685,6 +707,9 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 			Serial:    sess.Serial(),
 			ErrMsg:    "device disconnected",
 		})
+	}
+	for _, st := range streamsToStop {
+		st.stop()
 	}
 
 	for _, serial := range offlineSerials {

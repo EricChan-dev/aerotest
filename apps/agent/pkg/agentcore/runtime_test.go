@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -632,4 +633,327 @@ func TestRuntime_TransientInspectSelfHealAndShutdownStoppingGuard(t *testing.T) 
 		t.Fatal("Run() did not finish after Close()")
 	}
 }
+
+type m2FakeBridge struct {
+	*fakeBridge
+	transfers map[string][]byte
+	realPipes map[string]protocol.StreamPipe
+}
+
+func newM2FakeBridge() *m2FakeBridge {
+	return &m2FakeBridge{
+		fakeBridge: newFakeBridge(),
+		transfers:  make(map[string][]byte),
+		realPipes:  make(map[string]protocol.StreamPipe),
+	}
+}
+
+func (b *m2FakeBridge) DownloadTransfer(_ context.Context, transferID string, dst io.Writer) error {
+	b.mu.Lock()
+	data, ok := b.transfers[transferID]
+	b.mu.Unlock()
+	if !ok {
+		return io.ErrUnexpectedEOF
+	}
+	_, err := dst.Write(data)
+	return err
+}
+
+func (b *m2FakeBridge) OpenSessionStream(_ context.Context, sessionID string) (protocol.StreamPipe, error) {
+	a, s := newTestDuplexPipes(sessionID)
+	b.mu.Lock()
+	b.realPipes[sessionID] = s
+	b.mu.Unlock()
+	return a, nil
+}
+
+type testDuplexPipe struct {
+	id     string
+	tx     chan []byte
+	rx     <-chan []byte
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newTestDuplexPipes(id string) (*testDuplexPipe, *testDuplexPipe) {
+	ab := make(chan []byte, 32)
+	ba := make(chan []byte, 32)
+	cl := make(chan struct{})
+	p1 := &testDuplexPipe{id: id, tx: ab, rx: ba, closed: cl}
+	p2 := &testDuplexPipe{id: id, tx: ba, rx: ab, closed: cl}
+	return p1, p2
+}
+
+func (p *testDuplexPipe) SessionID() string { return p.id }
+func (p *testDuplexPipe) SendBinaryFrame(ctx context.Context, frame []byte) error {
+	cp := append([]byte(nil), frame...)
+	select {
+	case <-p.closed:
+		return io.ErrClosedPipe
+	case <-ctx.Done():
+		return ctx.Err()
+	case p.tx <- cp:
+		return nil
+	}
+}
+func (p *testDuplexPipe) RecvBinaryFrame(ctx context.Context) ([]byte, error) {
+	select {
+	case f := <-p.rx:
+		return f, nil
+	default:
+	}
+	select {
+	case f := <-p.rx:
+		return f, nil
+	case <-p.closed:
+		return nil, io.EOF
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+func (p *testDuplexPipe) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
+}
+
+type m2FakeADB struct {
+	*fakeADB
+	apps            []protocol.AppPackageInfo
+	installedBytes  []byte
+	launchedPkg     string
+	stoppedPkg      string
+	uninstalledPkg  string
+	uiResult        protocol.UIHierarchyResult
+	shellStreamHook func(cmd string) (net.Conn, error)
+}
+
+func (a *m2FakeADB) ListPackages(_ context.Context, _ string, includeSystem bool) ([]protocol.AppPackageInfo, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []protocol.AppPackageInfo
+	for _, app := range a.apps {
+		if !includeSystem && app.IsSystem {
+			continue
+		}
+		out = append(out, app)
+	}
+	return out, nil
+}
+
+func (a *m2FakeADB) InstallAPK(_ context.Context, _ string, localAPKPath string) error {
+	b, err := os.ReadFile(localAPKPath)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.installedBytes = b
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *m2FakeADB) UninstallPackage(_ context.Context, _, pkg string) error {
+	a.mu.Lock()
+	a.uninstalledPkg = pkg
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *m2FakeADB) LaunchPackage(_ context.Context, _, pkg string) error {
+	a.mu.Lock()
+	a.launchedPkg = pkg
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *m2FakeADB) ForceStopPackage(_ context.Context, _, pkg string) error {
+	a.mu.Lock()
+	a.stoppedPkg = pkg
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *m2FakeADB) DumpUIHierarchy(_ context.Context, serial string, w, h int) (protocol.UIHierarchyResult, error) {
+	a.mu.Lock()
+	res := a.uiResult
+	a.mu.Unlock()
+	res.Serial = serial
+	res.Width = w
+	res.Height = h
+	return res, nil
+}
+
+func (a *m2FakeADB) OpenShellStream(_ context.Context, _, cmd string) (net.Conn, error) {
+	if a.shellStreamHook != nil {
+		return a.shellStreamHook(cmd)
+	}
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+
+func TestRuntime_M2ControlsAndLiveStreams(t *testing.T) {
+	bridge := newM2FakeBridge()
+	bridge.transfers["tr_apk_99"] = []byte("FAKE_APK_BINARY_DATA")
+
+	baseADB := newFakeADB()
+	baseADB.initial["Qin2Pro1911000823"] = "device"
+	baseADB.snapshots["Qin2Pro1911000823"] = protocol.DeviceSnapshot{
+		Serial: "Qin2Pro1911000823",
+		Width:  576,
+		Height: 1440,
+		SDKInt: 28,
+	}
+
+	var clearedLogcat atomic.Bool
+	adbMock := &m2FakeADB{
+		fakeADB: baseADB,
+		apps: []protocol.AppPackageInfo{
+			{PackageName: "com.demo.app", IsRunning: true},
+			{PackageName: "com.android.settings", IsSystem: true},
+		},
+		uiResult: protocol.UIHierarchyResult{
+			DumpSource: protocol.UIDumpSourceUIAutomator,
+			Root:       protocol.UINode{ID: "0", ClassName: "android.widget.FrameLayout"},
+		},
+		shellStreamHook: func(cmd string) (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			switch cmd {
+			case "logcat -c":
+				clearedLogcat.Store(true)
+				_ = c2.Close()
+			case "logcat -v threadtime -T 200":
+				go func() {
+					_, _ = c2.Write([]byte("12-10 22:45:00.000  1000  1000 I AeroTest: log_ready\n"))
+					buf := make([]byte, 64)
+					_, _ = c2.Read(buf)
+				}()
+			case "sh":
+				go func() {
+					defer c2.Close()
+					buf := make([]byte, 256)
+					n, err := c2.Read(buf)
+					if err == nil && n > 0 {
+						_, _ = c2.Write([]byte("OUT:" + string(buf[:n])))
+					}
+				}()
+			default:
+				_ = c2.Close()
+			}
+			return c1, nil
+		},
+	}
+
+	rt, err := NewRuntime(Config{
+		AgentID: "agent-m2-test",
+		Bridge:  bridge,
+		ADB:     adbMock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = rt.Run(runCtx) }()
+	_ = bridge.waitForControl(t, protocol.CtrlAgentRegister, time.Second)
+
+	// 1. CtrlAppsList
+	listEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAppsList, "r1", 1, protocol.AppsListPayload{
+		Serial:        "Qin2Pro1911000823",
+		IncludeSystem: false,
+	})
+	listAck, err := rt.HandleControl(context.Background(), listEnv)
+	if err != nil || !listAck.OK {
+		t.Fatalf("CtrlAppsList failed: ack=%+v err=%v", listAck, err)
+	}
+	gotApps, err := protocol.DecodeControlAckData[[]protocol.AppPackageInfo](listAck)
+	if err != nil || len(gotApps) != 1 || gotApps[0].PackageName != "com.demo.app" {
+		t.Fatalf("unexpected apps list: %+v err=%v", gotApps, err)
+	}
+
+	// 2. CtrlAppInstall via TransferID download
+	instEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAppInstall, "r2", 1, protocol.AppInstallPayload{
+		Serial:     "Qin2Pro1911000823",
+		FileName:   "test.apk",
+		TransferID: "tr_apk_99",
+	})
+	if ack, err := rt.HandleControl(context.Background(), instEnv); err != nil || !ack.OK {
+		t.Fatalf("CtrlAppInstall failed: ack=%+v err=%v", ack, err)
+	}
+	if string(adbMock.installedBytes) != "FAKE_APK_BINARY_DATA" {
+		t.Fatalf("installed bytes = %q, want FAKE_APK_BINARY_DATA", string(adbMock.installedBytes))
+	}
+
+	// 3. Launch / Stop / Uninstall
+	for _, ct := range []protocol.ControlType{protocol.CtrlAppLaunch, protocol.CtrlAppStop, protocol.CtrlAppUninstall} {
+		env, _ := protocol.NewControlEnvelope(ct, "r_act", 1, protocol.AppPackagePayload{
+			Serial:      "Qin2Pro1911000823",
+			PackageName: "com.demo.app",
+		})
+		if ack, err := rt.HandleControl(context.Background(), env); err != nil || !ack.OK {
+			t.Fatalf("%s failed: ack=%+v err=%v", ct, ack, err)
+		}
+	}
+	if adbMock.launchedPkg != "com.demo.app" || adbMock.stoppedPkg != "com.demo.app" || adbMock.uninstalledPkg != "com.demo.app" {
+		t.Fatalf("lifecycle calls mismatch: launch=%q stop=%q uninstall=%q", adbMock.launchedPkg, adbMock.stoppedPkg, adbMock.uninstalledPkg)
+	}
+
+	// 4. CtrlUIDump
+	dumpEnv, _ := protocol.NewControlEnvelope(protocol.CtrlUIDump, "r_ui", 1, protocol.UIDumpPayload{Serial: "Qin2Pro1911000823"})
+	dumpAck, err := rt.HandleControl(context.Background(), dumpEnv)
+	if err != nil || !dumpAck.OK {
+		t.Fatalf("CtrlUIDump failed: ack=%+v err=%v", dumpAck, err)
+	}
+	uiTree, err := protocol.DecodeControlAckData[protocol.UIHierarchyResult](dumpAck)
+	if err != nil || uiTree.Width != 576 || uiTree.Height != 1440 {
+		t.Fatalf("unexpected UIHierarchyResult: %+v err=%v", uiTree, err)
+	}
+
+	// 5. CtrlLogcatClear + CtrlLogcatStart + CtrlStreamStop
+	clrEnv, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatClear, "r_lc", 1, protocol.LogcatClearPayload{Serial: "Qin2Pro1911000823"})
+	if ack, err := rt.HandleControl(context.Background(), clrEnv); err != nil || !ack.OK || !clearedLogcat.Load() {
+		t.Fatalf("CtrlLogcatClear failed: ack=%+v err=%v cleared=%v", ack, err, clearedLogcat.Load())
+	}
+
+	lcStart, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatStart, "r_ls", 1, protocol.LogcatStartPayload{
+		StreamID: "raw_logcat_1",
+		Serial:   "Qin2Pro1911000823",
+	})
+	if ack, err := rt.HandleControl(context.Background(), lcStart); err != nil || !ack.OK {
+		t.Fatalf("CtrlLogcatStart failed: ack=%+v err=%v", ack, err)
+	}
+	bridge.mu.Lock()
+	lcPipe := bridge.realPipes["raw_logcat_1"]
+	bridge.mu.Unlock()
+	ioCtx, ioCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer ioCancel()
+	logChunk, err := lcPipe.RecvBinaryFrame(ioCtx)
+	if err != nil || len(logChunk) == 0 {
+		t.Fatalf("logcat stream recv failed: chunk=%q err=%v", string(logChunk), err)
+	}
+
+	stopStreamEnv, _ := protocol.NewControlEnvelope(protocol.CtrlStreamStop, "r_stop", 1, protocol.StreamStopPayload{StreamID: "raw_logcat_1"})
+	if ack, err := rt.HandleControl(context.Background(), stopStreamEnv); err != nil || !ack.OK {
+		t.Fatalf("CtrlStreamStop failed: ack=%+v err=%v", ack, err)
+	}
+
+	// 6. CtrlShellStart interactive round-trip
+	shStart, _ := protocol.NewControlEnvelope(protocol.CtrlShellStart, "r_sh", 1, protocol.ShellStartPayload{
+		StreamID: "raw_shell_1",
+		Serial:   "Qin2Pro1911000823",
+	})
+	if ack, err := rt.HandleControl(context.Background(), shStart); err != nil || !ack.OK {
+		t.Fatalf("CtrlShellStart failed: ack=%+v err=%v", ack, err)
+	}
+	bridge.mu.Lock()
+	shPipe := bridge.realPipes["raw_shell_1"]
+	bridge.mu.Unlock()
+	if err := shPipe.SendBinaryFrame(ioCtx, []byte("id\n")); err != nil {
+		t.Fatalf("shell SendBinaryFrame error: %v", err)
+	}
+	shOut, err := shPipe.RecvBinaryFrame(ioCtx)
+	if err != nil || string(shOut) != "OUT:id\n" {
+		t.Fatalf("shell RecvBinaryFrame = %q, err=%v", string(shOut), err)
+	}
+}
+
 

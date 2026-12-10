@@ -31,10 +31,12 @@ type mockADBServer struct {
 	devices  string
 	trackChs []chan string
 
-	shellHandlers map[string]func(conn net.Conn)
-	forwards      map[int]string
-	pushedFiles   map[string]pushedFileRecord
-	failNextSync  string
+	shellHandlers       map[string]func(conn net.Conn)
+	defaultShellHandler func(cmd string, conn net.Conn)
+	shellCalls          []string
+	forwards            map[int]string
+	pushedFiles         map[string]pushedFileRecord
+	failNextSync        string
 }
 
 type pushedFileRecord struct {
@@ -95,6 +97,20 @@ func (s *mockADBServer) SetShellHandler(cmd string, fn func(conn net.Conn)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shellHandlers[cmd] = fn
+}
+
+func (s *mockADBServer) SetDefaultShellHandler(fn func(cmd string, conn net.Conn)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.defaultShellHandler = fn
+}
+
+func (s *mockADBServer) ShellCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.shellCalls))
+	copy(out, s.shellCalls)
+	return out
 }
 
 func (s *mockADBServer) BroadcastDevices(payload string) {
@@ -265,13 +281,17 @@ func (s *mockADBServer) handleConn(conn net.Conn) {
 		case strings.HasPrefix(svcCmd, "shell:"):
 			shellLine := strings.TrimPrefix(svcCmd, "shell:")
 			s.mu.Lock()
+			s.shellCalls = append(s.shellCalls, shellLine)
 			handler, ok := s.shellHandlers[shellLine]
+			defHandler := s.defaultShellHandler
 			s.mu.Unlock()
 			if _, err := conn.Write([]byte("OKAY")); err != nil {
 				return
 			}
 			if ok {
 				handler(conn)
+			} else if defHandler != nil {
+				defHandler(shellLine, conn)
 			}
 		case svcCmd == "sync:":
 			if _, err := conn.Write([]byte("OKAY")); err != nil {

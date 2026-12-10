@@ -647,13 +647,14 @@ type ManagerConfig struct {
 	OnViewerChange  func(sessionID string, activeViewers int)
 }
 
-// Manager manages active RelaySessions by sessionID and implements protocol.StreamTransport.
+// Manager manages active RelaySessions and RawStreamSessions and implements protocol.StreamTransport.
 type Manager struct {
 	cfg ManagerConfig
 
-	mu       sync.RWMutex
-	closed   bool
-	sessions map[string]*RelaySession
+	mu         sync.RWMutex
+	closed     bool
+	sessions   map[string]*RelaySession
+	rawStreams map[string]*RawStreamSession
 }
 
 var _ protocol.StreamTransport = (*Manager)(nil)
@@ -661,8 +662,9 @@ var _ protocol.StreamTransport = (*Manager)(nil)
 // NewManager creates a new RelaySession Manager.
 func NewManager(cfg ManagerConfig) *Manager {
 	return &Manager{
-		cfg:      cfg,
-		sessions: make(map[string]*RelaySession),
+		cfg:        cfg,
+		sessions:   make(map[string]*RelaySession),
+		rawStreams: make(map[string]*RawStreamSession),
 	}
 }
 
@@ -713,8 +715,11 @@ func (m *Manager) AttachViewer(ctx context.Context, sessionID string, viewerPipe
 	return sess.AttachViewer(ctx, viewerPipe)
 }
 
-// ServeAgentStream attaches a distributed Agent's per-session StreamPipe to an existing RelaySession and blocks until closed.
+// ServeAgentStream attaches a distributed Agent's per-session StreamPipe to an existing RelaySession (or RawStreamSession) and blocks until closed.
 func (m *Manager) ServeAgentStream(ctx context.Context, sessionID string, agentPipe protocol.StreamPipe) error {
+	if IsRawStreamID(sessionID) {
+		return m.ServeRawAgentStream(ctx, sessionID, agentPipe)
+	}
 	sess, ok := m.GetSession(sessionID)
 	if !ok {
 		if agentPipe != nil {
@@ -725,8 +730,73 @@ func (m *Manager) ServeAgentStream(ctx context.Context, sessionID string, agentP
 	return sess.ServeAgentPipe(ctx, agentPipe)
 }
 
-// CloseSession removes and closes the RelaySession for sessionID.
+// GetOrCreateRawStream returns the RawStreamSession for streamID, creating one if not already present.
+func (m *Manager) GetOrCreateRawStream(streamID string) *RawStreamSession {
+	return m.GetOrCreateRawStreamWithActivity(streamID, nil)
+}
+
+// GetOrCreateRawStreamWithActivity returns or creates a RawStreamSession with an optional activity callback.
+func (m *Manager) GetOrCreateRawStreamWithActivity(streamID string, onActivity func()) *RawStreamSession {
+	streamID = strings.TrimSpace(streamID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if existing, ok := m.rawStreams[streamID]; ok {
+		if onActivity != nil && existing.onActivity == nil {
+			existing.onActivity = onActivity
+		}
+		return existing
+	}
+	rawSess := NewRawStreamSession(streamID, onActivity)
+	if m.closed {
+		_ = rawSess.Close()
+		return rawSess
+	}
+	m.rawStreams[streamID] = rawSess
+	return rawSess
+}
+
+// GetRawStream looks up an active RawStreamSession by streamID.
+func (m *Manager) GetRawStream(streamID string) (*RawStreamSession, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.rawStreams[strings.TrimSpace(streamID)]
+	return s, ok
+}
+
+// ServeRawAgentStream binds a distributed Agent's StreamPipe to an active RawStreamSession and blocks until closed.
+func (m *Manager) ServeRawAgentStream(ctx context.Context, streamID string, agentPipe protocol.StreamPipe) error {
+	rawSess, ok := m.GetRawStream(streamID)
+	if !ok {
+		if agentPipe != nil {
+			_ = agentPipe.Close()
+		}
+		return ErrSessionNotFound
+	}
+	return rawSess.ServeAgentPipe(ctx, agentPipe)
+}
+
+// CloseRawStream removes and closes the RawStreamSession for streamID.
+func (m *Manager) CloseRawStream(streamID string) {
+	streamID = strings.TrimSpace(streamID)
+	m.mu.Lock()
+	rawSess, ok := m.rawStreams[streamID]
+	if ok {
+		delete(m.rawStreams, streamID)
+	}
+	m.mu.Unlock()
+
+	if ok && rawSess != nil {
+		_ = rawSess.Close()
+	}
+}
+
+// CloseSession removes and closes the RelaySession (or RawStreamSession) for sessionID.
 func (m *Manager) CloseSession(sessionID string) {
+	if IsRawStreamID(sessionID) {
+		m.CloseRawStream(sessionID)
+		return
+	}
 	sessionID = strings.TrimSpace(sessionID)
 	m.mu.Lock()
 	sess, ok := m.sessions[sessionID]
@@ -740,7 +810,7 @@ func (m *Manager) CloseSession(sessionID string) {
 	}
 }
 
-// Close shuts down all active RelaySessions.
+// Close shuts down all active RelaySessions and RawStreamSessions.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	m.closed = true
@@ -749,10 +819,18 @@ func (m *Manager) Close() error {
 		all = append(all, s)
 		delete(m.sessions, id)
 	}
+	allRaw := make([]*RawStreamSession, 0, len(m.rawStreams))
+	for id, rs := range m.rawStreams {
+		allRaw = append(allRaw, rs)
+		delete(m.rawStreams, id)
+	}
 	m.mu.Unlock()
 
 	for _, s := range all {
 		_ = s.Close()
+	}
+	for _, rs := range allRaw {
+		_ = rs.Close()
 	}
 	return nil
 }
@@ -1099,6 +1177,13 @@ func (b *LocalMemoryBridge) OpenSessionStream(_ context.Context, sessionID strin
 	}
 	if b.relay == nil {
 		return nil, errors.New("relay: RelayManager is nil")
+	}
+
+	if IsRawStreamID(sessionID) {
+		agentEnd, serverEnd := NewMemoryStreamPipePair(sessionID, defaultRawPipeBufDepth)
+		rawSess := b.relay.GetOrCreateRawStream(sessionID)
+		rawSess.AttachAgentPipe(serverEnd)
+		return agentEnd, nil
 	}
 
 	agentEnd, serverEnd := NewMemoryStreamPipePair(sessionID, DefaultViewerQueueSize)

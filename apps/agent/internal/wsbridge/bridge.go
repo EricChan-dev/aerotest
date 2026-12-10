@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	DefaultMaxBackoff     = 15 * time.Second
 	DefaultDialTimeout    = 10 * time.Second
 	defaultCmdTimeout     = 15 * time.Second
+	installCmdTimeout     = 100 * time.Second
 	maxWSReadLimitBytes   = 16 << 20 // 16 MiB
 )
 
@@ -42,14 +44,15 @@ type onConnectedConnKey struct{}
 //   - Persistent JSON control channel: /api/v1/agent/control (with 20s Ping & exponential backoff reconnect)
 //   - On-demand binary media/control stream per session: /api/v1/agent/stream/{sessionId}
 type Bridge struct {
-	controlURL     string
-	streamBaseURL  string
-	token          string
-	httpClient     *http.Client
-	pingInterval   time.Duration
-	initialBackoff time.Duration
-	maxBackoff     time.Duration
-	dialTimeout    time.Duration
+	controlURL      string
+	streamBaseURL   string
+	transferBaseURL string
+	token           string
+	httpClient      *http.Client
+	pingInterval    time.Duration
+	initialBackoff  time.Duration
+	maxBackoff      time.Duration
+	dialTimeout     time.Duration
 
 	mu          sync.RWMutex
 	initConn    *websocket.Conn
@@ -65,7 +68,7 @@ type Bridge struct {
 
 // NewBridge validates ServerURL and constructs a new WSAgentBridge.
 func NewBridge(cfg Config) (*Bridge, error) {
-	ctrlURL, streamBase, err := resolveAgentWSURLs(cfg.ServerURL)
+	ctrlURL, streamBase, transferBase, err := resolveAgentURLs(cfg.ServerURL)
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +94,17 @@ func NewBridge(cfg Config) (*Bridge, error) {
 	}
 
 	return &Bridge{
-		controlURL:     ctrlURL,
-		streamBaseURL:  streamBase,
-		token:          strings.TrimSpace(cfg.Token),
-		httpClient:     cfg.HTTPClient,
-		pingInterval:   pingInt,
-		initialBackoff: initBackoff,
-		maxBackoff:     maxBackoff,
-		dialTimeout:    dialTimeout,
-		readyCh:        make(chan struct{}),
-		closeCh:        make(chan struct{}),
+		controlURL:      ctrlURL,
+		streamBaseURL:   streamBase,
+		transferBaseURL: transferBase,
+		token:           strings.TrimSpace(cfg.Token),
+		httpClient:      cfg.HTTPClient,
+		pingInterval:    pingInt,
+		initialBackoff:  initBackoff,
+		maxBackoff:      maxBackoff,
+		dialTimeout:     dialTimeout,
+		readyCh:         make(chan struct{}),
+		closeCh:         make(chan struct{}),
 	}, nil
 }
 
@@ -151,6 +155,48 @@ func (b *Bridge) OpenSessionStream(ctx context.Context, sessionID string) (proto
 	conn.SetReadLimit(maxWSReadLimitBytes)
 
 	return newWSStreamPipe(sessionID, conn, b.pingInterval), nil
+}
+
+// DownloadTransfer streams GET /api/v1/agent/transfers/{transferID} authenticated with the Agent bearer token into dst.
+func (b *Bridge) DownloadTransfer(ctx context.Context, transferID string, dst io.Writer) error {
+	if b.closed.Load() {
+		return errors.New("wsbridge: bridge closed")
+	}
+	transferID = strings.TrimSpace(transferID)
+	if transferID == "" {
+		return errors.New("wsbridge: transferId must not be empty")
+	}
+	if dst == nil {
+		return errors.New("wsbridge: transfer destination writer must not be nil")
+	}
+
+	targetURL := b.transferBaseURL + "/" + url.PathEscape(transferID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return fmt.Errorf("wsbridge: build transfer request: %w", err)
+	}
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+
+	client := b.httpClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("wsbridge: download transfer %s: %w", transferID, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("wsbridge: download transfer %s failed with HTTP %d: %s", transferID, resp.StatusCode, strings.TrimSpace(string(errBody)))
+	}
+	if _, err := io.Copy(dst, resp.Body); err != nil {
+		return fmt.Errorf("wsbridge: stream transfer %s body: %w", transferID, err)
+	}
+	return nil
 }
 
 // Run maintains the persistent /api/v1/agent/control connection with exponential backoff reconnect
@@ -270,7 +316,11 @@ func (b *Bridge) serveSingleControlConn(parentCtx context.Context, conn *websock
 		wg.Add(1)
 		go func(e protocol.ControlEnvelope) {
 			defer wg.Done()
-			cmdCtx, cmdCancel := context.WithTimeout(connCtx, defaultCmdTimeout)
+			timeout := defaultCmdTimeout
+			if e.Type == protocol.CtrlAppInstall {
+				timeout = installCmdTimeout
+			}
+			cmdCtx, cmdCancel := context.WithTimeout(connCtx, timeout)
 			ack, cmdErr := handler.HandleControl(cmdCtx, e)
 			cmdCancel()
 
@@ -486,28 +536,35 @@ func (p *wsStreamPipe) Close() error {
 }
 
 func resolveAgentWSURLs(rawServerURL string) (controlURL string, streamBaseURL string, err error) {
+	ctrl, stream, _, err := resolveAgentURLs(rawServerURL)
+	return ctrl, stream, err
+}
+
+func resolveAgentURLs(rawServerURL string) (controlURL string, streamBaseURL string, transferBaseURL string, err error) {
 	trimmed := strings.TrimSpace(rawServerURL)
 	if trimmed == "" {
-		return "", "", errors.New("wsbridge: ServerURL must not be empty")
+		return "", "", "", errors.New("wsbridge: ServerURL must not be empty")
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", "", fmt.Errorf("wsbridge: invalid ServerURL %q: %w", rawServerURL, err)
+		return "", "", "", fmt.Errorf("wsbridge: invalid ServerURL %q: %w", rawServerURL, err)
 	}
 	if u.Host == "" {
-		return "", "", fmt.Errorf("wsbridge: ServerURL %q missing host", rawServerURL)
+		return "", "", "", fmt.Errorf("wsbridge: ServerURL %q missing host", rawServerURL)
 	}
 
+	var wsScheme, httpScheme string
 	switch strings.ToLower(u.Scheme) {
-	case "http":
-		u.Scheme = "ws"
-	case "https":
-		u.Scheme = "wss"
-	case "ws", "wss":
-		u.Scheme = strings.ToLower(u.Scheme)
+	case "http", "ws":
+		wsScheme = "ws"
+		httpScheme = "http"
+	case "https", "wss":
+		wsScheme = "wss"
+		httpScheme = "https"
 	default:
-		return "", "", fmt.Errorf("wsbridge: unsupported URL scheme %q", u.Scheme)
+		return "", "", "", fmt.Errorf("wsbridge: unsupported URL scheme %q", u.Scheme)
 	}
+	u.Scheme = wsScheme
 
 	cleanPath := strings.TrimRight(u.Path, "/")
 	const ctrlSuffix = "/api/v1/agent/control"
@@ -525,5 +582,10 @@ func resolveAgentWSURLs(rawServerURL string) (controlURL string, streamBaseURL s
 	streamU.Path = basePrefix + "/api/v1/agent/stream"
 	streamU.RawQuery = ""
 
-	return ctrlU.String(), streamU.String(), nil
+	transferU := *u
+	transferU.Scheme = httpScheme
+	transferU.Path = basePrefix + "/api/v1/agent/transfers"
+	transferU.RawQuery = ""
+
+	return ctrlU.String(), streamU.String(), transferU.String(), nil
 }

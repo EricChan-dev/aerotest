@@ -220,13 +220,21 @@ func (c *Client) OpenShellStream(ctx context.Context, serial string, cmd string)
 
 // ShellCommand executes a non-interactive `shell:<cmd>` on `serial` with a 3s default post-dial timeout and reads output until EOF.
 func (c *Client) ShellCommand(ctx context.Context, serial string, cmd string) (string, error) {
+	return c.ShellCommandWithTimeout(ctx, serial, cmd, c.commandTimeout())
+}
+
+// ShellCommandWithTimeout executes a non-interactive `shell:<cmd>` on `serial` bounded by `timeout` (or default commandTimeout if <= 0).
+func (c *Client) ShellCommandWithTimeout(ctx context.Context, serial string, cmd string, timeout time.Duration) (string, error) {
+	if timeout <= 0 {
+		timeout = c.commandTimeout()
+	}
 	conn, err := c.OpenShellStream(ctx, serial, cmd)
 	if err != nil {
 		return "", wrapCtxErr(ctx, err)
 	}
 	defer conn.Close()
 
-	ioCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
+	ioCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stopWatch := context.AfterFunc(ioCtx, func() {
 		_ = conn.Close()
@@ -413,8 +421,12 @@ func (c *Client) PushFile(ctx context.Context, serial string, localPath string, 
 	}
 	defer conn.Close()
 
-	ioCtx, cancel := context.WithTimeout(ctx, c.commandTimeout())
-	defer cancel()
+	ioCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		ioCtx, cancel = context.WithTimeout(ctx, c.commandTimeout())
+		defer cancel()
+	}
 	stopWatch := context.AfterFunc(ioCtx, func() {
 		_ = conn.Close()
 	})

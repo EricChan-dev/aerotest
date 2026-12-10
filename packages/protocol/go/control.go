@@ -106,6 +106,7 @@ type SessionQualityPayload struct {
 }
 
 type ControlAckPayload struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
 }

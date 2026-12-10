@@ -158,3 +158,57 @@ export interface KeyEventPayload {
   keyCode: number;
   metaState?: number;
 }
+
+export interface AppPackageInfo {
+  packageName: string;
+  versionName?: string;
+  isSystem: boolean;
+  isRunning: boolean;
+}
+
+export interface UIBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface UILocators {
+  byId?: string;
+  byAccessibilityId?: string;
+  byText?: string;
+  xpath: string;
+  semanticFingerprint: string;
+}
+
+export interface UINode {
+  id: string;
+  index: number;
+  className: string;
+  packageName: string;
+  resourceId: string;
+  text: string;
+  contentDesc: string;
+  checkable: boolean;
+  checked: boolean;
+  clickable: boolean;
+  enabled: boolean;
+  focusable: boolean;
+  scrollable: boolean;
+  selected: boolean;
+  bounds: UIBounds;
+  locators: UILocators;
+  children?: UINode[];
+}
+
+export type UIDumpSource = "uiautomator" | "dumpsys_activity";
+
+export interface UIHierarchyResult {
+  serial: string;
+  windowTitle?: string;
+  width: number;
+  height: number;
+  dumpSource: UIDumpSource;
+  capturedAt: number;
+  root: UINode;
+}

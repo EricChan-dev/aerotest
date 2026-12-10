@@ -379,3 +379,47 @@ func TestBridge_OnConnectedRegisterPrecedesQueuedHeartbeats(t *testing.T) {
 	}
 }
 
+func TestBridge_DownloadTransfer(t *testing.T) {
+	const wantToken = "agent-transfer-tok"
+	apkBytes := bytes.Repeat([]byte("APK_STREAM_CHUNK_"), 1024)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/agent/transfers/{transferId}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+wantToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.PathValue("transferId") != "tr_valid_1" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+		_, _ = w.Write(apkBytes)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/agent/control"
+	bridge, err := NewBridge(Config{
+		ServerURL: wsURL,
+		Token:     wantToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+
+	var dst bytes.Buffer
+	if err := bridge.DownloadTransfer(context.Background(), "tr_valid_1", &dst); err != nil {
+		t.Fatalf("DownloadTransfer(tr_valid_1) error: %v", err)
+	}
+	if !bytes.Equal(dst.Bytes(), apkBytes) {
+		t.Fatalf("downloaded %d bytes, want %d bytes", dst.Len(), len(apkBytes))
+	}
+
+	if err := bridge.DownloadTransfer(context.Background(), "tr_missing", &dst); err == nil {
+		t.Fatal("expected error for 404 transferId")
+	}
+}
+
+

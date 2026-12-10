@@ -695,6 +695,17 @@ func (h *Hub) AgentControlSender(agentID string) (ControlSender, bool) {
 	return ag.sendCtrl, true
 }
 
+// AgentInfo returns metadata for an online registered agentID.
+func (h *Hub) AgentInfo(agentID string) (protocol.AgentInfo, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	ag, ok := h.agents[strings.TrimSpace(agentID)]
+	if !ok || !ag.online {
+		return protocol.AgentInfo{}, false
+	}
+	return ag.info, true
+}
+
 // AcquireLease atomically transitions an IDLE device to BUSY (or performs authorized same-owner/admin takeover),
 // minting unique SessionID + LeaseID tokens and broadcasting device.updated.
 func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRecord, ControlSender, error) {
