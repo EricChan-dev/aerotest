@@ -21,6 +21,8 @@ const (
 	DefaultWatchdogMaxIdle   = 12 * time.Second
 	eventSubscriberBufSize   = 64
 	defaultRemoteCtrlTimeout = 8 * time.Second
+	minRemoteCtrlTimeout     = 100 * time.Millisecond
+	maxRemoteCtrlTimeout     = 5 * time.Minute
 )
 
 var (
@@ -1075,28 +1077,23 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 	}
 
 	isAdmin := isHubAdminRole(req.OwnerRole)
-	forceFirst := req.Takeover && isAdmin
+	forceAdmin := req.Takeover && isAdmin
+	takeoverOwner := ""
+	if req.Takeover && !isAdmin {
+		takeoverOwner = req.OwnerUserID
+	}
 
-	acquired, existing, lockErr := h.coord.AcquireLeaseLock(ctx, wsID, req.Serial, leaseInfo, h.leaseTTL, forceFirst)
+	acquired, existing, lockErr := h.coord.AcquireLeaseLock(ctx, wsID, req.Serial, leaseInfo, h.leaseTTL, forceAdmin, takeoverOwner)
 	if lockErr != nil {
 		return SessionRecord{}, nil, lockErr
 	}
 	if !acquired {
-		sameOwner := existing != nil && req.OwnerUserID != "" && req.OwnerUserID == existing.OwnerUserID
-		if req.Takeover && sameOwner {
-			acquired, existing, lockErr = h.coord.AcquireLeaseLock(ctx, wsID, req.Serial, leaseInfo, h.leaseTTL, true)
-			if lockErr != nil {
-				return SessionRecord{}, nil, lockErr
-			}
+		busyErr := &DeviceBusyError{Serial: req.Serial}
+		if existing != nil {
+			busyErr.OwnerUserID = existing.OwnerUserID
+			busyErr.OwnerName = existing.OwnerName
 		}
-		if !acquired {
-			busyErr := &DeviceBusyError{Serial: req.Serial}
-			if existing != nil {
-				busyErr.OwnerUserID = existing.OwnerUserID
-				busyErr.OwnerName = existing.OwnerName
-			}
-			return SessionRecord{}, nil, busyErr
-		}
+		return SessionRecord{}, nil, busyErr
 	}
 
 	var (
@@ -1948,6 +1945,29 @@ func (h *Hub) makeRemoteControlSender(targetInstanceID, agentID string) ControlS
 		if ctx == nil {
 			ctx = context.Background()
 		}
+
+		var (
+			waitCtx   = ctx
+			cancel    context.CancelFunc
+			timeoutMs int64
+		)
+		if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+			rem := time.Until(deadline)
+			if rem < minRemoteCtrlTimeout {
+				rem = minRemoteCtrlTimeout
+			}
+			if rem > maxRemoteCtrlTimeout {
+				rem = maxRemoteCtrlTimeout
+			}
+			timeoutMs = rem.Milliseconds()
+		} else {
+			waitCtx, cancel = context.WithTimeout(ctx, defaultRemoteCtrlTimeout)
+			timeoutMs = defaultRemoteCtrlTimeout.Milliseconds()
+		}
+		if cancel != nil {
+			defer cancel()
+		}
+
 		corrID, err := randomHubID("rpc_", 8)
 		if err != nil {
 			return protocol.ControlAckPayload{}, err
@@ -1965,21 +1985,22 @@ func (h *Hub) makeRemoteControlSender(targetInstanceID, agentID string) ControlS
 		}()
 
 		envCopy := env
-		if pubErr := h.coord.PublishClusterEvent(ctx, ClusterEvent{
-			Type:           ClusterEventControlRequest,
-			InstanceID:     h.instanceID,
-			TargetInstance: targetInstanceID,
-			Timestamp:      h.nowFn().UnixMilli(),
-			AgentID:        agentID,
-			CorrelationID:  corrID,
-			ControlEnv:     &envCopy,
+		if pubErr := h.coord.PublishClusterEvent(waitCtx, ClusterEvent{
+			Type:             ClusterEventControlRequest,
+			InstanceID:       h.instanceID,
+			TargetInstance:   targetInstanceID,
+			Timestamp:        h.nowFn().UnixMilli(),
+			AgentID:          agentID,
+			CorrelationID:    corrID,
+			ControlTimeoutMs: timeoutMs,
+			ControlEnv:       &envCopy,
 		}); pubErr != nil {
 			return protocol.ControlAckPayload{}, pubErr
 		}
 
 		select {
-		case <-ctx.Done():
-			return protocol.ControlAckPayload{}, ctx.Err()
+		case <-waitCtx.Done():
+			return protocol.ControlAckPayload{}, waitCtx.Err()
 		case <-h.bgCtx.Done():
 			return protocol.ControlAckPayload{}, errors.New("hub: shutting down")
 		case rep := <-replyCh:
@@ -2007,7 +2028,17 @@ func (h *Hub) handleRemoteControlRequest(ev ClusterEvent) {
 	if sender == nil {
 		err = ErrDeviceOffline
 	} else {
-		rpcCtx, cancel := context.WithTimeout(h.bgCtx, defaultRemoteCtrlTimeout)
+		timeout := defaultRemoteCtrlTimeout
+		if ev.ControlTimeoutMs > 0 {
+			timeout = time.Duration(ev.ControlTimeoutMs) * time.Millisecond
+			if timeout < minRemoteCtrlTimeout {
+				timeout = minRemoteCtrlTimeout
+			}
+			if timeout > maxRemoteCtrlTimeout {
+				timeout = maxRemoteCtrlTimeout
+			}
+		}
+		rpcCtx, cancel := context.WithTimeout(h.bgCtx, timeout)
 		ack, err = sender(rpcCtx, *ev.ControlEnv)
 		cancel()
 	}

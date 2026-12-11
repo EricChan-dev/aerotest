@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type ClusterEvent struct {
 	OfflineSerials      []string                    `json:"offlineSerials,omitempty"`
 	Reason              string                      `json:"reason,omitempty"`
 	CorrelationID       string                      `json:"correlationId,omitempty"`
+	ControlTimeoutMs    int64                       `json:"controlTimeoutMs,omitempty"`
 	ControlEnv          *protocol.ControlEnvelope   `json:"controlEnv,omitempty"`
 	ControlAck          *protocol.ControlAckPayload `json:"controlAck,omitempty"`
 	ControlErr          string                      `json:"controlErr,omitempty"`
@@ -60,7 +62,7 @@ type ClusterEvent struct {
 // Coordinator coordinates distributed device lease mutual exclusion and real-time multi-replica state broadcasts.
 type Coordinator interface {
 	DriverName() string
-	AcquireLeaseLock(ctx context.Context, workspaceID, serial string, lease protocol.LeaseInfo, ttl time.Duration, force bool) (acquired bool, existing *protocol.LeaseInfo, err error)
+	AcquireLeaseLock(ctx context.Context, workspaceID, serial string, lease protocol.LeaseInfo, ttl time.Duration, force bool, takeoverOwnerUserID ...string) (acquired bool, existing *protocol.LeaseInfo, err error)
 	RenewLeaseLock(ctx context.Context, workspaceID, serial, leaseID string, ttl time.Duration) (bool, error)
 	ReleaseLeaseLock(ctx context.Context, workspaceID, serial, leaseID string) (bool, error)
 	PublishClusterEvent(ctx context.Context, ev ClusterEvent) error
@@ -128,9 +130,14 @@ func (m *MemoryCoordinator) AcquireLeaseLock(
 	lease protocol.LeaseInfo,
 	ttl time.Duration,
 	force bool,
+	takeoverOwnerUserID ...string,
 ) (bool, *protocol.LeaseInfo, error) {
 	if ttl <= 0 {
 		ttl = DefaultLeaseLockTTL
+	}
+	ownerMatch := ""
+	if len(takeoverOwnerUserID) > 0 {
+		ownerMatch = strings.TrimSpace(takeoverOwnerUserID[0])
 	}
 	key := formatLeaseKey(DefaultLeaseKeyPrefix, workspaceID, serial)
 	now := m.nowFn()
@@ -140,7 +147,8 @@ func (m *MemoryCoordinator) AcquireLeaseLock(
 
 	if cur, exists := m.locks[key]; exists && now.Before(cur.expiresAt) {
 		prevCopy := cur.lease
-		if !force {
+		sameOwner := ownerMatch != "" && cur.lease.OwnerUserID == ownerMatch
+		if !force && !sameOwner {
 			return false, &prevCopy, nil
 		}
 		m.locks[key] = memoryLeaseEntry{
@@ -275,6 +283,13 @@ if ARGV[3] == "1" then
 	redis.call("SET", KEYS[1], ARGV[1], "PX", tonumber(ARGV[2]))
 	return {1, cur}
 end
+if ARGV[4] and ARGV[4] ~= "" then
+	local ok, decoded = pcall(cjson.decode, cur)
+	if ok and type(decoded) == "table" and decoded["ownerUserId"] == ARGV[4] then
+		redis.call("SET", KEYS[1], ARGV[1], "PX", tonumber(ARGV[2]))
+		return {1, cur}
+	end
+end
 return {0, cur}
 `
 
@@ -343,7 +358,7 @@ func NewRedisCoordinator(ctx context.Context, cfg RedisCoordinatorConfig) (*Redi
 
 	opts, err := parseRedisOptions(raw)
 	if err != nil {
-		return nil, fmt.Errorf("hub: invalid redis URL (%s): %w", redactRedisURL(raw), err)
+		return nil, fmt.Errorf("hub: invalid redis URL (%s): %w", redactRedisURL(raw), sanitizeRedisError(err))
 	}
 
 	client := redis.NewClient(opts)
@@ -351,7 +366,7 @@ func NewRedisCoordinator(ctx context.Context, cfg RedisCoordinatorConfig) (*Redi
 	defer cancel()
 	if err := client.Ping(pingCtx).Err(); err != nil {
 		_ = client.Close()
-		return nil, fmt.Errorf("hub: ping redis (%s): %w", redactRedisURL(raw), err)
+		return nil, fmt.Errorf("hub: ping redis (%s): %w", redactRedisURL(raw), sanitizeRedisError(err))
 	}
 
 	ch := strings.TrimSpace(cfg.Channel)
@@ -380,22 +395,88 @@ func parseRedisOptions(raw string) (*redis.Options, error) {
 	return &redis.Options{Addr: raw}, nil
 }
 
+var (
+	redisAuthorityPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s"'<>?#)` + "`" + `]+)`)
+	redisQuotedKVPattern  = regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[a-z0-9_.-]*\s*=\s*)(?:"[^"]*"|'[^']*')`)
+	redisInlineKVPattern  = regexp.MustCompile(`(?i)((?:[?&;\s]|^)[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[a-z0-9_.-]*\s*=\s*)([^\s&"';` + "`" + `]+)`)
+)
+
 func redactRedisURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
 	if !strings.Contains(trimmed, "://") {
-		return trimmed
+		return redactRedisText(trimmed)
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil {
-		return "[redacted-redis-url]"
-	}
-	if u.User != nil {
-		user := u.User.Username()
-		if _, hasPass := u.User.Password(); hasPass {
-			u.User = url.UserPassword(user, "REDACTED")
+	if err == nil {
+		if u.User != nil {
+			user := u.User.Username()
+			if _, hasPass := u.User.Password(); hasPass {
+				u.User = url.UserPassword(user, "REDACTED")
+			} else if user != "" {
+				u.User = url.User("REDACTED")
+			}
 		}
+		q := u.Query()
+		for k := range q {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "key") {
+				q.Set(k, "REDACTED")
+			}
+		}
+		u.RawQuery = q.Encode()
+		return redactRedisText(u.String())
 	}
-	return u.String()
+	return redactRedisText(trimmed)
+}
+
+func redactRedisText(s string) string {
+	if s == "" {
+		return ""
+	}
+	out := redisAuthorityPattern.ReplaceAllStringFunc(s, func(match string) string {
+		sepIdx := strings.Index(match, "://")
+		if sepIdx < 0 {
+			return match
+		}
+		schemePrefix := match[:sepIdx+3]
+		authority := match[sepIdx+3:]
+		atIdx := strings.LastIndexByte(authority, '@')
+		if atIdx < 0 {
+			return match
+		}
+		userinfo := authority[:atIdx]
+		hostPort := authority[atIdx+1:]
+		if colonIdx := strings.IndexByte(userinfo, ':'); colonIdx >= 0 {
+			return schemePrefix + userinfo[:colonIdx] + ":REDACTED@" + hostPort
+		}
+		return schemePrefix + "REDACTED@" + hostPort
+	})
+	out = redisQuotedKVPattern.ReplaceAllString(out, `${1}"REDACTED"`)
+	out = redisInlineKVPattern.ReplaceAllString(out, `${1}REDACTED`)
+	return out
+}
+
+func sanitizeRedisError(err error) error {
+	if err == nil {
+		return nil
+	}
+	rawMsg := err.Error()
+	cleanMsg := redactRedisText(rawMsg)
+	var urlErr *url.Error
+	if cleanMsg == rawMsg && !errors.As(err, &urlErr) {
+		return err
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: %w", cleanMsg, context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%s: %w", cleanMsg, context.Canceled)
+	default:
+		return errors.New(cleanMsg)
+	}
 }
 
 func (r *RedisCoordinator) DriverName() string {
@@ -408,6 +489,7 @@ func (r *RedisCoordinator) AcquireLeaseLock(
 	lease protocol.LeaseInfo,
 	ttl time.Duration,
 	force bool,
+	takeoverOwnerUserID ...string,
 ) (bool, *protocol.LeaseInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -429,9 +511,13 @@ func (r *RedisCoordinator) AcquireLeaseLock(
 	if force {
 		forceArg = "1"
 	}
+	ownerMatch := ""
+	if len(takeoverOwnerUserID) > 0 {
+		ownerMatch = strings.TrimSpace(takeoverOwnerUserID[0])
+	}
 	key := formatLeaseKey(r.keyPrefix, workspaceID, serial)
 
-	res, err := r.acquireScript.Run(ctx, r.client, []string{key}, string(leaseBytes), ttlMs, forceArg).Slice()
+	res, err := r.acquireScript.Run(ctx, r.client, []string{key}, string(leaseBytes), ttlMs, forceArg, ownerMatch).Slice()
 	if err != nil {
 		return false, nil, fmt.Errorf("hub: redis acquire lease lock %s: %w", key, err)
 	}

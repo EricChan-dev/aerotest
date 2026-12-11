@@ -463,3 +463,205 @@ func TestHub_MultiReplicaConcurrentContentionAndAliasSync(t *testing.T) {
 		t.Fatalf("cross-replica CAS contention: wins=%d busies=%d, want 1 win and %d busy", wins.Load(), busies.Load(), totalContenders-1)
 	}
 }
+
+func TestCoordinator_AtomicSameOwnerTakeoverAndMalformedURLRedaction(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Malformed '%' escape inside Redis password or query param MUST NEVER leak in NewRedisCoordinator error
+	for _, badRedisURL := range []string{
+		"redis://:MySecret%2Pass@127.0.0.1:6379/0",
+		"rediss://default:MySecret%2Pass@127.0.0.1:6380/0?token=MyQuerySecret%2Tok",
+		"redis://127.0.0.1:1/0?password=MySecret%2Pass",
+	} {
+		shortCtx, cancel := context.WithTimeout(ctx, time.Second)
+		_, err := NewRedisCoordinator(shortCtx, RedisCoordinatorConfig{RedisURL: badRedisURL})
+		cancel()
+		if err == nil {
+			t.Fatalf("expected error for malformed Redis URL %q, got nil", redactRedisURL(badRedisURL))
+		}
+		if strings.Contains(err.Error(), "MySecret") || strings.Contains(err.Error(), "MyQuerySecret") {
+			t.Fatalf("SECURITY LEAK: Redis secret leaked in NewRedisCoordinator error: %v", err)
+		}
+	}
+
+	// 2. Verify single-call atomic takeoverOwnerUserID (ARGV[4]) on both MemoryCoordinator and RedisCoordinator
+	mr := miniredis.RunT(t)
+	rc, err := NewRedisCoordinator(ctx, RedisCoordinatorConfig{RedisURL: "redis://" + mr.Addr()})
+	if err != nil {
+		t.Fatalf("NewRedisCoordinator: %v", err)
+	}
+	defer func() { _ = rc.Close() }()
+
+	mc := NewMemoryCoordinator()
+	defer func() { _ = mc.Close() }()
+
+	for _, coord := range []Coordinator{mc, rc} {
+		alice1 := protocol.LeaseInfo{
+			SessionID:   "ses_a1",
+			LeaseID:     "lse_a1",
+			OwnerUserID: "usr_alice",
+			OwnerName:   "Alice",
+		}
+		acq, prev, err := coord.AcquireLeaseLock(ctx, "default", "DEV_SAME_OWNER", alice1, 10*time.Second, false)
+		if err != nil || !acq || prev != nil {
+			t.Fatalf("[%s] initial acquire = (%v, %+v, %v)", coord.DriverName(), acq, prev, err)
+		}
+
+		// Bob (non-admin: force=false, takeoverOwnerUserID="usr_bob") MUST be atomically rejected!
+		bobTry := protocol.LeaseInfo{
+			SessionID:   "ses_b1",
+			LeaseID:     "lse_b1",
+			OwnerUserID: "usr_bob",
+			OwnerName:   "Bob",
+		}
+		acq, prev, err = coord.AcquireLeaseLock(ctx, "default", "DEV_SAME_OWNER", bobTry, 10*time.Second, false, "usr_bob")
+		if err != nil || acq || prev == nil || prev.LeaseID != "lse_a1" {
+			t.Fatalf("[%s] non-owner takeover should fail with Alice lease, got (%v, %+v, %v)", coord.DriverName(), acq, prev, err)
+		}
+
+		// Alice (non-admin: force=false, takeoverOwnerUserID="usr_alice") MUST atomically succeed in 1 roundtrip!
+		alice2 := protocol.LeaseInfo{
+			SessionID:   "ses_a2",
+			LeaseID:     "lse_a2",
+			OwnerUserID: "usr_alice",
+			OwnerName:   "Alice",
+		}
+		acq, prev, err = coord.AcquireLeaseLock(ctx, "default", "DEV_SAME_OWNER", alice2, 10*time.Second, false, "usr_alice")
+		if err != nil || !acq || prev == nil || prev.LeaseID != "lse_a1" {
+			t.Fatalf("[%s] atomic same-owner takeover failed: got (%v, %+v, %v)", coord.DriverName(), acq, prev, err)
+		}
+	}
+
+	// 3. End-to-end Hub multi-replica non-admin same-owner takeover vs non-owner rejection
+	coord1, err := NewRedisCoordinator(ctx, RedisCoordinatorConfig{RedisURL: "redis://" + mr.Addr()})
+	if err != nil {
+		t.Fatalf("coord1: %v", err)
+	}
+	defer func() { _ = coord1.Close() }()
+	coord2, err := NewRedisCoordinator(ctx, RedisCoordinatorConfig{RedisURL: "redis://" + mr.Addr()})
+	if err != nil {
+		t.Fatalf("coord2: %v", err)
+	}
+	defer func() { _ = coord2.Close() }()
+
+	hub1, err := NewHub(ctx, Config{Coordinator: coord1, InstanceID: "toctou-1"})
+	if err != nil {
+		t.Fatalf("hub1: %v", err)
+	}
+	defer func() { _ = hub1.Close() }()
+	hub2, err := NewHub(ctx, Config{Coordinator: coord2, InstanceID: "toctou-2"})
+	if err != nil {
+		t.Fatalf("hub2: %v", err)
+	}
+	defer func() { _ = hub2.Close() }()
+
+	const serial = "DEV_HUB_TOCTOU"
+	if _, err := hub1.RegisterAgent(ctx, sampleAgent("agent-toctou"), []protocol.DeviceSnapshot{sampleDevice(serial)}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	waitUntil(t, 2*time.Second, "hub2 sees DEV_HUB_TOCTOU", func() bool {
+		_, ok := hub2.GetDevice(protocol.DefaultWorkspaceID, serial)
+		return ok
+	})
+
+	sess1, _, err := hub1.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      serial,
+		OwnerUserID: "usr_alice",
+		OwnerName:   "Alice",
+		OwnerRole:   "member",
+	})
+	if err != nil {
+		t.Fatalf("hub1 Alice acquire: %v", err)
+	}
+
+	// Non-admin Alice on hub2 performs Takeover: true -> succeeds atomically!
+	sess2, _, err := hub2.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      serial,
+		OwnerUserID: "usr_alice",
+		OwnerName:   "Alice",
+		OwnerRole:   "member",
+		Takeover:    true,
+	})
+	if err != nil || sess2.LeaseID == sess1.LeaseID {
+		t.Fatalf("hub2 non-admin same-owner takeover failed: sess2=%+v err=%v", sess2, err)
+	}
+
+	// Non-admin Bob on hub1 performs Takeover: true -> rejected with ErrDeviceBusy!
+	if _, _, err := hub1.AcquireLease(ctx, AcquireLeaseReq{
+		Serial:      serial,
+		OwnerUserID: "usr_bob",
+		OwnerName:   "Bob",
+		OwnerRole:   "member",
+		Takeover:    true,
+	}); !errors.Is(err, ErrDeviceBusy) {
+		t.Fatalf("hub1 non-admin Bob takeover = %v, want ErrDeviceBusy", err)
+	}
+}
+
+func TestHub_CrossReplicaControlDeadlinePropagation(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+
+	coord1, err := NewRedisCoordinator(ctx, RedisCoordinatorConfig{RedisURL: "redis://" + mr.Addr()})
+	if err != nil {
+		t.Fatalf("coord1: %v", err)
+	}
+	defer func() { _ = coord1.Close() }()
+	coord2, err := NewRedisCoordinator(ctx, RedisCoordinatorConfig{RedisURL: "redis://" + mr.Addr()})
+	if err != nil {
+		t.Fatalf("coord2: %v", err)
+	}
+	defer func() { _ = coord2.Close() }()
+
+	hub1, err := NewHub(ctx, Config{Coordinator: coord1, InstanceID: "deadline-1"})
+	if err != nil {
+		t.Fatalf("hub1: %v", err)
+	}
+	defer func() { _ = hub1.Close() }()
+	hub2, err := NewHub(ctx, Config{Coordinator: coord2, InstanceID: "deadline-2"})
+	if err != nil {
+		t.Fatalf("hub2: %v", err)
+	}
+	defer func() { _ = hub2.Close() }()
+
+	observedRemainingCh := make(chan time.Duration, 2)
+	const serial = "DEV_LONG_APK_INSTALL"
+	if _, err := hub1.RegisterAgent(ctx, sampleAgent("agent-deadline"), []protocol.DeviceSnapshot{sampleDevice(serial)}, func(rpcCtx context.Context, _ protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+		if dl, ok := rpcCtx.Deadline(); ok {
+			observedRemainingCh <- time.Until(dl)
+		} else {
+			observedRemainingCh <- 0
+		}
+		return protocol.ControlAckPayload{OK: true}, nil
+	}); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	waitUntil(t, 2*time.Second, "hub2 sees DEV_LONG_APK_INSTALL", func() bool {
+		_, ok := hub2.GetDevice(protocol.DefaultWorkspaceID, serial)
+		return ok
+	})
+
+	sender, ok := hub2.AgentControlSender("agent-deadline")
+	if !ok || sender == nil {
+		t.Fatal("expected remote ControlSender on hub2")
+	}
+
+	// Simulate a 95s APK/HAP install deadline (> default 8s)
+	longCtx, cancel := context.WithTimeout(ctx, 95*time.Second)
+	defer cancel()
+	env, _ := protocol.NewControlEnvelope(protocol.CtrlSessionStop, "req_long_install", time.Now().UnixMilli(), protocol.SessionStopPayload{SessionID: "s1"})
+	ack, err := sender(longCtx, env)
+	if err != nil || !ack.OK {
+		t.Fatalf("cross-replica long control call failed: ack=%+v err=%v", ack, err)
+	}
+
+	select {
+	case rem := <-observedRemainingCh:
+		if rem < 80*time.Second {
+			t.Fatalf("expected propagated deadline > 80s on hub1 for 95s caller deadline, got %s", rem)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for observed rpcCtx deadline on hub1")
+	}
+}

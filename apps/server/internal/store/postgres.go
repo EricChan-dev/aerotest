@@ -256,9 +256,20 @@ func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
 	return OpenPostgresWithPool(ctx, dsn, defaultPostgresMaxOpenConns, defaultPostgresMaxIdleConns)
 }
 
+func normalizePostgresDSN(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if idx := strings.Index(trimmed, "://"); idx > 0 {
+		scheme := trimmed[:idx]
+		if strings.EqualFold(scheme, "postgres") || strings.EqualFold(scheme, "postgresql") {
+			return strings.ToLower(scheme) + trimmed[idx:]
+		}
+	}
+	return trimmed
+}
+
 // OpenPostgresWithPool opens a pure-Go PostgreSQL connection pool with custom pool limits.
 func OpenPostgresWithPool(ctx context.Context, dsn string, maxOpenConns, maxIdleConns int) (*PostgresStore, error) {
-	trimmed := strings.TrimSpace(dsn)
+	trimmed := normalizePostgresDSN(dsn)
 	if trimmed == "" {
 		return nil, errors.New("store: postgres database URL must not be empty")
 	}
@@ -268,7 +279,7 @@ func OpenPostgresWithPool(ctx context.Context, dsn string, maxOpenConns, maxIdle
 
 	db, err := sql.Open("pgx", trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("store: open postgres (%s): %w", redactDSN(trimmed), err)
+		return nil, fmt.Errorf("store: open postgres (%s): %w", redactDSN(trimmed), sanitizeDSNError(err))
 	}
 
 	if maxOpenConns <= 0 {
@@ -289,7 +300,7 @@ func OpenPostgresWithPool(ctx context.Context, dsn string, maxOpenConns, maxIdle
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("store: ping postgres (%s): %w", redactDSN(trimmed), err)
+		return nil, fmt.Errorf("store: ping postgres (%s): %w", redactDSN(trimmed), sanitizeDSNError(err))
 	}
 
 	st := &PostgresStore{db: db}

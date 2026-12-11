@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -176,7 +177,13 @@ func (c Config) RedactedRedisURL() string {
 	return RedactEndpointURL(c.RedisURL)
 }
 
-// RedactEndpointURL scrubs passwords, tokens, and sensitive query parameters from database/Redis URLs.
+var (
+	endpointAuthorityPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s"'<>?#)` + "`" + `]+)`)
+	endpointInlineKVPattern  = regexp.MustCompile(`(?i)((?:[?&;\s]|^)[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[a-z0-9_.-]*\s*=\s*)([^\s&"';` + "`" + `]+)`)
+)
+
+// RedactEndpointURL scrubs passwords, tokens, and sensitive query parameters from database/Redis URLs,
+// including malformed URLs with unescaped '%' characters where url.Parse fails.
 func RedactEndpointURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -185,29 +192,50 @@ func RedactEndpointURL(raw string) string {
 	if !strings.Contains(trimmed, "://") {
 		lower := strings.ToLower(trimmed)
 		if strings.Contains(lower, "password=") || strings.Contains(lower, "passwd=") || strings.Contains(lower, "secret=") || strings.Contains(lower, "token=") {
-			return "***REDACTED***"
+			return endpointInlineKVPattern.ReplaceAllString(trimmed, "${1}***REDACTED***")
 		}
 		return trimmed
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil {
-		return "***REDACTED***"
-	}
-	if u.User != nil {
-		username := u.User.Username()
-		if _, hasPass := u.User.Password(); hasPass {
-			u.User = url.UserPassword(username, "***REDACTED***")
+	if err == nil {
+		if u.User != nil {
+			username := u.User.Username()
+			if _, hasPass := u.User.Password(); hasPass {
+				u.User = url.UserPassword(username, "***REDACTED***")
+			} else if username != "" {
+				u.User = url.User("***REDACTED***")
+			}
 		}
-	}
-	q := u.Query()
-	for k := range q {
-		lk := strings.ToLower(k)
-		if strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "key") {
-			q.Set(k, "***REDACTED***")
+		q := u.Query()
+		for k := range q {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "key") {
+				q.Set(k, "***REDACTED***")
+			}
 		}
+		u.RawQuery = q.Encode()
+		return u.String()
 	}
-	u.RawQuery = q.Encode()
-	return u.String()
+
+	scrubbed := endpointAuthorityPattern.ReplaceAllStringFunc(trimmed, func(match string) string {
+		sepIdx := strings.Index(match, "://")
+		if sepIdx < 0 {
+			return match
+		}
+		schemePrefix := match[:sepIdx+3]
+		authority := match[sepIdx+3:]
+		atIdx := strings.LastIndexByte(authority, '@')
+		if atIdx < 0 {
+			return match
+		}
+		userinfo := authority[:atIdx]
+		hostPort := authority[atIdx+1:]
+		if colonIdx := strings.IndexByte(userinfo, ':'); colonIdx >= 0 {
+			return schemePrefix + userinfo[:colonIdx] + ":***REDACTED***@" + hostPort
+		}
+		return schemePrefix + "***REDACTED***@" + hostPort
+	})
+	return endpointInlineKVPattern.ReplaceAllString(scrubbed, "${1}***REDACTED***")
 }
 
 // ResolveAuthMode resolves `auto`/`local`/`server` against listenAddr:

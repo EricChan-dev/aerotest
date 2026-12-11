@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,6 +107,67 @@ func TestOpen_FactoryRoutingAndErrorRedaction(t *testing.T) {
 	}
 	if strings.Contains(schemeErr.Error(), secretPass) {
 		t.Fatalf("SECURITY LEAK: password leaked in unsupported scheme error: %v", schemeErr)
+	}
+}
+
+func TestPostgres_MalformedPercentURLRedactionAndUppercaseSchemeNormalization(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// 1. Malformed '%' escape inside password & query token MUST NOT leak via *url.Error or pgconn.ParseConfigError
+	malformedDSNs := []string{
+		"postgres://u:MySecret%2Pass@127.0.0.1:5432/db",
+		"POSTGRESQL://u:MySecret%2Pass@127.0.0.1:5432/db?token=MyQuerySecret%2Tok",
+		"postgres://127.0.0.1:5432/db?password=MySecret%2Pass",
+	}
+	for _, rawDSN := range malformedDSNs {
+		_, _, err := Open(ctx, OpenConfig{DatabaseURL: rawDSN})
+		if err == nil {
+			t.Fatalf("expected error for malformed DSN %q, got nil", redactDSN(rawDSN))
+		}
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "MySecret") || strings.Contains(errMsg, "MyQuerySecret") {
+			t.Fatalf("SECURITY LEAK: malformed URL secret leaked in Open error: %s", errMsg)
+		}
+	}
+
+	// 2. Uppercase POSTGRES:// and POSTGRESQL:// normalize scheme so pgx dials TCP instead of failing keyword-value parse
+	for _, scheme := range []string{"POSTGRES", "POSTGRESQL"} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		var accepted atomic.Bool
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			conn, accErr := ln.Accept()
+			if accErr == nil {
+				accepted.Store(true)
+				_ = conn.Close()
+			}
+		}()
+
+		upperDSN := fmt.Sprintf("%s://aerotest:MyUpperSecretPass@%s/aerotest?sslmode=disable&connect_timeout=1", scheme, ln.Addr().String())
+		_, driver, openErr := Open(ctx, OpenConfig{DatabaseURL: upperDSN})
+		_ = ln.Close()
+		<-done
+
+		if driver != DriverPostgres {
+			t.Fatalf("%s:// driver = %q, want %q", scheme, driver, DriverPostgres)
+		}
+		if openErr == nil {
+			t.Fatalf("expected handshake EOF error against dummy TCP listener for %s://", scheme)
+		}
+		if !accepted.Load() {
+			t.Fatalf("%s:// failed before TCP dial (scheme was not normalized for pgx): %v", scheme, openErr)
+		}
+		if strings.Contains(openErr.Error(), "failed to parse as keyword/value") {
+			t.Fatalf("%s:// fell back to keyword/value parser: %v", scheme, openErr)
+		}
+		if strings.Contains(openErr.Error(), "MyUpperSecretPass") {
+			t.Fatalf("SECURITY LEAK: uppercase DSN secret leaked in error: %v", openErr)
+		}
 	}
 }
 

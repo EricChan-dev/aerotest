@@ -197,6 +197,16 @@ func TestParse_HAClusterDatabaseRedisJWTFlagsAndURLRedaction(t *testing.T) {
 	if containsAny(cfgCLI.RedactedDatabaseURL(), "cli_pg_pass") || containsAny(cfgCLI.RedactedRedisURL(), "cli_redis_pass") {
 		t.Fatalf("CLI redacted URLs leaked secret: db=%q redis=%q", cfgCLI.RedactedDatabaseURL(), cfgCLI.RedactedRedisURL())
 	}
+
+	// Malformed '%' escapes in URL passwords and query params must also be scrubbed
+	malformedPG := RedactEndpointURL("postgres://u:MySecret%2Pass@127.0.0.1:5432/db?token=MyToken%2X")
+	if containsAny(malformedPG, "MySecret", "MyToken") {
+		t.Fatalf("RedactEndpointURL(malformed postgres) leaked secret: %q", malformedPG)
+	}
+	malformedRedis := RedactEndpointURL("redis://:MySecret%2Pass@127.0.0.1:6379/0")
+	if containsAny(malformedRedis, "MySecret") {
+		t.Fatalf("RedactEndpointURL(malformed redis) leaked secret: %q", malformedRedis)
+	}
 }
 
 func containsAny(s string, needles ...string) bool {
