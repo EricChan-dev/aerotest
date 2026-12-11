@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,6 +55,36 @@ func buildTestJPEG(t *testing.T, w, h int, fill color.RGBA) []byte {
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 78}); err != nil {
 		t.Fatalf("jpeg.Encode: %v", err)
 	}
+	return buf.Bytes()
+}
+
+// buildPNGBombHeader synthesizes a tiny (~60-byte) valid PNG header declaring huge dimensions (e.g. 30000x30000)
+// to verify image.DecodeConfig rejects decompression bombs BEFORE image.Decode allocates gigabytes of RGBA RAM.
+func buildPNGBombHeader(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+
+	writeChunk := func(chunkType string, data []byte) {
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(data)))
+		buf.Write(lenBuf[:])
+		buf.WriteString(chunkType)
+		buf.Write(data)
+		crc := crc32.NewIEEE()
+		_, _ = crc.Write([]byte(chunkType))
+		_, _ = crc.Write(data)
+		var crcBuf [4]byte
+		binary.BigEndian.PutUint32(crcBuf[:], crc.Sum32())
+		buf.Write(crcBuf[:])
+	}
+
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], w)
+	binary.BigEndian.PutUint32(ihdr[4:8], h)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // RGBA
+	writeChunk("IHDR", ihdr[:])
+	writeChunk("IEND", nil)
 	return buf.Bytes()
 }
 
@@ -283,14 +316,34 @@ func TestDevicePreviewCache_SingleflightRefreshRelayReuseCanvasUploadAndOfflineS
 	if respForbidden := postPreview(viewerTok, canvasPNG); respForbidden.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected viewer POST /preview to fail with 403 Forbidden, got %d", respForbidden.StatusCode)
 	}
+	// 30000x30000 PNG decompression bomb (~57 bytes) MUST be rejected before image.Decode!
+	bombPNG := buildPNGBombHeader(30000, 30000)
+	reqBomb, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/devices/"+serial+"/preview", bytes.NewReader(bombPNG))
+	reqBomb.Header.Set("Authorization", "Bearer "+devTok)
+	reqBomb.Header.Set("Content-Type", "image/png")
+	respBomb, err := http.DefaultClient.Do(reqBomb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bombBody, _ := io.ReadAll(respBomb.Body)
+	_ = respBomb.Body.Close()
+	if respBomb.StatusCode != http.StatusBadRequest || !strings.Contains(string(bombBody), "exceed safety limits") {
+		t.Fatalf("expected 30000x30000 PNG bomb rejected with 400 Bad Request, got status=%d body=%s", respBomb.StatusCode, string(bombBody))
+	}
+
 	if respUploaded := postPreview(devTok, canvasPNG); respUploaded.StatusCode != http.StatusOK {
 		t.Fatalf("expected developer POST /preview to succeed with 200 OK, got %d", respUploaded.StatusCode)
 	}
 
 	// 6. Disconnect Agent -> device becomes OFFLINE:
+	//    - POST /preview returns 409 Conflict (DEVICE_OFFLINE)
 	//    - GET /preview (!refresh) serves stale cached preview with X-Preview-Stale: true
 	//    - GET /preview?refresh=1 returns 404
 	h.UnregisterAgent(ctx, "agent-preview", connGen)
+
+	if respPostOffline := postPreview(devTok, canvasPNG); respPostOffline.StatusCode != http.StatusConflict {
+		t.Fatalf("expected POST /preview on OFFLINE device to fail with 409 Conflict, got %d", respPostOffline.StatusCode)
+	}
 
 	respStale, bodyStale := doGetPreview(viewerTok, "")
 	if respStale.StatusCode != http.StatusOK || respStale.Header.Get("X-Preview-Stale") != "true" || len(bodyStale) == 0 {

@@ -26,7 +26,8 @@ const (
 	ProtocolVersion20241105     = "2024-11-05"
 	ProtocolVersion20250326     = "2025-03-26"
 	MaxTraceStepsPerDevice      = 200
-	MaxMCPRequestBytes          = 8 << 20 // 8 MiB
+	MaxTrackedDevices           = 256
+	MaxMCPRequestBytes          = 64 << 20 // 64 MiB (supports bounded base64 package/file payloads)
 	DefaultMCPHeadlessLeaseIdle = 10 * time.Minute
 
 	rpcErrParseError     = -32700
@@ -100,6 +101,12 @@ type traceKey struct {
 	serial      string
 }
 
+type deviceTraceRecord struct {
+	ownerUserID string
+	updatedAt   int64
+	steps       []protocol.TestStep
+}
+
 // Server implements Model Context Protocol (MCP) JSON-RPC 2.0 (`2024-11-05` & `2025-03-26`)
 // over Streamable HTTP (`POST /api/v1/mcp`) and maintains per-device MCP Action Traces.
 type Server struct {
@@ -115,7 +122,7 @@ type Server struct {
 	recordAudit      func(r *http.Request, principal auth.Principal, action, targetType, targetID, detail string)
 
 	traceMu sync.Mutex
-	traces  map[traceKey][]protocol.TestStep
+	traces  map[traceKey]*deviceTraceRecord
 }
 
 // NewServer creates a new native AeroTest MCP Server instance.
@@ -139,7 +146,7 @@ func NewServer(cfg Config) *Server {
 		onSessionRelease: cfg.OnSessionRelease,
 		onPreviewCapture: cfg.OnPreviewCapture,
 		recordAudit:      cfg.RecordAudit,
-		traces:           make(map[traceKey][]protocol.TestStep),
+		traces:           make(map[traceKey]*deviceTraceRecord),
 	}
 }
 
@@ -154,6 +161,28 @@ func normalizeTraceKey(workspaceID, serial string) traceKey {
 	}
 }
 
+func (s *Server) evictOldestTraceLocked() {
+	var (
+		victimKey traceKey
+		hasVictim bool
+		oldestAt  int64
+	)
+	for k, rec := range s.traces {
+		ts := int64(0)
+		if rec != nil {
+			ts = rec.updatedAt
+		}
+		if !hasVictim || ts < oldestAt {
+			victimKey = k
+			oldestAt = ts
+			hasVictim = true
+		}
+	}
+	if hasVictim {
+		delete(s.traces, victimKey)
+	}
+}
+
 // ResetTrace clears recorded MCP action steps for (workspaceID, serial).
 func (s *Server) ResetTrace(workspaceID, serial string) {
 	key := normalizeTraceKey(workspaceID, serial)
@@ -162,13 +191,54 @@ func (s *Server) ResetTrace(workspaceID, serial string) {
 	s.traceMu.Unlock()
 }
 
-// AppendTraceStep appends an executed TestStep to the per-(workspaceID, serial) trace (capped at last 200 steps).
-func (s *Server) AppendTraceStep(workspaceID, serial string, step protocol.TestStep) {
+// ResetTraceForOwner resets the recorded MCP Action Trace for (workspaceID, serial) and binds it to ownerUserID.
+func (s *Server) ResetTraceForOwner(workspaceID, serial, ownerUserID string) {
 	key := normalizeTraceKey(workspaceID, serial)
-	cp := cloneStep(step)
+	owner := strings.TrimSpace(ownerUserID)
+	nowNs := time.Now().UnixNano()
 
 	s.traceMu.Lock()
-	list := append(s.traces[key], cp)
+	if _, exists := s.traces[key]; !exists && len(s.traces) >= MaxTrackedDevices {
+		s.evictOldestTraceLocked()
+	}
+	s.traces[key] = &deviceTraceRecord{
+		ownerUserID: owner,
+		updatedAt:   nowNs,
+		steps:       nil,
+	}
+	s.traceMu.Unlock()
+}
+
+// AppendTraceStep appends an executed TestStep to the per-(workspaceID, serial) trace (capped at last 200 steps).
+func (s *Server) AppendTraceStep(workspaceID, serial string, step protocol.TestStep) {
+	s.AppendTraceStepForOwner(workspaceID, serial, "", step)
+}
+
+// AppendTraceStepForOwner appends an executed TestStep scoped to ownerUserID, isolating traces across different users
+// and bounding total tracked devices to MaxTrackedDevices.
+func (s *Server) AppendTraceStepForOwner(workspaceID, serial, ownerUserID string, step protocol.TestStep) {
+	key := normalizeTraceKey(workspaceID, serial)
+	owner := strings.TrimSpace(ownerUserID)
+	cp := cloneStep(step)
+	nowNs := time.Now().UnixNano()
+
+	s.traceMu.Lock()
+	rec, exists := s.traces[key]
+	if !exists || rec == nil {
+		if !exists && len(s.traces) >= MaxTrackedDevices {
+			s.evictOldestTraceLocked()
+		}
+		rec = &deviceTraceRecord{
+			ownerUserID: owner,
+		}
+		s.traces[key] = rec
+	} else if rec.ownerUserID != owner {
+		// Isolate traces when a different user interacts with the device so cross-user steps never mix.
+		rec.ownerUserID = owner
+		rec.steps = nil
+	}
+
+	list := append(rec.steps, cp)
 	if len(list) > MaxTraceStepsPerDevice {
 		list = append([]protocol.TestStep(nil), list[len(list)-MaxTraceStepsPerDevice:]...)
 	}
@@ -178,21 +248,41 @@ func (s *Server) AppendTraceStep(workspaceID, serial string, step protocol.TestS
 			list[i].ID = fmt.Sprintf("mcp_step_%d", i+1)
 		}
 	}
-	s.traces[key] = list
+	rec.steps = list
+	rec.updatedAt = nowNs
 	s.traceMu.Unlock()
 }
 
 // RecordedTrace returns a deep copy of the recorded MCP action steps for (workspaceID, serial).
 func (s *Server) RecordedTrace(workspaceID, serial string) []protocol.TestStep {
+	steps, _, _ := s.RecordedTraceWithOwner(workspaceID, serial)
+	return steps
+}
+
+// RecordedTraceWithOwner returns a deep copy of the recorded MCP action steps and the trace ownerUserID.
+func (s *Server) RecordedTraceWithOwner(workspaceID, serial string) ([]protocol.TestStep, string, bool) {
 	key := normalizeTraceKey(workspaceID, serial)
 	s.traceMu.Lock()
-	src := s.traces[key]
-	out := make([]protocol.TestStep, len(src))
-	for i := range src {
-		out[i] = cloneStep(src[i])
+	rec, ok := s.traces[key]
+	if !ok || rec == nil {
+		s.traceMu.Unlock()
+		return nil, "", false
 	}
+	out := make([]protocol.TestStep, len(rec.steps))
+	for i := range rec.steps {
+		out[i] = cloneStep(rec.steps[i])
+	}
+	owner := rec.ownerUserID
 	s.traceMu.Unlock()
-	return out
+	return out, owner, true
+}
+
+// TrackedDeviceCount returns the current number of per-device MCP Action Trace entries held in memory.
+func (s *Server) TrackedDeviceCount() int {
+	s.traceMu.Lock()
+	n := len(s.traces)
+	s.traceMu.Unlock()
+	return n
 }
 
 func cloneStep(st protocol.TestStep) protocol.TestStep {

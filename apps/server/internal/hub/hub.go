@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"sort"
 	"strings"
@@ -131,6 +133,7 @@ type Config struct {
 	LeaseTTL               time.Duration
 	ThermalWebhookURL      string
 	ThermalWebhookCooldown time.Duration
+	AllowLoopbackWebhook   bool
 	HTTPClient             *http.Client
 	OnLeaseEvicted         func(ev EvictedLease)
 	Now                    func() time.Time
@@ -164,6 +167,7 @@ type Hub struct {
 	leaseTTL               time.Duration
 	thermalWebhookURL      string
 	thermalWebhookCooldown time.Duration
+	allowLoopbackWebhook   bool
 	httpClient             *http.Client
 	nowFn                  func() time.Time
 
@@ -228,7 +232,7 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 5 * time.Second}
+		httpClient = newSSRFSafeWebhookHTTPClient(cfg.AllowLoopbackWebhook)
 	}
 
 	h := &Hub{
@@ -239,6 +243,7 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 		leaseTTL:               leaseTTL,
 		thermalWebhookURL:      strings.TrimSpace(cfg.ThermalWebhookURL),
 		thermalWebhookCooldown: webhookCooldown,
+		allowLoopbackWebhook:   cfg.AllowLoopbackWebhook,
 		httpClient:             httpClient,
 		nowFn:                  nowFn,
 		bgCtx:                  bgCtx,
@@ -1091,6 +1096,79 @@ func (h *Hub) resolveThermalWebhookURL(ctx context.Context) string {
 	return ""
 }
 
+func validateThermalWebhookURL(rawURL string, allowLoopback bool) error {
+	isLoopback, err := protocol.ValidateCustomEndpointURL(rawURL)
+	if err != nil {
+		return err
+	}
+	if isLoopback && !allowLoopback {
+		return errors.New("thermal webhook: loopback target is blocked by SSRF policy")
+	}
+	return nil
+}
+
+func newSSRFSafeWebhookHTTPClient(allowLoopback bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	trans := &http.Transport{
+		MaxIdleConnsPerHost: 2,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			host = strings.Trim(host, "[]")
+			checkAddr := func(ip netip.Addr) (netip.Addr, error) {
+				clean := ip.WithZone("").Unmap()
+				if protocol.IsBlockedSSRFAddr(clean) {
+					return netip.Addr{}, fmt.Errorf("thermal webhook: target %s blocked by SSRF policy", clean.String())
+				}
+				if !allowLoopback && clean.IsLoopback() {
+					return netip.Addr{}, fmt.Errorf("thermal webhook: loopback target %s blocked by SSRF policy", clean.String())
+				}
+				return clean, nil
+			}
+
+			if parsedIP, pErr := netip.ParseAddr(host); pErr == nil {
+				clean, cErr := checkAddr(parsedIP)
+				if cErr != nil {
+					return nil, cErr
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(clean.String(), port))
+			}
+
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("thermal webhook: no IP addresses resolved for %q", host)
+			}
+			var targetIP netip.Addr
+			for _, ip := range ips {
+				clean, cErr := checkAddr(ip)
+				if cErr != nil {
+					return nil, cErr
+				}
+				if !targetIP.IsValid() {
+					targetIP = clean
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(targetIP.String(), port))
+		},
+	}
+
+	return &http.Client{
+		Transport: trans,
+		Timeout:   5 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 3 {
+				return errors.New("thermal webhook: stopped after 3 redirects")
+			}
+			return validateThermalWebhookURL(req.URL.String(), allowLoopback)
+		},
+	}
+}
+
 func (h *Hub) maybeDispatchThermalWebhook(dev protocol.DeviceSnapshot, nowMillis int64) {
 	if dev.HealthAlert == "" {
 		return
@@ -1122,7 +1200,7 @@ func (h *Hub) maybeDispatchThermalWebhook(dev protocol.DeviceSnapshot, nowMillis
 		if webhookURL == "" {
 			return
 		}
-		if _, err := protocol.ValidateCustomEndpointURL(webhookURL); err != nil {
+		if err := validateThermalWebhookURL(webhookURL, h.allowLoopbackWebhook); err != nil {
 			return
 		}
 
@@ -1793,7 +1871,82 @@ func (h *Hub) RunWatchdog(ctx context.Context, checkInterval, maxIdle time.Durat
 			return
 		case <-ticker.C:
 			h.sweepExpiredLeases(checkInterval, maxIdle)
+			h.sweepDeviceHealthAlerts()
 		}
+	}
+}
+
+type healthAlertClusterPublish struct {
+	ownerHost string
+	device    protocol.DeviceSnapshot
+}
+
+func (h *Hub) sweepDeviceHealthAlerts() {
+	nowMillis := h.nowFn().UnixMilli()
+	prolongedMs := int64(ProlongedFullChargeThreshold / time.Millisecond)
+
+	var (
+		clusterPubs   []healthAlertClusterPublish
+		webhookAlerts []protocol.DeviceSnapshot
+	)
+
+	h.mu.Lock()
+	for ser, dev := range h.devices {
+		if dev.State == protocol.DeviceStateOffline || dev.FullChargeSince <= 0 || dev.Battery < 100 {
+			continue
+		}
+		var wantAlert string
+		switch {
+		case dev.BatteryTempC >= HighBatteryTempThresholdC:
+			wantAlert = protocol.HealthAlertHighTemp
+		case (nowMillis - dev.FullChargeSince) >= prolongedMs:
+			wantAlert = protocol.HealthAlertProlongedFullCharge
+		default:
+			wantAlert = protocol.HealthAlertNone
+		}
+		if wantAlert == dev.HealthAlert {
+			continue
+		}
+
+		prevAlert := dev.HealthAlert
+		dev.HealthAlert = wantAlert
+		h.devices[ser] = dev
+
+		evCopy := cloneDeviceSnapshot(dev)
+		h.broadcastLocked(HubEvent{
+			Type:      EventDeviceUpdated,
+			Timestamp: nowMillis,
+			Device:    &evCopy,
+			Serial:    ser,
+		})
+
+		clusterPubs = append(clusterPubs, healthAlertClusterPublish{
+			ownerHost: h.deviceOwners[ser],
+			device:    cloneDeviceSnapshot(dev),
+		})
+		if wantAlert != "" && (prevAlert == "" ||
+			(prevAlert == protocol.HealthAlertProlongedFullCharge && wantAlert == protocol.HealthAlertHighTemp)) {
+			webhookAlerts = append(webhookAlerts, cloneDeviceSnapshot(dev))
+		}
+	}
+	h.mu.Unlock()
+
+	for i := range clusterPubs {
+		pub := clusterPubs[i]
+		cp := pub.device
+		_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+			Type:                ClusterEventDeviceUpdated,
+			InstanceID:          h.instanceID,
+			AgentHostInstanceID: pub.ownerHost,
+			Timestamp:           nowMillis,
+			WorkspaceID:         cp.WorkspaceID,
+			AgentID:             cp.AgentID,
+			Serial:              cp.Serial,
+			Device:              &cp,
+		})
+	}
+	for _, alertDev := range webhookAlerts {
+		h.maybeDispatchThermalWebhook(alertDev, nowMillis)
 	}
 }
 

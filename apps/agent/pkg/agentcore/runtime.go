@@ -829,12 +829,8 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	// Fallback direct inspection in case session.start raced slightly ahead of async hotplug inspection.
 	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	inspected, err := r.adb.InspectDevice(iCtx, serial)
-	if err == nil && !inspected.FlagSecure {
-		if det, ok := r.adb.(FlagSecureDetector); ok {
-			if fs, fsErr := det.DetectFlagSecure(iCtx, serial); fsErr == nil {
-				inspected.FlagSecure = fs
-			}
-		}
+	if err == nil {
+		inspected = r.probeInitialFlagSecureIfNeeded(iCtx, serial, inspected)
 	}
 	cancel()
 	if err == nil {
@@ -1004,13 +1000,7 @@ func (r *Runtime) discoverInitialDevices(ctx context.Context) {
 			if inspErr != nil {
 				return
 			}
-			if !snap.FlagSecure {
-				if det, ok := r.adb.(FlagSecureDetector); ok {
-					if fs, fsErr := det.DetectFlagSecure(iCtx, ser); fsErr == nil {
-						snap.FlagSecure = fs
-					}
-				}
-			}
+			snap = r.probeInitialFlagSecureIfNeeded(iCtx, ser, snap)
 			resMu.Lock()
 			discovered[ser] = r.enrichDeviceSnapshot(snap)
 			resMu.Unlock()
@@ -1142,12 +1132,8 @@ func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
 
 	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	snap, err := r.adb.InspectDevice(iCtx, serial)
-	if err == nil && !snap.FlagSecure {
-		if det, ok := r.adb.(FlagSecureDetector); ok {
-			if fs, fsErr := det.DetectFlagSecure(iCtx, serial); fsErr == nil {
-				snap.FlagSecure = fs
-			}
-		}
+	if err == nil {
+		snap = r.probeInitialFlagSecureIfNeeded(iCtx, serial, snap)
 	}
 	cancel()
 	if err != nil || ctx.Err() != nil {
@@ -1529,6 +1515,23 @@ func (r *Runtime) enrichDeviceSnapshot(snap protocol.DeviceSnapshot) protocol.De
 		snap.State = protocol.DeviceStateIdle
 	}
 	snap.LastOnlineAt = time.Now().UnixMilli()
+	return snap
+}
+
+// probeInitialFlagSecureIfNeeded avoids running a duplicate `dumpsys window` right after `*adb.Client.InspectDevice`
+// (which already probes DetectFlagSecure internally), while still supporting custom FlagSecureDetector mocks.
+func (r *Runtime) probeInitialFlagSecureIfNeeded(ctx context.Context, serial string, snap protocol.DeviceSnapshot) protocol.DeviceSnapshot {
+	if snap.FlagSecure {
+		return snap
+	}
+	if _, isRealADB := r.adb.(*adb.Client); isRealADB {
+		return snap
+	}
+	if det, ok := r.adb.(FlagSecureDetector); ok && det != nil {
+		if fs, err := det.DetectFlagSecure(ctx, serial); err == nil {
+			snap.FlagSecure = fs
+		}
+	}
 	return snap
 }
 

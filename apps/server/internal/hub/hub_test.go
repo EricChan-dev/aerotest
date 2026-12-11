@@ -637,6 +637,7 @@ func TestHub_BatteryThermalWatchdog72hFullChargeWebhookAndHumanTakeover(t *testi
 		Store:                  st,
 		Now:                    nowFn,
 		ThermalWebhookCooldown: 10 * time.Minute,
+		AllowLoopbackWebhook:   true,
 	})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
@@ -763,5 +764,125 @@ func TestHub_BatteryThermalWatchdog72hFullChargeWebhookAndHumanTakeover(t *testi
 	afterViewer, ok := h.GetDevice(protocol.DefaultWorkspaceID, "BANK-DEV-01")
 	if !ok || afterViewer.HumanTakeoverReason != "" || afterViewer.HumanTakeoverAt != 0 {
 		t.Fatalf("expected HumanTakeoverReason cleared automatically on viewer attach, got %+v", afterViewer)
+	}
+}
+
+func TestHub_Watchdog72hPeriodicSweepWithoutUpsertAndSSRFWebhookBlock(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	st, err := store.OpenSQLite(filepath.Join(tmpDir, "hub-sweep-ssrf.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer st.Close()
+
+	whCh := make(chan map[string]any, 8)
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		whCh <- body
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	if err := st.SetSetting(ctx, "thermal_webhook_url", whSrv.URL); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+
+	// 1. Default Hub (AllowLoopbackWebhook=false) MUST block SSRF to loopback/internal addresses!
+	hStrict, err := NewHub(ctx, Config{
+		Store:                  st,
+		ThermalWebhookCooldown: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHub(strict): %v", err)
+	}
+	hotDev := sampleDevice("SSRF-TEST-01")
+	hotDev.Battery = 95
+	hotDev.BatteryTempC = 44.5
+	if _, err := hStrict.RegisterAgent(ctx, sampleAgent("agent-ssrf"), []protocol.DeviceSnapshot{hotDev}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent(strict): %v", err)
+	}
+	hStrict.Close()
+	select {
+	case unexpected := <-whCh:
+		t.Fatalf("expected default SSRF-safe webhook client to block loopback target, got payload: %+v", unexpected)
+	default:
+	}
+
+	// 2. Periodic RunWatchdog sweep transitions an idle 100%-battery device to "prolonged_full_charge"
+	//    after 72h even when ZERO new UpsertDevice calls arrive!
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		curTime = curTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	hSweep, err := NewHub(ctx, Config{
+		Store:                  st,
+		Now:                    nowFn,
+		ThermalWebhookCooldown: time.Minute,
+		AllowLoopbackWebhook:   true,
+	})
+	if err != nil {
+		t.Fatalf("NewHub(sweep): %v", err)
+	}
+	defer hSweep.Close()
+
+	evCh, unsub := hSweep.SubscribeEvents()
+	defer unsub()
+
+	iosDev := sampleDevice("IOS-100PCT-IDLE")
+	iosDev.Platform = protocol.PlatformIOS
+	iosDev.Battery = 100
+	iosDev.BatteryTempC = 0 // iOS devices without thermal sensor still get 72h anti-swelling protection!
+	if _, err := hSweep.RegisterAgent(ctx, sampleAgent("agent-ios"), []protocol.DeviceSnapshot{iosDev}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent(ios): %v", err)
+	}
+	for len(evCh) > 0 {
+		<-evCh
+	}
+
+	wCtx, wCancel := context.WithCancel(ctx)
+	defer wCancel()
+	go hSweep.RunWatchdog(wCtx, 15*time.Millisecond, 12*time.Second)
+
+	// Advance virtual clock past 72h with ZERO UpsertDevice calls -> watchdog tick must sweep & fire alert!
+	advance(72*time.Hour + 5*time.Minute)
+
+	select {
+	case ev := <-whCh:
+		if ev["alert"] != protocol.HealthAlertProlongedFullCharge || ev["serial"] != "IOS-100PCT-IDLE" {
+			t.Fatalf("unexpected watchdog sweep webhook payload: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for periodic RunWatchdog 72h prolonged_full_charge webhook")
+	}
+
+	afterSweep, ok := hSweep.GetDevice(protocol.DefaultWorkspaceID, "IOS-100PCT-IDLE")
+	if !ok || afterSweep.HealthAlert != protocol.HealthAlertProlongedFullCharge {
+		t.Fatalf("expected HealthAlert=%q after periodic watchdog sweep, got %+v", protocol.HealthAlertProlongedFullCharge, afterSweep)
+	}
+
+	foundBroadcast := false
+	deadline := time.After(time.Second)
+	for !foundBroadcast {
+		select {
+		case wsEv := <-evCh:
+			if wsEv.Type == EventDeviceUpdated && wsEv.Device != nil &&
+				wsEv.Device.Serial == "IOS-100PCT-IDLE" &&
+				wsEv.Device.HealthAlert == protocol.HealthAlertProlongedFullCharge {
+				foundBroadcast = true
+			}
+		case <-deadline:
+			t.Fatal("expected EventDeviceUpdated broadcast from periodic 72h watchdog sweep")
+		}
 	}
 }

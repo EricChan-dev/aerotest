@@ -26,6 +26,9 @@ const (
 	previewCacheTTL             = 12 * time.Second
 	previewCaptureTimeout       = 8 * time.Second
 	maxPreviewUploadBytes       = 2 << 20 // 2 MiB
+	maxPreviewCacheEntries      = 512
+	maxPreviewDecodeImageDim    = 8192
+	maxPreviewDecodeImagePixels = 33_554_432 // 32 MiP decompression-bomb ceiling
 	previewThumbnailMaxHeight   = 480
 	previewThumbnailMaxWidth    = 854
 	previewThumbnailJPEGQuality = 72
@@ -103,6 +106,9 @@ func (c *devicePreviewCache) put(workspaceID, serial string, data []byte, conten
 	if c != nil {
 		key := normalizePreviewKey(workspaceID, serial)
 		c.mu.Lock()
+		if _, exists := c.entries[key]; !exists && len(c.entries) >= maxPreviewCacheEntries {
+			c.evictExpiredOrOldestLocked(capturedAt)
+		}
 		c.entries[key] = stored
 		c.mu.Unlock()
 	}
@@ -110,6 +116,33 @@ func (c *devicePreviewCache) put(workspaceID, serial string, data []byte, conten
 		data:        bytes.Clone(stored.data),
 		contentType: stored.contentType,
 		capturedAt:  stored.capturedAt,
+	}
+}
+
+func (c *devicePreviewCache) evictExpiredOrOldestLocked(nowMs int64) {
+	ttlMs := previewCacheTTL.Milliseconds()
+	for k, v := range c.entries {
+		if (nowMs - v.capturedAt) >= ttlMs {
+			delete(c.entries, k)
+		}
+	}
+	for len(c.entries) >= maxPreviewCacheEntries {
+		var (
+			oldestKey previewCacheKey
+			oldestAt  int64
+			hasOldest bool
+		)
+		for k, v := range c.entries {
+			if !hasOldest || v.capturedAt < oldestAt {
+				oldestKey = k
+				oldestAt = v.capturedAt
+				hasOldest = true
+			}
+		}
+		if !hasOldest {
+			break
+		}
+		delete(c.entries, oldestKey)
 	}
 }
 
@@ -334,10 +367,20 @@ func (s *Server) handlePostDevicePreview(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "device not found")
 		return
 	}
+	if !s.checkDeviceBorrowAllowedHTTP(w, r.Context(), principal, dev.Serial) {
+		return
+	}
+	if dev.State == protocol.DeviceStateOffline {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "device is offline",
+			"code":  "DEVICE_OFFLINE",
+		})
+		return
+	}
 
 	// Only lease owner or workspace/system admin may upload canvas preview snapshots while device is BUSY.
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		isOwner := principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+	if dev.State == protocol.DeviceStateBusy {
+		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
 		isAdmin := ee.IsWorkspaceAdminRole(principal.Role)
 		if !isOwner && !isAdmin {
 			writeError(w, http.StatusForbidden, "forbidden: device is currently leased by another user")
@@ -431,13 +474,20 @@ func compactPreviewImageBytes(raw []byte) ([]byte, string, error) {
 		raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	}
 
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
+	if cfgErr != nil {
+		return nil, "", fmt.Errorf("decode image header: %w", cfgErr)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxPreviewDecodeImageDim || cfg.Height > maxPreviewDecodeImageDim ||
+		int64(cfg.Width)*int64(cfg.Height) > maxPreviewDecodeImagePixels {
+		return nil, "", fmt.Errorf("image dimensions %dx%d exceed safety limits", cfg.Width, cfg.Height)
+	}
+
 	// Fast path: if already a compact JPEG within thumbnail dimensions and <= 64 KiB, keep as-is without re-encoding loss.
-	if isJPEGBytes(raw) && len(raw) <= 64*1024 {
-		if cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err == nil &&
-			cfg.Width > 0 && cfg.Height > 0 &&
-			cfg.Height <= previewThumbnailMaxHeight && cfg.Width <= previewThumbnailMaxWidth {
-			return bytes.Clone(raw), "image/jpeg", nil
-		}
+	if isJPEGBytes(raw) && len(raw) <= 64*1024 &&
+		cfg.Height <= previewThumbnailMaxHeight && cfg.Width <= previewThumbnailMaxWidth {
+		return bytes.Clone(raw), "image/jpeg", nil
 	}
 
 	srcImg, _, err := image.Decode(bytes.NewReader(raw))

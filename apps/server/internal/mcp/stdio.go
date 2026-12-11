@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,7 +23,7 @@ import (
 
 const (
 	DefaultStdioServerURL = "http://127.0.0.1:8080"
-	maxStdioLineBytes     = 16 << 20 // 16 MiB
+	maxStdioLineBytes     = 64 << 20 // 64 MiB (supports bounded base64 package/file payloads)
 	stdioHTTPTimeout      = 110 * time.Second
 )
 
@@ -143,6 +145,14 @@ func forwardSingleStdioFrame(
 	stderr io.Writer,
 ) error {
 	reqID, isNotification := inspectRequestID(payload)
+
+	if !isLoopbackStdioEndpoint(endpoint) {
+		rewritten, rwErr := rewriteRemoteFileToolPayload(payload)
+		if rwErr != nil {
+			return writeTransportErrorIfRequest(outW, stderr, reqID, isNotification, rwErr)
+		}
+		payload = rewritten
+	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, stdioHTTPTimeout)
 	defer cancel()
@@ -311,15 +321,154 @@ func buildStdioHTTPClient(endpoint string) *http.Client {
 		Proxy:               http.ProxyFromEnvironment,
 		MaxIdleConnsPerHost: 4,
 	}
-	if u, err := url.Parse(endpoint); err == nil {
-		host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
-			// Bypass corporate HTTP_PROXY when connecting to local AeroTest Server loopback.
-			trans.Proxy = nil
-		}
+	if isLoopbackStdioEndpoint(endpoint) {
+		// Bypass corporate HTTP_PROXY when connecting to local AeroTest Server loopback.
+		trans.Proxy = nil
 	}
 	return &http.Client{
 		Transport: trans,
 		Timeout:   stdioHTTPTimeout,
 	}
+}
+
+func isLoopbackStdioEndpoint(endpoint string) bool {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// rewriteRemoteFileToolPayload inspects `tools/call` invocations for `install_app` and `push_file` when targeting
+// a remote (non-loopback) AeroTest Server: reads the local client's `filePath`, encodes it as `dataBase64` + `fileName`,
+// and strips `filePath` so remote servers never touch or need access to client filesystem paths.
+func rewriteRemoteFileToolPayload(payload []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 {
+		return payload, nil
+	}
+	if trimmed[0] == '[' {
+		var batch []json.RawMessage
+		if err := json.Unmarshal(trimmed, &batch); err != nil {
+			return payload, nil
+		}
+		changed := false
+		for i, item := range batch {
+			rw, itemChanged, err := rewriteSingleRemoteFileRPC(item)
+			if err != nil {
+				return nil, err
+			}
+			if itemChanged {
+				batch[i] = rw
+				changed = true
+			}
+		}
+		if !changed {
+			return payload, nil
+		}
+		return json.Marshal(batch)
+	}
+
+	rw, changed, err := rewriteSingleRemoteFileRPC(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return payload, nil
+	}
+	return rw, nil
+}
+
+func rewriteSingleRemoteFileRPC(raw []byte) ([]byte, bool, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return raw, false, nil
+	}
+	var method string
+	if rawMethod, ok := envelope["method"]; !ok || json.Unmarshal(rawMethod, &method) != nil || method != "tools/call" {
+		return raw, false, nil
+	}
+	rawParams, hasParams := envelope["params"]
+	if !hasParams {
+		return raw, false, nil
+	}
+	var paramsMap map[string]json.RawMessage
+	if err := json.Unmarshal(rawParams, &paramsMap); err != nil {
+		return raw, false, nil
+	}
+	var toolName string
+	if rawName, ok := paramsMap["name"]; !ok || json.Unmarshal(rawName, &toolName) != nil {
+		return raw, false, nil
+	}
+	toolName = strings.TrimSpace(toolName)
+	if toolName != "install_app" && toolName != "push_file" {
+		return raw, false, nil
+	}
+	rawArgs, hasArgs := paramsMap["arguments"]
+	if !hasArgs {
+		return raw, false, nil
+	}
+	var argsMap map[string]any
+	if err := json.Unmarshal(rawArgs, &argsMap); err != nil {
+		return raw, false, nil
+	}
+
+	fpRaw, hasFP := argsMap["filePath"]
+	if !hasFP {
+		return raw, false, nil
+	}
+	fpStr, ok := fpRaw.(string)
+	if !ok || strings.TrimSpace(fpStr) == "" {
+		return raw, false, nil
+	}
+	localFile := strings.TrimSpace(fpStr)
+
+	if existingB64, ok := argsMap["dataBase64"].(string); ok && strings.TrimSpace(existingB64) != "" {
+		delete(argsMap, "filePath")
+	} else {
+		linfo, statErr := os.Lstat(localFile)
+		if statErr != nil {
+			return nil, false, fmt.Errorf("mcp stdio local filePath %q is not accessible: %w", localFile, statErr)
+		}
+		if !linfo.Mode().IsRegular() {
+			return nil, false, fmt.Errorf("mcp stdio local filePath %q must be a regular file", localFile)
+		}
+		if linfo.Size() > maxMCPInlineFileBytes {
+			return nil, false, fmt.Errorf("mcp stdio local filePath %q size (%d bytes) exceeds %d MiB remote upload limit",
+				localFile, linfo.Size(), maxMCPInlineFileBytes>>20)
+		}
+		if toolName == "install_app" && linfo.Size() == 0 {
+			return nil, false, fmt.Errorf("mcp stdio local filePath %q must not be empty", localFile)
+		}
+		fileBytes, readErr := os.ReadFile(localFile)
+		if readErr != nil {
+			return nil, false, fmt.Errorf("mcp stdio failed to read local filePath %q: %w", localFile, readErr)
+		}
+		if len(fileBytes) > maxMCPInlineFileBytes {
+			return nil, false, fmt.Errorf("mcp stdio local filePath %q size (%d bytes) exceeds %d MiB remote upload limit",
+				localFile, len(fileBytes), maxMCPInlineFileBytes>>20)
+		}
+		argsMap["dataBase64"] = base64.StdEncoding.EncodeToString(fileBytes)
+		if curName, ok := argsMap["fileName"].(string); !ok || strings.TrimSpace(curName) == "" {
+			argsMap["fileName"] = filepath.Base(localFile)
+		}
+		delete(argsMap, "filePath")
+	}
+
+	encArgs, err := json.Marshal(argsMap)
+	if err != nil {
+		return nil, false, err
+	}
+	paramsMap["arguments"] = encArgs
+	encParams, err := json.Marshal(paramsMap)
+	if err != nil {
+		return nil, false, err
+	}
+	envelope["params"] = encParams
+	encEnv, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, false, err
+	}
+	return encEnv, true, nil
 }

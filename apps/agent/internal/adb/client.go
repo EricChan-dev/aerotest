@@ -359,8 +359,8 @@ func formatADBOSVersion(androidRelease, harmonyVer string) string {
 
 const (
 	flagSecureProbeTimeout  = 2 * time.Second
-	maxWindowDumpReadBytes  = 256 * 1024 // 256 KiB cap for dumpsys window output
-	androidWindowFlagSecure = 0x2000     // WindowManager.LayoutParams.FLAG_SECURE
+	maxWindowDumpReadBytes  = 1 << 20 // 1 MiB cap for dumpsys window output on devices with many windows
+	androidWindowFlagSecure = 0x2000  // WindowManager.LayoutParams.FLAG_SECURE
 )
 
 var windowBlockHeaderPattern = regexp.MustCompile(`^\s*Window\s+#\d+\s+(Window\{[^}]+\})`)
@@ -537,13 +537,36 @@ func ParseWindowDumpFlagSecure(output string) bool {
 	}
 
 	// Fallback when dump lists Window # blocks without an mCurrentFocus summary line:
-	// check only topmost explicitly visible on-screen application windows.
+	// skip system decor bars (NavigationBar / StatusBar / Wallpaper) and return true if ANY visible window has FLAG_SECURE.
 	for _, blk := range blocks {
-		if isWindowBlockExplicitlyVisible(blk.body) {
-			return windowBlockHasFlagSecure(blk.body)
+		if !isWindowBlockExplicitlyVisible(blk.body) {
+			continue
+		}
+		if isSystemDecorWindowBlock(blk.headerLine, blk.body) {
+			continue
+		}
+		if windowBlockHasFlagSecure(blk.body) {
+			return true
 		}
 	}
 	return false
+}
+
+func isSystemDecorWindowBlock(headerLine, body string) bool {
+	for _, sysType := range []string{
+		"ty=NAVIGATION_BAR",
+		"ty=STATUS_BAR",
+		"ty=WALLPAPER",
+		"ty=NAVIGATION_BAR_PANEL",
+	} {
+		if strings.Contains(body, sysType) {
+			return true
+		}
+	}
+	lowerHdr := strings.ToLower(headerLine)
+	return strings.Contains(lowerHdr, "navigationbar") ||
+		strings.Contains(lowerHdr, "statusbar") ||
+		strings.Contains(lowerHdr, "imagewallpaper")
 }
 
 func extractFocusWindowToken(line, key string) (token string, isNull bool, matched bool) {
@@ -1079,6 +1102,7 @@ func parseBatteryLevel(out string) (int, error) {
 func parseBatteryInfo(out string) (int, float64, error) {
 	var (
 		hasLevel bool
+		hasTemp  bool
 		level    int
 		tempC    float64
 	)
@@ -1104,13 +1128,14 @@ func parseBatteryInfo(out string) (int, float64, error) {
 			level = v
 			hasLevel = true
 
-		case strings.EqualFold(key, "temperature"):
+		case strings.EqualFold(key, "temperature") && !hasTemp:
 			rawTemp, err := strconv.ParseFloat(valStr, 64)
 			if err != nil || rawTemp <= 0 {
 				continue
 			}
 			// Android dumpsys battery reports temperature in tenths of °C (e.g. 385 -> 38.5 °C).
 			tempC = math.Round(rawTemp) / 10.0
+			hasTemp = true
 		}
 	}
 	if !hasLevel {

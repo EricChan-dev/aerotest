@@ -14,7 +14,10 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"math"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -40,6 +43,9 @@ const (
 	mcpTransferTTL              = 5 * time.Minute
 	mcpVisionMaxDimension       = 1080
 	mcpVisionJPEGQuality        = 76
+	maxMCPDecodeImageDim        = 8192
+	maxMCPDecodeImagePixels     = 33_554_432 // 32 Megapixels
+	maxMCPInlineFileBytes       = 48 << 20   // 48 MiB decoded inline file limit
 	defaultDumpHierarchyMaxNode = 180
 	defaultReadDeviceLogsLines  = 80
 )
@@ -47,6 +53,7 @@ const (
 var (
 	mcpSafeTargetDirRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,240}$`)
 	mcpIOSBundleIDRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,253}\.[A-Za-z0-9._-]+$`)
+	mcpSafeFileNameRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,180}$`)
 )
 
 func isKnownMCPTool(name string) bool {
@@ -76,6 +83,8 @@ func requiredPermissionForTool(name string) ee.Permission {
 	switch name {
 	case "list_devices", "capture_screenshot", "dump_ui_hierarchy", "read_device_logs":
 		return ee.PermRead
+	case "install_app":
+		return ee.PermAppManage
 	case "export_session_to_testcase":
 		return ee.PermCaseWrite
 	default:
@@ -203,7 +212,7 @@ func allToolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "install_app",
-			Description: "Install a local application package (.apk on Android, .hap/.hsp on HarmonyOS NEXT, .ipa on iOS) onto the device.",
+			Description: "Install an application package (.apk on Android, .hap/.hsp on HarmonyOS NEXT, .ipa on iOS) onto the device via direct-loopback filePath or remote-safe dataBase64 + fileName.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -213,10 +222,18 @@ func allToolDefinitions() []ToolDefinition {
 					},
 					"filePath": map[string]any{
 						"type":        "string",
-						"description": "Local filesystem path to the .apk, .hap, .hsp, or .ipa file.",
+						"description": "Local filesystem path to the .apk, .hap, .hsp, or .ipa file (allowed on direct loopback requests or automatically uploaded by `aerotest-server mcp` stdio proxy).",
+					},
+					"fileName": map[string]any{
+						"type":        "string",
+						"description": "Package file name including extension (e.g. 'app-debug.apk') when uploading via dataBase64.",
+					},
+					"dataBase64": map[string]any{
+						"type":        "string",
+						"description": "Base64-encoded package bytes for remote HTTP MCP clients.",
 					},
 				},
-				"required": []string{"serial", "filePath"},
+				"required": []string{"serial"},
 			},
 		},
 		{
@@ -351,7 +368,7 @@ func allToolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "push_file",
-			Description: "Push a local file onto the device Downloads directory (/sdcard/Download/ on Android or /data/local/tmp/Download/ on HarmonyOS).",
+			Description: "Push a file onto the device Downloads directory (/sdcard/Download/ on Android or /data/local/tmp/Download/ on HarmonyOS) via direct-loopback filePath or remote-safe dataBase64 + fileName.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -361,14 +378,22 @@ func allToolDefinitions() []ToolDefinition {
 					},
 					"filePath": map[string]any{
 						"type":        "string",
-						"description": "Local filesystem path to the file to push.",
+						"description": "Local filesystem path to the file to push (allowed on direct loopback requests or automatically uploaded by `aerotest-server mcp` stdio proxy).",
+					},
+					"fileName": map[string]any{
+						"type":        "string",
+						"description": "Destination file name (e.g. 'qrcode.png') when uploading via dataBase64.",
+					},
+					"dataBase64": map[string]any{
+						"type":        "string",
+						"description": "Base64-encoded file bytes for remote HTTP MCP clients.",
 					},
 					"targetDir": map[string]any{
 						"type":        "string",
 						"description": "Optional destination directory on device (default: /sdcard/Download or /data/local/tmp/Download).",
 					},
 				},
-				"required": []string{"serial", "filePath"},
+				"required": []string{"serial"},
 			},
 		},
 		{
@@ -525,15 +550,18 @@ func (s *Server) resolveControllableOnlineDevice(
 	if dev.State == protocol.DeviceStateOffline {
 		return protocol.DeviceSnapshot{}, nil, fmt.Errorf("device %q is currently OFFLINE", dev.Serial)
 	}
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		isOwner := principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
-		isAdmin := ee.IsWorkspaceAdminRole(principal.Role)
-		if !isOwner && !isAdmin {
-			owner := strings.TrimSpace(dev.Lease.OwnerName)
-			if owner == "" {
-				owner = dev.Lease.OwnerUserID
+	if dev.State == protocol.DeviceStateBusy {
+		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+		if !isOwner {
+			owner := "another user"
+			if dev.Lease != nil {
+				if n := strings.TrimSpace(dev.Lease.OwnerName); n != "" {
+					owner = n
+				} else if uid := strings.TrimSpace(dev.Lease.OwnerUserID); uid != "" {
+					owner = uid
+				}
 			}
-			return protocol.DeviceSnapshot{}, nil, fmt.Errorf("device %q is currently leased by %s; call acquire_device_lease with takeover=true if authorized", dev.Serial, owner)
+			return protocol.DeviceSnapshot{}, nil, fmt.Errorf("device %q is currently leased by %s; call acquire_device_lease with takeover=true first if authorized", dev.Serial, owner)
 		}
 		if dev.Lease.SessionID != "" {
 			s.hub.TouchLease(dev.Lease.SessionID)
@@ -699,7 +727,7 @@ func (s *Server) toolAcquireDeviceLease(
 		return errorResult(err)
 	}
 
-	s.ResetTrace(principal.WorkspaceID, sessRec.Serial)
+	s.ResetTraceForOwner(principal.WorkspaceID, sessRec.Serial, principal.UserID)
 	s.audit(httpReq, principal, "mcp.lease.acquire", "device", sessRec.Serial, fmt.Sprintf("sessionId=%s takeover=%v", sessRec.SessionID, args.Takeover))
 
 	devSnap, _ := s.hub.GetDevice(principal.WorkspaceID, sessRec.Serial)
@@ -735,6 +763,12 @@ func (s *Server) toolReleaseDeviceLease(
 		return errorTextResult("either sessionId or serial is required")
 	}
 
+	if sessionID != "" && serial != "" {
+		if sess, ok := s.hub.GetSession(sessionID); ok && !strings.EqualFold(sess.Serial, serial) {
+			return errorTextResult("sessionId %q belongs to device %q, not %q", sessionID, sess.Serial, serial)
+		}
+	}
+
 	if sessionID == "" && serial != "" {
 		if dev, ok := s.hub.GetDevice(principal.WorkspaceID, serial); ok {
 			serial = dev.Serial
@@ -755,16 +789,13 @@ func (s *Server) toolReleaseDeviceLease(
 		if err != nil && !errors.Is(err, hub.ErrSessionNotFound) {
 			return errorResult(err)
 		}
-		if serial == "" {
+		if released && sessRec.Serial != "" {
 			serial = sessRec.Serial
 		}
 	}
 
-	if serial != "" {
-		_, _ = s.hub.SetHumanTakeover(principal.WorkspaceID, serial, "")
-	}
-
 	if released {
+		_, _ = s.hub.SetHumanTakeover(principal.WorkspaceID, sessRec.Serial, "")
 		if s.relay != nil {
 			s.relay.CloseSession(sessRec.SessionID)
 			s.relay.EvictDeviceRawStreams(sessRec.Serial, "")
@@ -773,6 +804,19 @@ func (s *Server) toolReleaseDeviceLease(
 			s.onSessionRelease(sessRec, ctrlSender, "released_by_mcp")
 		}
 		s.audit(httpReq, principal, "mcp.lease.release", "session", sessRec.SessionID, fmt.Sprintf("serial=%s", sessRec.Serial))
+	} else if serial != "" {
+		dev, ok := s.hub.GetDevice(principal.WorkspaceID, serial)
+		if !ok {
+			return errorTextResult("device %q not found in workspace %q", serial, principal.WorkspaceID)
+		}
+		serial = dev.Serial
+		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+		if dev.State == protocol.DeviceStateBusy && !isOwner {
+			return errorTextResult("forbidden: session %q not found and device %q is currently leased by another user", sessionID, dev.Serial)
+		}
+		if dev.State == protocol.DeviceStateIdle || isOwner {
+			_, _ = s.hub.SetHumanTakeover(principal.WorkspaceID, dev.Serial, "")
+		}
 	}
 
 	return textResult(map[string]any{
@@ -818,13 +862,13 @@ func (s *Server) toolCaptureScreenshot(
 		return errorTextResult("agent returned empty or invalid base64 screenshot")
 	}
 
-	if s.onPreviewCapture != nil {
-		s.onPreviewCapture(principal.WorkspaceID, dev.Serial, rawBytes)
-	}
-
 	jpegBytes, outW, outH, err := resizeScreenshotForLLM(rawBytes, mcpVisionMaxDimension, mcpVisionJPEGQuality)
 	if err != nil {
 		return errorResult(err)
+	}
+
+	if s.onPreviewCapture != nil {
+		s.onPreviewCapture(principal.WorkspaceID, dev.Serial, rawBytes)
 	}
 
 	summary := fmt.Sprintf("Screenshot of %s (%s, platform=%s, physicalResolution=%dx%d, imageResolution=%dx%d)",
@@ -1150,39 +1194,91 @@ func (s *Server) toolInstallApp(
 	rawArgs json.RawMessage,
 ) ToolCallResult {
 	var args struct {
-		Serial   string `json:"serial"`
-		FilePath string `json:"filePath"`
+		Serial     string `json:"serial"`
+		FilePath   string `json:"filePath"`
+		FileName   string `json:"fileName"`
+		DataBase64 string `json:"dataBase64"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return errorTextResult("invalid install_app arguments: %v", err)
 	}
+
+	localPath := strings.TrimSpace(args.FilePath)
+	rawB64 := strings.TrimSpace(args.DataBase64)
+	if localPath != "" && rawB64 != "" {
+		return errorTextResult("provide either filePath (direct loopback only) or dataBase64, not both")
+	}
+	if localPath == "" && rawB64 == "" {
+		return errorTextResult("either filePath (direct loopback only) or dataBase64 + fileName is required")
+	}
+	// CRITICAL: verify direct unproxied loopback BEFORE touching filesystem or probing device/file existence!
+	if localPath != "" {
+		if err := verifyDirectLoopbackRequest(httpReq); err != nil {
+			return errorResult(err)
+		}
+	}
+
 	dev, ctrlSender, err := s.resolveControllableOnlineDevice(ctx, principal, args.Serial)
 	if err != nil {
 		return errorResult(err)
 	}
-
-	localPath := strings.TrimSpace(args.FilePath)
-	if localPath == "" {
-		return errorTextResult("filePath is required")
-	}
-	info, statErr := os.Lstat(localPath)
-	if statErr != nil {
-		return errorTextResult("filePath %q is not accessible: %v", localPath, statErr)
-	}
-	if !info.Mode().IsRegular() {
-		return errorTextResult("filePath %q must be a regular file (symlinks and directories are rejected)", localPath)
-	}
-	if info.Size() == 0 {
-		return errorTextResult("filePath %q must not be empty", localPath)
-	}
-
-	ext := strings.ToLower(filepath.Ext(localPath))
 	platform := dev.EffectivePlatform()
-	if err := validatePackageExt(platform, ext); err != nil {
-		return errorResult(err)
+
+	var (
+		resolvedPath string
+		fileName     string
+		sizeBytes    int64
+		cleanupTmp   func()
+	)
+	if rawB64 != "" {
+		defaultName := defaultInstallFileName(platform)
+		cleanName, fnErr := sanitizeUploadedFileName(args.FileName, defaultName)
+		if fnErr != nil {
+			return errorResult(fnErr)
+		}
+		ext := strings.ToLower(filepath.Ext(cleanName))
+		if err := validatePackageExt(platform, ext); err != nil {
+			return errorResult(err)
+		}
+		tmpPath, writtenSize, tmpErr := writeBoundedBase64TempFile(rawB64, "aerotest-mcp-pkg-*"+ext, true)
+		if tmpErr != nil {
+			return errorResult(tmpErr)
+		}
+		resolvedPath = tmpPath
+		fileName = cleanName
+		sizeBytes = writtenSize
+		cleanupTmp = func() { _ = os.Remove(tmpPath) }
+	} else {
+		// Direct loopback filePath: validate extension & lexical sensitive-path rules BEFORE os.Lstat!
+		ext := strings.ToLower(filepath.Ext(localPath))
+		if err := validatePackageExt(platform, ext); err != nil {
+			return errorResult(err)
+		}
+		if err := checkSensitiveServerLocalPath(localPath); err != nil {
+			return errorResult(err)
+		}
+		safePath, safeName, safeSize, safeErr := resolveSafeLoopbackLocalFile(localPath, true)
+		if safeErr != nil {
+			return errorResult(safeErr)
+		}
+		if strings.TrimSpace(args.FileName) != "" {
+			cleanName, fnErr := sanitizeUploadedFileName(args.FileName, safeName)
+			if fnErr != nil {
+				return errorResult(fnErr)
+			}
+			if err := validatePackageExt(platform, strings.ToLower(filepath.Ext(cleanName))); err != nil {
+				return errorResult(err)
+			}
+			safeName = cleanName
+		}
+		resolvedPath = safePath
+		fileName = safeName
+		sizeBytes = safeSize
+	}
+	if cleanupTmp != nil {
+		defer cleanupTmp()
 	}
 
-	fileName := filepath.Base(localPath)
 	pl := protocol.AppInstallPayload{
 		Serial:   dev.Serial,
 		FileName: fileName,
@@ -1190,19 +1286,19 @@ func (s *Server) toolInstallApp(
 	isEmbedded := false
 	if agInfo, ok := s.hub.AgentInfo(dev.AgentID); ok && agInfo.Embedded {
 		isEmbedded = true
-		pl.LocalPath = localPath
+		pl.LocalPath = resolvedPath
 	}
 
 	var transferID string
 	if s.registerTransfer != nil {
-		tID, tErr := s.registerTransfer(localPath, fileName, mcpTransferTTL)
+		tID, tErr := s.registerTransfer(resolvedPath, fileName, mcpTransferTTL)
 		if tErr != nil && !isEmbedded {
 			return errorResult(tErr)
 		}
 		transferID = tID
 		pl.TransferID = transferID
 	} else if !isEmbedded {
-		pl.LocalPath = localPath
+		pl.LocalPath = resolvedPath
 	}
 	defer func() {
 		if transferID != "" && s.deleteTransfer != nil {
@@ -1220,7 +1316,7 @@ func (s *Server) toolInstallApp(
 		"serial":    dev.Serial,
 		"platform":  platform,
 		"fileName":  fileName,
-		"sizeBytes": info.Size(),
+		"sizeBytes": sizeBytes,
 	})
 }
 
@@ -1281,7 +1377,7 @@ func (s *Server) toolLaunchApp(
 		return errorResult(err)
 	}
 
-	s.AppendTraceStep(principal.WorkspaceID, dev.Serial, protocol.TestStep{
+	s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 		Name:        "Launch " + pkg,
 		Type:        protocol.StepLaunchApp,
 		PackageName: pkg,
@@ -1343,7 +1439,7 @@ func (s *Server) toolTap(
 		}
 
 		semTarget := buildSemanticTargetFromNode(*node, cx, cy, devW, devH)
-		s.AppendTraceStep(principal.WorkspaceID, dev.Serial, protocol.TestStep{
+		s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 			Name:     fmt.Sprintf("Tap %s", describeSelector(selector, node)),
 			Type:     protocol.StepTap,
 			Strategy: strategy,
@@ -1376,7 +1472,7 @@ func (s *Server) toolTap(
 		return errorResult(err)
 	}
 
-	s.AppendTraceStep(principal.WorkspaceID, dev.Serial, protocol.TestStep{
+	s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 		Name:     fmt.Sprintf("Tap (%d, %d)", px, py),
 		Type:     protocol.StepTap,
 		Strategy: protocol.LocatorCoordinates,
@@ -1456,7 +1552,7 @@ func (s *Server) toolSwipe(
 		return errorResult(err)
 	}
 
-	s.AppendTraceStep(principal.WorkspaceID, dev.Serial, protocol.TestStep{
+	s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 		Name:     fmt.Sprintf("Swipe (%d,%d)->(%d,%d)", sx, sy, ex, ey),
 		Type:     protocol.StepSwipe,
 		Strategy: protocol.LocatorCoordinates,
@@ -1546,7 +1642,7 @@ func (s *Server) toolInputText(
 		return errorResult(err)
 	}
 
-	s.AppendTraceStep(principal.WorkspaceID, dev.Serial, step)
+	s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, step)
 
 	out := map[string]any{
 		"ok":     true,
@@ -1593,7 +1689,7 @@ func (s *Server) toolPressKey(
 		return errorResult(err)
 	}
 
-	s.AppendTraceStep(principal.WorkspaceID, dev.Serial, protocol.TestStep{
+	s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 		Name:    "Press key " + keyLabel,
 		Type:    protocol.StepKeyEvent,
 		KeyCode: keyCode,
@@ -1660,13 +1756,34 @@ func (s *Server) toolPushFile(
 	rawArgs json.RawMessage,
 ) ToolCallResult {
 	var args struct {
-		Serial    string `json:"serial"`
-		FilePath  string `json:"filePath"`
-		TargetDir string `json:"targetDir"`
+		Serial     string `json:"serial"`
+		FilePath   string `json:"filePath"`
+		FileName   string `json:"fileName"`
+		DataBase64 string `json:"dataBase64"`
+		TargetDir  string `json:"targetDir"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return errorTextResult("invalid push_file arguments: %v", err)
 	}
+
+	localPath := strings.TrimSpace(args.FilePath)
+	rawB64 := strings.TrimSpace(args.DataBase64)
+	if localPath != "" && rawB64 != "" {
+		return errorTextResult("provide either filePath (direct loopback only) or dataBase64, not both")
+	}
+	if localPath == "" && rawB64 == "" {
+		return errorTextResult("either filePath (direct loopback only) or dataBase64 + fileName is required")
+	}
+	// CRITICAL: verify direct unproxied loopback BEFORE touching filesystem or probing device/file existence!
+	if localPath != "" {
+		if err := verifyDirectLoopbackRequest(httpReq); err != nil {
+			return errorResult(err)
+		}
+		if err := checkSensitiveServerLocalPath(localPath); err != nil {
+			return errorResult(err)
+		}
+	}
+
 	dev, ctrlSender, err := s.resolveControllableOnlineDevice(ctx, principal, args.Serial)
 	if err != nil {
 		return errorResult(err)
@@ -1675,15 +1792,6 @@ func (s *Server) toolPushFile(
 	platform := dev.EffectivePlatform()
 	if platform != protocol.PlatformAndroid && platform != protocol.PlatformHarmonyOS {
 		return errorTextResult("push_file is not supported on platform %q", platform)
-	}
-
-	localPath := strings.TrimSpace(args.FilePath)
-	if localPath == "" {
-		return errorTextResult("filePath is required")
-	}
-	info, statErr := os.Lstat(localPath)
-	if statErr != nil || !info.Mode().IsRegular() {
-		return errorTextResult("filePath %q must be an existing regular file", localPath)
 	}
 
 	targetDir := strings.TrimSpace(args.TargetDir)
@@ -1701,7 +1809,43 @@ func (s *Server) toolPushFile(
 		targetDir = cleaned
 	}
 
-	fileName := filepath.Base(localPath)
+	var (
+		resolvedPath string
+		fileName     string
+		cleanupTmp   func()
+	)
+	if rawB64 != "" {
+		cleanName, fnErr := sanitizeUploadedFileName(args.FileName, "upload.bin")
+		if fnErr != nil {
+			return errorResult(fnErr)
+		}
+		ext := strings.ToLower(filepath.Ext(cleanName))
+		tmpPath, _, tmpErr := writeBoundedBase64TempFile(rawB64, "aerotest-mcp-push-*"+ext, false)
+		if tmpErr != nil {
+			return errorResult(tmpErr)
+		}
+		resolvedPath = tmpPath
+		fileName = cleanName
+		cleanupTmp = func() { _ = os.Remove(tmpPath) }
+	} else {
+		safePath, safeName, _, safeErr := resolveSafeLoopbackLocalFile(localPath, false)
+		if safeErr != nil {
+			return errorResult(safeErr)
+		}
+		if strings.TrimSpace(args.FileName) != "" {
+			cleanName, fnErr := sanitizeUploadedFileName(args.FileName, safeName)
+			if fnErr != nil {
+				return errorResult(fnErr)
+			}
+			safeName = cleanName
+		}
+		resolvedPath = safePath
+		fileName = safeName
+	}
+	if cleanupTmp != nil {
+		defer cleanupTmp()
+	}
+
 	pl := protocol.FilePushPayload{
 		Serial:    dev.Serial,
 		FileName:  fileName,
@@ -1710,19 +1854,19 @@ func (s *Server) toolPushFile(
 	isEmbedded := false
 	if agInfo, ok := s.hub.AgentInfo(dev.AgentID); ok && agInfo.Embedded {
 		isEmbedded = true
-		pl.LocalPath = localPath
+		pl.LocalPath = resolvedPath
 	}
 
 	var transferID string
 	if s.registerTransfer != nil {
-		tID, tErr := s.registerTransfer(localPath, fileName, mcpTransferTTL)
+		tID, tErr := s.registerTransfer(resolvedPath, fileName, mcpTransferTTL)
 		if tErr != nil && !isEmbedded {
 			return errorResult(tErr)
 		}
 		transferID = tID
 		pl.TransferID = transferID
 	} else if !isEmbedded {
-		pl.LocalPath = localPath
+		pl.LocalPath = resolvedPath
 	}
 	defer func() {
 		if transferID != "" && s.deleteTransfer != nil {
@@ -1786,11 +1930,10 @@ func (s *Server) toolRequestHumanTakeover(
 	if !exists {
 		return errorTextResult("device %q not found in workspace %q", serial, principal.WorkspaceID)
 	}
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		isOwner := principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
-		isAdmin := ee.IsWorkspaceAdminRole(principal.Role)
-		if !isOwner && !isAdmin {
-			return errorTextResult("device %q is currently leased by another user", dev.Serial)
+	if dev.State == protocol.DeviceStateBusy {
+		isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+		if !isOwner {
+			return errorTextResult("device %q is currently leased by another user; call acquire_device_lease with takeover=true first if authorized", dev.Serial)
 		}
 		if dev.Lease.SessionID != "" {
 			s.hub.TouchLease(dev.Lease.SessionID)
@@ -1848,10 +1991,21 @@ func (s *Server) toolExportSessionToTestCase(
 
 	steps := args.Steps
 	if len(steps) == 0 {
-		steps = s.RecordedTrace(principal.WorkspaceID, serial)
-	}
-	if len(steps) == 0 {
-		return errorTextResult("no recorded MCP Action Trace found for device %q and no explicit steps array provided", serial)
+		if dev, ok := s.hub.GetDevice(principal.WorkspaceID, serial); ok && dev.State == protocol.DeviceStateBusy {
+			isOwner := dev.Lease != nil && principal.UserID != "" && dev.Lease.OwnerUserID == principal.UserID
+			if !isOwner {
+				return errorTextResult("forbidden: device %q is currently leased by another user", dev.Serial)
+			}
+		}
+		recorded, traceOwnerID, hasTrace := s.RecordedTraceWithOwner(principal.WorkspaceID, serial)
+		if !hasTrace || len(recorded) == 0 {
+			return errorTextResult("no recorded MCP Action Trace found for device %q and no explicit steps array provided", serial)
+		}
+		callerID := strings.TrimSpace(principal.UserID)
+		if traceOwnerID != "" && traceOwnerID != callerID {
+			return errorTextResult("forbidden: recorded MCP Action Trace for device %q belongs to another user", serial)
+		}
+		steps = recorded
 	}
 
 	normalizedSteps := make([]protocol.TestStep, len(steps))
@@ -2136,6 +2290,16 @@ func resizeScreenshotForLLM(raw []byte, maxDim, quality int) ([]byte, int, int, 
 	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\r', '\n'}) {
 		raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("decode screenshot image header: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxMCPDecodeImageDim || cfg.Height > maxMCPDecodeImageDim ||
+		int64(cfg.Width)*int64(cfg.Height) > maxMCPDecodeImagePixels {
+		return nil, 0, 0, fmt.Errorf("screenshot dimensions %dx%d exceed safe decode limit (%dx%d / 32MP)",
+			cfg.Width, cfg.Height, maxMCPDecodeImageDim, maxMCPDecodeImageDim)
+	}
 	srcImg, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("decode screenshot image: %w", err)
@@ -2170,6 +2334,280 @@ func resizeScreenshotForLLM(raw []byte, maxDim, quality int) ([]byte, int, int, 
 		return nil, 0, 0, fmt.Errorf("encode screenshot jpeg: %w", err)
 	}
 	return buf.Bytes(), outW, outH, nil
+}
+
+// verifyDirectLoopbackRequest enforces that server-local `filePath` access in MCP `install_app` and `push_file`
+// is ONLY permitted on direct, unproxied loopback HTTP connections:
+//  1. RemoteAddr IP must be 127.0.0.1 or ::1 (loopback)
+//  2. Host (and any Origin / Referer headers) must be loopback (127.0.0.1, localhost, or ::1)
+//  3. ZERO Forwarded, X-Forwarded-*, X-Real-IP, CF-Connecting-IP, or True-Client-IP headers may exist
+func verifyDirectLoopbackRequest(r *http.Request) error {
+	if r == nil {
+		return errors.New("forbidden: server-local filePath is restricted to direct unproxied loopback requests; provide dataBase64 + fileName instead")
+	}
+
+	for hdrName := range r.Header {
+		lower := strings.ToLower(strings.TrimSpace(hdrName))
+		if lower == "forwarded" ||
+			lower == "x-real-ip" ||
+			lower == "cf-connecting-ip" ||
+			lower == "true-client-ip" ||
+			strings.HasPrefix(lower, "x-forwarded-") {
+			return errors.New("forbidden: server-local filePath is disabled behind reverse proxies; provide dataBase64 + fileName instead")
+		}
+	}
+
+	remoteIP, ok := parseLoopbackRemoteAddr(r.RemoteAddr)
+	if !ok || !remoteIP.IsLoopback() {
+		return errors.New("forbidden: server-local filePath is restricted to direct loopback clients (127.0.0.1 / ::1); provide dataBase64 + fileName instead")
+	}
+
+	hostOnly, hostOK := extractMCPHostOnly(r.Host)
+	if !hostOK || !isMCPLoopbackHostname(hostOnly) {
+		return errors.New("forbidden: server-local filePath requires a loopback Host header; provide dataBase64 + fileName instead")
+	}
+
+	for _, hdrKey := range []string{"Origin", "Referer"} {
+		for _, rawVal := range r.Header[hdrKey] {
+			trimmed := strings.TrimSpace(rawVal)
+			if trimmed == "" {
+				return fmt.Errorf("forbidden: empty %s header on server-local filePath request", hdrKey)
+			}
+			u, err := url.Parse(trimmed)
+			if err != nil || u.Host == "" || !isMCPLoopbackHostname(u.Hostname()) {
+				return fmt.Errorf("forbidden: non-loopback %s header on server-local filePath request", hdrKey)
+			}
+		}
+	}
+
+	return nil
+}
+
+func parseLoopbackRemoteAddr(remoteAddr string) (netip.Addr, bool) {
+	trimmed := strings.TrimSpace(remoteAddr)
+	if trimmed == "" {
+		return netip.Addr{}, false
+	}
+	host := trimmed
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	clean := ip.WithZone("").Unmap()
+	if clean != netip.MustParseAddr("127.0.0.1") && clean != netip.MustParseAddr("::1") {
+		return netip.Addr{}, false
+	}
+	return clean, true
+}
+
+func extractMCPHostOnly(hostPort string) (string, bool) {
+	trimmed := strings.TrimSpace(hostPort)
+	if trimmed == "" {
+		return "", false
+	}
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		h = strings.Trim(h, "[]")
+		return h, h != ""
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(trimmed, "["), "]")
+		return inner, inner != ""
+	}
+	if strings.Contains(trimmed, ":") {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func isMCPLoopbackHostname(h string) bool {
+	clean := strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]"))
+	return clean == "127.0.0.1" || clean == "::1" || clean == "localhost"
+}
+
+func checkSensitiveServerLocalPath(rawPath string) error {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return errors.New("invalid empty or null-byte filePath")
+	}
+	clean := filepath.ToSlash(filepath.Clean(trimmed))
+	lower := strings.ToLower(clean)
+	baseLower := strings.ToLower(filepath.Base(clean))
+
+	for _, blockedPrefix := range []string{
+		"/etc/",
+		"/private/etc/",
+		"/var/run/",
+		"/private/var/run/",
+		"/run/",
+		"/proc/",
+		"/sys/",
+		"/dev/",
+		"/root/",
+		"/boot/",
+	} {
+		dirTrim := strings.TrimSuffix(blockedPrefix, "/")
+		if lower == dirTrim || strings.HasPrefix(lower, blockedPrefix) {
+			return fmt.Errorf("forbidden: access to sensitive system path %q is blocked", blockedPrefix)
+		}
+	}
+
+	for _, seg := range strings.Split(lower, "/") {
+		switch seg {
+		case ".ssh", ".aws", ".gnupg", ".kube", ".git", ".docker":
+			return fmt.Errorf("forbidden: access to sensitive credential/repository directory %q is blocked", seg)
+		}
+	}
+
+	if strings.Contains(lower, "aerotest.db") ||
+		baseLower == ".env" ||
+		strings.HasPrefix(baseLower, ".env.") ||
+		strings.HasSuffix(baseLower, ".env") ||
+		baseLower == "id_rsa" ||
+		baseLower == "id_ed25519" ||
+		baseLower == "id_ecdsa" ||
+		baseLower == "authorized_keys" ||
+		baseLower == "known_hosts" ||
+		baseLower == "passwd" ||
+		baseLower == "shadow" ||
+		baseLower == "master.passwd" ||
+		baseLower == "sudoers" {
+		return fmt.Errorf("forbidden: access to sensitive file %q is blocked", filepath.Base(clean))
+	}
+
+	return nil
+}
+
+func resolveSafeLoopbackLocalFile(localPath string, requireNonEmpty bool) (resolvedPath string, fileName string, sizeBytes int64, err error) {
+	if err := checkSensitiveServerLocalPath(localPath); err != nil {
+		return "", "", 0, err
+	}
+	absPath, err := filepath.Abs(localPath)
+	if err != nil {
+		return "", "", 0, fmt.Errorf("resolve filePath: %w", err)
+	}
+	if err := checkSensitiveServerLocalPath(absPath); err != nil {
+		return "", "", 0, err
+	}
+
+	linfo, statErr := os.Lstat(absPath)
+	if statErr != nil {
+		return "", "", 0, fmt.Errorf("filePath %q is not accessible", filepath.Base(absPath))
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", "", 0, fmt.Errorf("filePath %q must be a regular file (symlinks and directories are rejected)", filepath.Base(absPath))
+	}
+	if requireNonEmpty && linfo.Size() == 0 {
+		return "", "", 0, fmt.Errorf("filePath %q must not be empty", filepath.Base(absPath))
+	}
+
+	realPath, symErr := filepath.EvalSymlinks(absPath)
+	if symErr != nil {
+		return "", "", 0, fmt.Errorf("resolve symlinks for %q: %w", filepath.Base(absPath), symErr)
+	}
+	if err := checkSensitiveServerLocalPath(realPath); err != nil {
+		return "", "", 0, err
+	}
+	rinfo, rErr := os.Stat(realPath)
+	if rErr != nil || !rinfo.Mode().IsRegular() {
+		return "", "", 0, fmt.Errorf("resolved filePath %q must be a regular file", filepath.Base(absPath))
+	}
+	if requireNonEmpty && rinfo.Size() == 0 {
+		return "", "", 0, fmt.Errorf("filePath %q must not be empty", filepath.Base(absPath))
+	}
+
+	cleanName, fnErr := sanitizeUploadedFileName(filepath.Base(absPath), "upload.bin")
+	if fnErr != nil {
+		return "", "", 0, fnErr
+	}
+	return realPath, cleanName, rinfo.Size(), nil
+}
+
+func defaultInstallFileName(platform string) string {
+	switch platform {
+	case protocol.PlatformHarmonyOS:
+		return "package.hap"
+	case protocol.PlatformIOS:
+		return "package.ipa"
+	default:
+		return "package.apk"
+	}
+}
+
+func sanitizeUploadedFileName(rawName, fallback string) (string, error) {
+	trimmed := strings.TrimSpace(rawName)
+	if trimmed == "" {
+		trimmed = fallback
+	}
+	base := filepath.Base(strings.ReplaceAll(trimmed, "\\", "/"))
+	if base == "" || base == "." || base == ".." {
+		return "", errors.New("invalid fileName")
+	}
+	if !mcpSafeFileNameRe.MatchString(base) {
+		var b strings.Builder
+		for _, r := range base {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
+		base = strings.Trim(b.String(), "._")
+		if base == "" {
+			base = fallback
+		}
+	}
+	if err := checkSensitiveServerLocalPath(base); err != nil {
+		return "", err
+	}
+	return base, nil
+}
+
+func writeBoundedBase64TempFile(rawB64, pattern string, requireNonEmpty bool) (string, int64, error) {
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(rawB64))
+	if cleaned == "" {
+		return "", 0, errors.New("dataBase64 must not be empty")
+	}
+	if base64.StdEncoding.DecodedLen(len(cleaned)) > maxMCPInlineFileBytes+4 {
+		return "", 0, fmt.Errorf("dataBase64 exceeds maximum %d MiB limit", maxMCPInlineFileBytes>>20)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(cleaned, "="))
+		if err != nil {
+			return "", 0, fmt.Errorf("invalid dataBase64 payload: %w", err)
+		}
+	}
+	if len(decoded) > maxMCPInlineFileBytes {
+		return "", 0, fmt.Errorf("decoded file size %d bytes exceeds maximum %d MiB limit", len(decoded), maxMCPInlineFileBytes>>20)
+	}
+	if requireNonEmpty && len(decoded) == 0 {
+		return "", 0, errors.New("decoded file payload must not be empty")
+	}
+
+	tmpFile, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", 0, fmt.Errorf("create temp upload file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	n, wErr := tmpFile.Write(decoded)
+	cErr := tmpFile.Close()
+	if wErr != nil || cErr != nil || n != len(decoded) {
+		_ = os.Remove(tmpPath)
+		if wErr != nil {
+			return "", 0, fmt.Errorf("write temp upload file: %w", wErr)
+		}
+		return "", 0, fmt.Errorf("close temp upload file: %v", cErr)
+	}
+	return tmpPath, int64(len(decoded)), nil
 }
 
 func bilinearDownscale(src image.Image, dstW, dstH int) *image.RGBA {

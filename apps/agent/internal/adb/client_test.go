@@ -1005,6 +1005,40 @@ WINDOW MANAGER WINDOWS (dumpsys window windows)
 	if ParseWindowDumpFlagSecure(hexFlagNormalDump) {
 		t.Fatal("expected ParseWindowDumpFlagSecure=false when hex fl=0x81810100 has bit 0x2000 clear")
 	}
+
+	// Fallback when mCurrentFocus is absent: must skip visible NavigationBar/StatusBar decor windows
+	// and still detect FLAG_SECURE on the visible application window!
+	const missingFocusWithSystemBarsAndSecureAppDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0 Window{11aa22b u0 NavigationBar0}:
+    mAttrs={(0,0)(fillx84) ty=NAVIGATION_BAR fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE NOT_TOUCH_MODAL SPLIT_TOUCH HARDWARE_ACCELERATED}
+    mHasSurface=true isOnScreen=true isVisible=true
+  Window #1 Window{22bb33c u0 StatusBar}:
+    mAttrs={(0,0)(fillx72) ty=STATUS_BAR fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE SPLIT_TOUCH HARDWARE_ACCELERATED}
+    mHasSurface=true isOnScreen=true isVisible=true
+  Window #2 Window{99ee88f u0 com.bank.secure/com.bank.secure.PinDialog}:
+    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION
+      fl=LAYOUT_IN_SCREEN FLAG_SECURE HARDWARE_ACCELERATED}
+    mHasSurface=true isOnScreen=true isVisible=true
+`
+	if !ParseWindowDumpFlagSecure(missingFocusWithSystemBarsAndSecureAppDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=true when mCurrentFocus is absent and Window #0/#1 are system bars above a FLAG_SECURE app window")
+	}
+
+	const missingFocusNormalAppDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0 Window{11aa22b u0 NavigationBar0}:
+    mAttrs={(0,0)(fillx84) ty=NAVIGATION_BAR fl=NOT_FOCUSABLE}
+    isVisible=true
+  Window #1 Window{33cc44d u0 com.example.notes/.MainActivity}:
+    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fl=LAYOUT_IN_SCREEN}
+    isVisible=true
+`
+	if ParseWindowDumpFlagSecure(missingFocusNormalAppDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=false when mCurrentFocus is absent and no visible window has FLAG_SECURE")
+	}
 }
 
 func TestClient_ReadBatteryInfoAndDetectFlagSecure(t *testing.T) {
@@ -1015,7 +1049,7 @@ func TestClient_ReadBatteryInfoAndDetectFlagSecure(t *testing.T) {
 	srv.SetShellOutput("getprop ro.build.version.sdk", "34\n")
 	srv.SetShellOutput("getprop ro.product.cpu.abi", "arm64-v8a\n")
 	srv.SetShellOutput("wm size", "Physical size: 1080x2340\n")
-	srv.SetShellOutput("dumpsys battery", "Current Battery Service state:\n  AC powered: true\n  level: 100\n  temperature: 432\n")
+	srv.SetShellOutput("dumpsys battery", "Current Battery Service state:\n  AC powered: true\n  level: 100\n  temperature: 432\n  sub-sensor:\n    level: 50\n    temperature: 210\n")
 	srv.SetShellOutput("dumpsys window windows",
 		"  Window #1 Window{99ee88f u0 com.bank.app/.LoginActivity}:\n    mAttrs={fl=LAYOUT_IN_SCREEN FLAG_SECURE}\n    isVisible=true\n  mCurrentFocus=Window{99ee88f u0 com.bank.app/.LoginActivity}\n")
 
