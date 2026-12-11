@@ -1,7 +1,11 @@
-export async function copyTextToHostClipboard(text: string): Promise<boolean> {
+/**
+ * Cross-context clipboard copy helper.
+ * Attempts `navigator.clipboard.writeText` first, and gracefully falls back to an offscreen
+ * `<textarea>` + `document.execCommand("copy")` when running over non-HTTPS LAN IPs
+ * (e.g. `http://192.168.x.x:8080`) or restricted embedded WebViews.
+ */
+export async function safeCopyText(text: string): Promise<boolean> {
   if (
-    typeof window !== "undefined" &&
-    window.isSecureContext &&
     typeof navigator !== "undefined" &&
     navigator.clipboard &&
     typeof navigator.clipboard.writeText === "function"
@@ -10,7 +14,7 @@ export async function copyTextToHostClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to execCommand("copy") fallback
+      // Fall through to offscreen textarea + execCommand("copy") fallback
     }
   }
 
@@ -19,7 +23,9 @@ export async function copyTextToHostClipboard(text: string): Promise<boolean> {
   }
 
   const prevActive =
-    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("readonly", "true");
@@ -50,4 +56,5 @@ export async function copyTextToHostClipboard(text: string): Promise<boolean> {
   }
 }
 
-export const copyTextToClipboard = copyTextToHostClipboard;
+export const copyTextToHostClipboard = safeCopyText;
+export const copyTextToClipboard = safeCopyText;

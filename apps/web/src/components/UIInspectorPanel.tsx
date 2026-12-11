@@ -17,7 +17,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { extractNodeSemanticBinding } from "../features/automation/recorderEngine";
 import { saveElement } from "../lib/api";
-import { copyTextToClipboard } from "../lib/clipboard";
+import { safeCopyText } from "../lib/clipboard";
 import {
   collectAncestorIds,
   countUINodes,
@@ -208,7 +208,7 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
     if (!value) {
       return;
     }
-    const ok = await copyTextToClipboard(value);
+    const ok = await safeCopyText(value);
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
     }
@@ -237,7 +237,11 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
         formatShortResourceId(selectedNode.resourceId) ||
         formatShortClassName(selectedNode.className);
       const effectivePlatform =
-        hierarchy?.dumpSource === "wda" ? "ios" : platform;
+        hierarchy?.dumpSource === "wda"
+          ? "ios"
+          : hierarchy?.dumpSource === "harmony_uitest"
+            ? "harmonyos"
+            : platform;
       const saved = await saveElement({
         projectId: "default",
         name: elName,
@@ -451,14 +455,18 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
                     ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                     : hierarchy.dumpSource === "wda"
                       ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : hierarchy.dumpSource === "harmony_uitest"
+                        ? "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 }`}
               >
                 {hierarchy.dumpSource === "uiautomator"
                   ? "UIA2"
                   : hierarchy.dumpSource === "wda"
                     ? "WDA XCUITest"
-                    : "ActivityView"}
+                    : hierarchy.dumpSource === "harmony_uitest"
+                      ? "Harmony UITest"
+                      : "ActivityView"}
               </span>
               <span className="font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
                 {totalNodes} 节点

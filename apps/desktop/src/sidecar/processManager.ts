@@ -59,10 +59,19 @@ export interface SidecarManagerOptions {
   clusterSettleMs?: number;
   maxLogLines?: number;
   maxLogFileBytes?: number;
+  autoRestartOnCrash?: boolean;
+  crashBackoffBaseMs?: number;
+  maxCrashRestarts?: number;
+  crashWindowMs?: number;
   customCommandResolver?: (
     config: DesktopConfig,
     resolvedPort: number | null
   ) => CustomSpawnSpec;
+}
+
+export interface ToolchainFsAdapter {
+  readdirSync: (dirPath: string) => string[];
+  isDirectory: (dirPath: string) => boolean;
 }
 
 export const DEFAULT_LOCAL_PORT = 18080;
@@ -72,6 +81,9 @@ export const DEFAULT_HEALTH_POLL_INTERVAL_MS = 40;
 export const DEFAULT_CLUSTER_SETTLE_MS = 180;
 export const DEFAULT_MAX_LOG_LINES = 600;
 export const DEFAULT_MAX_LOG_FILE_BYTES = 5 * 1024 * 1024; // 5 MiB
+export const DEFAULT_CRASH_BACKOFF_BASE_MS = 300;
+export const DEFAULT_MAX_CRASH_RESTARTS = 3;
+export const DEFAULT_CRASH_WINDOW_MS = 60_000;
 
 function defaultNodeName(): string {
   const host = os.hostname().trim();
@@ -311,29 +323,183 @@ function checkHealthOnce(urlStr: string, timeoutMs = 800): Promise<boolean> {
   });
 }
 
-function buildAugmentedEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function createDefaultToolchainFsAdapter(
+  targetPlatform: NodeJS.Platform
+): ToolchainFsAdapter {
+  const toHostFsPath = (p: string): string => {
+    if (
+      process.platform !== "win32" &&
+      targetPlatform === "win32" &&
+      p.startsWith("/")
+    ) {
+      return p.replace(/\\/g, "/");
+    }
+    return p;
+  };
+
+  return {
+    readdirSync: (dirPath: string): string[] => {
+      try {
+        return fs.readdirSync(toHostFsPath(dirPath)).sort();
+      } catch {
+        return [];
+      }
+    },
+    isDirectory: (dirPath: string): boolean => {
+      try {
+        return fs.statSync(toHostFsPath(dirPath)).isDirectory();
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * Deterministically collects Android `adb` and HarmonyOS `hdc` toolchain directories
+ * across Windows (`win32`), macOS (`darwin`), and Linux (`linux`).
+ */
+export function collectToolchainSearchDirs(
+  platform: NodeJS.Platform,
+  homeDir: string,
+  env: NodeJS.ProcessEnv = {},
+  fsAdapter?: ToolchainFsAdapter
+): string[] {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const fsOps = fsAdapter ?? createDefaultToolchainFsAdapter(platform);
+  const home = (homeDir || "").trim();
+  const seen = new Set<string>();
+  const dirs: string[] = [];
+
+  const pushUnique = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return;
+    }
+    const key = platform === "win32" ? trimmed.toLowerCase() : trimmed;
+    if (!seen.has(key)) {
+      seen.add(key);
+      dirs.push(trimmed);
+    }
+  };
+
+  const expandWildcardSubdirs = (baseDir: string, tailSegments: string[]) => {
+    const cleanBase = baseDir.trim();
+    if (!cleanBase || !fsOps.isDirectory(cleanBase)) {
+      return;
+    }
+    const entries = fsOps.readdirSync(cleanBase);
+    for (const child of entries) {
+      if (!child || child.startsWith(".")) {
+        continue;
+      }
+      const candidate = p.join(cleanBase, child, ...tailSegments);
+      if (fsOps.isDirectory(candidate)) {
+        pushUnique(candidate);
+      }
+    }
+  };
+
+  if (platform === "win32") {
+    const localAppData = (
+      env.LOCALAPPDATA ??
+      env.LocalAppData ??
+      (home ? p.join(home, "AppData", "Local") : "")
+    ).trim();
+    const programFiles = (
+      env.ProgramFiles ??
+      env.PROGRAMFILES ??
+      "C:\\Program Files"
+    ).trim();
+
+    if (localAppData) {
+      pushUnique(p.join(localAppData, "Android", "Sdk", "platform-tools"));
+    }
+    if (home) {
+      pushUnique(
+        p.join(home, "AppData", "Local", "Android", "Sdk", "platform-tools")
+      );
+    }
+
+    if (localAppData) {
+      expandWildcardSubdirs(p.join(localAppData, "Huawei", "Sdk"), [
+        "toolchains",
+      ]);
+    }
+    if (home) {
+      expandWildcardSubdirs(
+        p.join(home, "AppData", "Local", "Huawei", "Sdk"),
+        ["toolchains"]
+      );
+    }
+    if (programFiles) {
+      const devEcoSdkRoot = p.join(
+        programFiles,
+        "Huawei",
+        "DevEco Studio",
+        "sdk"
+      );
+      expandWildcardSubdirs(devEcoSdkRoot, ["openharmony", "toolchains"]);
+      expandWildcardSubdirs(devEcoSdkRoot, ["hms", "toolchains"]);
+    }
+  } else {
+    pushUnique("/opt/homebrew/bin");
+    pushUnique("/usr/local/bin");
+    if (home) {
+      pushUnique(p.join(home, "Library", "Android", "sdk", "platform-tools"));
+      pushUnique(p.join(home, "Android", "Sdk", "platform-tools"));
+    }
+
+    const devEcoAppSdkRoot = (
+      env.AEROTEST_DEVECO_SDK_ROOT ??
+      "/Applications/DevEco-Studio.app/Contents/sdk"
+    ).trim();
+    expandWildcardSubdirs(devEcoAppSdkRoot, ["openharmony", "toolchains"]);
+    expandWildcardSubdirs(devEcoAppSdkRoot, ["hms", "toolchains"]);
+
+    if (home) {
+      expandWildcardSubdirs(p.join(home, "Library", "Huawei", "Sdk"), [
+        "toolchains",
+      ]);
+      expandWildcardSubdirs(p.join(home, "Huawei", "Sdk"), ["toolchains"]);
+    }
+  }
+
+  return dirs;
+}
+
+export function buildAugmentedEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...extra,
   };
 
-  if (process.platform !== "win32") {
-    const home = os.homedir();
-    const extraDirs = [
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-      path.join(home, "Library", "Android", "sdk", "platform-tools"),
-      path.join(home, "Android", "Sdk", "platform-tools"),
-    ];
-    const currentParts = (env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin")
-      .split(path.delimiter)
-      .filter(Boolean);
-    for (const dir of extraDirs) {
-      if (!currentParts.includes(dir)) {
-        currentParts.push(dir);
-      }
+  const isWin = process.platform === "win32";
+  const delimiter = isWin ? ";" : path.delimiter;
+  const fallbackPath = isWin ? "" : "/usr/bin:/bin:/usr/sbin:/sbin";
+  const rawPath = env.PATH ?? env.Path ?? fallbackPath;
+  const currentParts = rawPath.split(delimiter).filter(Boolean);
+  const existingSet = new Set(
+    currentParts.map((part) => (isWin ? part.toLowerCase() : part))
+  );
+
+  const extraDirs = collectToolchainSearchDirs(
+    process.platform,
+    os.homedir(),
+    env
+  );
+  for (const dir of extraDirs) {
+    const key = isWin ? dir.toLowerCase() : dir;
+    if (!existingSet.has(key)) {
+      existingSet.add(key);
+      currentParts.push(dir);
     }
-    env.PATH = currentParts.join(path.delimiter);
+  }
+
+  const joined = currentParts.join(delimiter);
+  env.PATH = joined;
+  if ("Path" in env) {
+    env.Path = joined;
   }
 
   return env;
@@ -364,6 +530,10 @@ export class SidecarProcessManager extends EventEmitter {
   private readonly clusterSettleMs: number;
   private readonly maxLogLines: number;
   private readonly maxLogFileBytes: number;
+  private readonly autoRestartOnCrash: boolean;
+  private readonly crashBackoffBaseMs: number;
+  private readonly maxCrashRestarts: number;
+  private readonly crashWindowMs: number;
   private readonly customCommandResolver?: SidecarManagerOptions["customCommandResolver"];
 
   private config: DesktopConfig;
@@ -380,6 +550,8 @@ export class SidecarProcessManager extends EventEmitter {
   private nextLogSeq = 1;
   private currentLogFileBytes = 0;
   private opChain: Promise<unknown> = Promise.resolve();
+  private autoRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private crashTimestamps: number[] = [];
 
   constructor(options: SidecarManagerOptions) {
     super();
@@ -401,6 +573,12 @@ export class SidecarProcessManager extends EventEmitter {
     this.maxLogLines = options.maxLogLines ?? DEFAULT_MAX_LOG_LINES;
     this.maxLogFileBytes =
       options.maxLogFileBytes ?? DEFAULT_MAX_LOG_FILE_BYTES;
+    this.autoRestartOnCrash = options.autoRestartOnCrash ?? false;
+    this.crashBackoffBaseMs =
+      options.crashBackoffBaseMs ?? DEFAULT_CRASH_BACKOFF_BASE_MS;
+    this.maxCrashRestarts =
+      options.maxCrashRestarts ?? DEFAULT_MAX_CRASH_RESTARTS;
+    this.crashWindowMs = options.crashWindowMs ?? DEFAULT_CRASH_WINDOW_MS;
     this.customCommandResolver = options.customCommandResolver;
 
     fs.mkdirSync(this.userDataDir, { recursive: true });
@@ -444,14 +622,17 @@ export class SidecarProcessManager extends EventEmitter {
   }
 
   public start(): Promise<SidecarStatus> {
+    this.cancelPendingAutoRestart(false);
     return this.enqueueOp(() => this.startInternal());
   }
 
   public stop(): Promise<SidecarStatus> {
+    this.cancelPendingAutoRestart(true);
     return this.enqueueOp(() => this.stopInternal());
   }
 
   public restart(): Promise<SidecarStatus> {
+    this.cancelPendingAutoRestart(true);
     return this.enqueueOp(async () => {
       await this.stopInternal();
       return this.startInternal();
@@ -461,6 +642,7 @@ export class SidecarProcessManager extends EventEmitter {
   public updateConfigAndRestart(
     partial: Partial<DesktopConfig>
   ): Promise<SidecarStatus> {
+    this.cancelPendingAutoRestart(true);
     return this.enqueueOp(async () => {
       const next = normalizeDesktopConfig(partial, this.config);
       this.validateConfigBeforeSave(next);
@@ -469,6 +651,57 @@ export class SidecarProcessManager extends EventEmitter {
       await this.stopInternal();
       return this.startInternal();
     });
+  }
+
+  private cancelPendingAutoRestart(resetHistory: boolean): void {
+    if (this.autoRestartTimer !== null) {
+      clearTimeout(this.autoRestartTimer);
+      this.autoRestartTimer = null;
+    }
+    if (resetHistory) {
+      this.crashTimestamps = [];
+    }
+  }
+
+  private scheduleCrashAutoRestart(): void {
+    this.cancelPendingAutoRestart(false);
+    const now = Date.now();
+    this.crashTimestamps = this.crashTimestamps.filter(
+      (ts) => now - ts <= this.crashWindowMs
+    );
+    if (this.crashTimestamps.length >= this.maxCrashRestarts) {
+      this.appendLog(
+        "system",
+        `Watchdog auto-restart limit reached (${this.maxCrashRestarts} attempts within ${Math.round(
+          this.crashWindowMs / 1000
+        )}s); remaining in error state`
+      );
+      return;
+    }
+
+    this.crashTimestamps.push(now);
+    const attempt = this.crashTimestamps.length;
+    const delayMs = this.crashBackoffBaseMs * Math.pow(2, attempt - 1);
+    this.appendLog(
+      "system",
+      `Watchdog scheduling sidecar auto-restart attempt ${attempt}/${this.maxCrashRestarts} in ${delayMs}ms`
+    );
+
+    this.autoRestartTimer = setTimeout(() => {
+      this.autoRestartTimer = null;
+      void this.enqueueOp(async () => {
+        if (this.state === "stopped" || this.state === "stopping") {
+          return;
+        }
+        try {
+          await this.startInternal();
+        } catch {
+          if (this.autoRestartOnCrash && this.state === "error") {
+            this.scheduleCrashAutoRestart();
+          }
+        }
+      });
+    }, delayMs);
   }
 
   public saveConfig(partial: Partial<DesktopConfig>): DesktopConfig {
@@ -687,12 +920,16 @@ export class SidecarProcessManager extends EventEmitter {
 
     proc.on("exit", (code, signal) => {
       if (this.child === proc) {
+        const wasRunning = this.state === "running";
         this.child = null;
         const detail = `Sidecar exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`;
         this.state = "error";
         this.lastError = detail;
         this.appendLog("system", detail);
         this.emitStatus();
+        if (wasRunning && this.autoRestartOnCrash) {
+          this.scheduleCrashAutoRestart();
+        }
       }
     });
 
@@ -777,6 +1014,7 @@ export class SidecarProcessManager extends EventEmitter {
    * - NEVER runs `adb kill-server`.
    */
   private async stopInternal(): Promise<SidecarStatus> {
+    this.cancelPendingAutoRestart(false);
     const proc = this.child;
     this.child = null;
 

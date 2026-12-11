@@ -1,5 +1,7 @@
 import {
   AndroidKeyCode,
+  type AudioConfig,
+  decodeAudioConfig,
   decodeClipboardEvent,
   decodeFrame,
   decodeScreenMeta,
@@ -28,6 +30,7 @@ import {
   releaseSession,
   releaseSessionBeacon,
 } from "../../lib/api";
+import { WebAudioStreamPlayer } from "./audioPlayer";
 import { type SurfaceRectLike, TouchSurfaceBinder } from "./touchMapper";
 import type { DecoderEngineName, VideoDecoderEngine } from "./videoDecoder";
 
@@ -55,6 +58,17 @@ export interface SessionHudStats {
   physicalWidth: number;
   physicalHeight: number;
   rotation: number;
+  audioActive?: boolean;
+  audioMuted?: boolean;
+}
+
+export interface AudioPlayerLike {
+  configure(cfg: AudioConfig): void;
+  feedPcmPacket(bytes: Uint8Array): void;
+  setMuted(muted: boolean): void;
+  isMuted(): boolean;
+  unlock(): void;
+  destroy(): void;
 }
 
 export interface WebSocketLike {
@@ -100,6 +114,12 @@ export interface RemoteSessionControllerOptions {
   releaseBeaconFn?: (sessionId: string) => boolean;
   nowMs?: () => number;
   statsIntervalMs?: number;
+
+  audioPlayer?: AudioPlayerLike;
+  initialAudioMuted?: boolean;
+  autoReconnect?: boolean;
+  maxReconnectAttempts?: number;
+  reconnectBaseDelayMs?: number;
 }
 
 /**
@@ -134,8 +154,15 @@ export class RemoteSessionController {
   private readonly releaseBeaconFn: (sessionId: string) => boolean;
   private readonly nowMs: () => number;
   private readonly statsIntervalMs: number;
+  private readonly audioPlayer: AudioPlayerLike;
+  private readonly maxReconnectAttempts: number;
+  private readonly reconnectBaseDelayMs: number;
 
   private ws: WebSocketLike | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private hadConnectedOnce = false;
+  private audioActive = false;
   private pc: RTCPeerConnection | null = null;
   private controlChannel: RTCDataChannel | null = null;
   private webrtcVideoElement: HTMLVideoElement | null = null;
@@ -199,6 +226,14 @@ export class RemoteSessionController {
           : Date.now());
     this.statsIntervalMs = opts.statsIntervalMs ?? 1000;
     this.webrtcVideoElement = opts.webrtcVideoElement ?? null;
+    this.audioPlayer =
+      opts.audioPlayer ??
+      new WebAudioStreamPlayer({
+        initialMuted: opts.initialAudioMuted ?? false,
+      });
+    this.maxReconnectAttempts =
+      opts.maxReconnectAttempts ?? (opts.autoReconnect ? 3 : 0);
+    this.reconnectBaseDelayMs = opts.reconnectBaseDelayMs ?? 400;
 
     if (opts.touchElement) {
       this.attachTouchSurface(opts.touchElement, opts.getTouchSurfaceRect);
@@ -266,6 +301,7 @@ export class RemoteSessionController {
     if (this.disposed || this.ws !== null) {
       return;
     }
+    this.clearReconnectTimer();
 
     this.setState("connecting");
     const streamPath = `/api/v1/sessions/${encodeURIComponent(this.sessionId)}/stream`;
@@ -276,6 +312,13 @@ export class RemoteSessionController {
     } catch (err) {
       if (!this.disposed) {
         const msg = err instanceof Error ? err.message : "Failed to build WS URL";
+        if (
+          this.hadConnectedOnce &&
+          this.reconnectAttempts < this.maxReconnectAttempts
+        ) {
+          this.scheduleWsReconnect(msg);
+          return;
+        }
         this.setState("error", msg);
       }
       throw err;
@@ -286,6 +329,7 @@ export class RemoteSessionController {
     }
 
     if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", this.handlePageHide);
       window.addEventListener("pagehide", this.handlePageHide);
     }
 
@@ -294,20 +338,30 @@ export class RemoteSessionController {
     this.ws = socket;
 
     socket.onopen = () => {
-      if (this.disposed) {
+      if (this.disposed || this.ws !== socket) {
         return;
       }
+      const isReconnect = this.hadConnectedOnce;
+      this.hadConnectedOnce = true;
+      this.reconnectAttempts = 0;
       this.windowStartedAtMs = this.nowMs();
       this.framesInWindow = 0;
       this.bytesInWindow = 0;
       this.setState("connected");
+      if (isReconnect) {
+        // Request fresh SPS/PPS & keyframe immediately after Wi-Fi glitch recovery
+        const cfg = QUALITY_PRESETS[this.qualityPreset];
+        if (cfg) {
+          this.sendBinary(encodeSetQualityFrame(this.nowUs(), cfg));
+        }
+      }
       this.sendPing();
       this.startStatsInterval();
       this.emitStats();
     };
 
     socket.onmessage = (ev: MessageEvent) => {
-      if (this.disposed) {
+      if (this.disposed || this.ws !== socket) {
         return;
       }
       if (ev.data instanceof ArrayBuffer) {
@@ -321,23 +375,68 @@ export class RemoteSessionController {
     };
 
     socket.onerror = () => {
-      if (this.disposed) {
+      if (this.disposed || this.ws !== socket) {
         return;
       }
-      this.setState("error", "WebSocket transport error");
+      if (this.maxReconnectAttempts <= 0) {
+        this.setState("error", "WebSocket transport error");
+      }
     };
 
     socket.onclose = (ev: CloseEvent) => {
-      if (this.disposed) {
+      if (this.disposed || this.ws !== socket) {
         return;
       }
+      this.ws = null;
       this.stopStatsInterval();
+      const code = typeof ev?.code === "number" ? ev.code : 1006;
       const reason =
         typeof ev?.reason === "string" && ev.reason.length > 0
           ? ev.reason
           : "stream_closed";
+      const isEvictedOrRejected =
+        code === 1008 ||
+        code === 4401 ||
+        code === 4403 ||
+        code === 4409 ||
+        /evict|takeover|lease|unauthorized|forbidden/i.test(reason);
+
+      if (
+        !isEvictedOrRejected &&
+        this.reconnectAttempts < this.maxReconnectAttempts
+      ) {
+        this.scheduleWsReconnect(reason);
+        return;
+      }
       this.setState("closed", reason);
     };
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleWsReconnect(lastReason: string): void {
+    if (this.disposed) {
+      return;
+    }
+    this.clearReconnectTimer();
+    const attempt = ++this.reconnectAttempts;
+    const delayMs = this.reconnectBaseDelayMs * Math.pow(2, attempt - 1);
+    this.wsNeedsKeyframe = true;
+    this.setState(
+      "connecting",
+      `网络波动 (${lastReason})，正在第 ${attempt}/${this.maxReconnectAttempts} 次自动重连...`
+    );
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.disposed) {
+        void this.connect().catch(() => undefined);
+      }
+    }, delayMs);
   }
 
   private readonly handlePageHide = (): void => {
@@ -807,6 +906,8 @@ export class RemoteSessionController {
       physicalWidth: this.screenMeta?.physicalWidth ?? 0,
       physicalHeight: this.screenMeta?.physicalHeight ?? 0,
       rotation: this.screenMeta?.rotation ?? 0,
+      audioActive: this.audioActive,
+      audioMuted: this.audioPlayer.isMuted(),
     });
   }
 
@@ -815,7 +916,8 @@ export class RemoteSessionController {
     source: SessionTransportMode = "ws"
   ): void {
     if (this.activeTransportMode === "webrtc" && source === "ws") {
-      if (bytes.byteLength >= 2 && bytes[1] === FrameType.VideoConfig) {
+      const frameTypeByte = bytes.byteLength >= 2 ? bytes[1] : 0;
+      if (frameTypeByte === FrameType.VideoConfig) {
         try {
           const decodedCfg = decodeFrame(bytes);
           if (decodedCfg.header.type === FrameType.VideoConfig) {
@@ -827,17 +929,21 @@ export class RemoteSessionController {
         }
         return;
       }
-      if (this.controlChannel?.readyState === "open") {
-        return;
-      }
-      // Before DataChannel reaches open state, ignore duplicate WS video chunks while still allowing initial SCREEN_META
       if (
-        bytes.byteLength >= 2 &&
-        (bytes[1] === FrameType.VideoKeyframe ||
-          bytes[1] === FrameType.VideoPFrame ||
-          bytes[1] === FrameType.VideoJpeg)
+        frameTypeByte !== FrameType.AudioConfig &&
+        frameTypeByte !== FrameType.AudioPacket
       ) {
-        return;
+        if (this.controlChannel?.readyState === "open") {
+          return;
+        }
+        // Before DataChannel reaches open state, ignore duplicate WS video chunks while still allowing initial SCREEN_META
+        if (
+          frameTypeByte === FrameType.VideoKeyframe ||
+          frameTypeByte === FrameType.VideoPFrame ||
+          frameTypeByte === FrameType.VideoJpeg
+        ) {
+          return;
+        }
       }
     }
     this.bytesInWindow += bytes.byteLength;
@@ -893,6 +999,29 @@ export class RemoteSessionController {
         if (this.decoder.engineName !== prevEngine) {
           this.emitStats();
         }
+        break;
+      }
+
+      case FrameType.AudioConfig: {
+        try {
+          const cfg = decodeAudioConfig(header, payload);
+          this.audioPlayer.configure(cfg);
+          if (!this.audioActive) {
+            this.audioActive = true;
+          }
+          this.emitStats();
+        } catch {
+          // Ignore malformed AUDIO_CONFIG frame
+        }
+        break;
+      }
+
+      case FrameType.AudioPacket: {
+        if (!this.audioActive) {
+          this.audioActive = true;
+          this.emitStats();
+        }
+        this.audioPlayer.feedPcmPacket(payload);
         break;
       }
 
@@ -997,6 +1126,41 @@ export class RemoteSessionController {
     this.sendBinary(encodeDeviceCommandFrame(this.nowUs(), cmd));
   }
 
+  rotateScreen(): void {
+    this.sendDeviceCommand(DeviceCommandType.Rotate);
+  }
+
+  volumeUp(): void {
+    this.sendDeviceCommand(DeviceCommandType.VolumeUp);
+  }
+
+  volumeDown(): void {
+    this.sendDeviceCommand(DeviceCommandType.VolumeDown);
+  }
+
+  volumeMute(): void {
+    this.sendDeviceCommand(DeviceCommandType.VolumeMute);
+  }
+
+  setAudioMuted(muted: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.audioPlayer.setMuted(muted);
+    this.emitStats();
+  }
+
+  isAudioMuted(): boolean {
+    return this.audioPlayer.isMuted();
+  }
+
+  unlockAudio(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.audioPlayer.unlock();
+  }
+
   private captureWebRTCVideoPng(): Promise<Blob | null> {
     const vid = this.webrtcVideoElement;
     if (!vid || typeof document === "undefined") {
@@ -1087,6 +1251,7 @@ export class RemoteSessionController {
     }
     this.disposed = true;
 
+    this.clearReconnectTimer();
     this.stopStatsInterval();
     this.pendingPings.clear();
     this.inputObservers.clear();
@@ -1116,6 +1281,7 @@ export class RemoteSessionController {
       }
     }
 
+    this.audioPlayer.destroy();
     this.decoder.destroy();
 
     if (releaseOnServer && !this.releasedOnServer) {

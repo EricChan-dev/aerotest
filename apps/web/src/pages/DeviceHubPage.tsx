@@ -1,4 +1,9 @@
-import type { AuthUser, DeviceSnapshot } from "@aerotest/protocol";
+import {
+  type AuthUser,
+  type DeviceSnapshot,
+  effectiveDevicePlatform,
+  isHarmonyOSDevice,
+} from "@aerotest/protocol";
 import {
   AlertCircle,
   Cable,
@@ -23,7 +28,6 @@ import { createApproval } from "../lib/api";
 import {
   type DevicePlatformFilter,
   type DeviceStateFilter,
-  getEffectivePlatform,
   selectOrderedDevices,
   useDeviceStore,
 } from "../stores/deviceStore";
@@ -49,6 +53,7 @@ const PLATFORM_PILLS: Array<{ value: DevicePlatformFilter; label: string }> = [
   { value: "ALL", label: "全部平台" },
   { value: "android", label: "Android" },
   { value: "ios", label: "iOS" },
+  { value: "harmonyos", label: "HarmonyOS" },
 ];
 
 export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
@@ -138,10 +143,13 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
     let offline = 0;
     let androidCount = 0;
     let iosCount = 0;
+    let harmonyCount = 0;
     const onlineAgents = new Set<string>();
 
     for (const d of allDevices) {
-      if (getEffectivePlatform(d) === "ios") {
+      if (isHarmonyOSDevice(d)) {
+        harmonyCount++;
+      } else if (effectiveDevicePlatform(d) === "ios") {
         iosCount++;
       } else {
         androidCount++;
@@ -164,6 +172,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
       offline,
       androidCount,
       iosCount,
+      harmonyCount,
       onlineNodes: onlineAgents.size,
     };
   }, [allDevices]);
@@ -182,6 +191,8 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
         return kpis.androidCount;
       case "ios":
         return kpis.iosCount;
+      case "harmonyos":
+        return kpis.harmonyCount;
     }
   };
 
@@ -313,7 +324,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索型号、备注名、序列号、Android/iOS 版本或占用人..."
+            placeholder="搜索型号、备注名、序列号、Android/iOS/HarmonyOS 版本或占用人..."
             aria-label="搜索设备"
             className="h-8 w-full rounded-lg border border-subtle bg-canvas pl-9 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-blue-500 focus:outline-none"
           />
@@ -407,16 +418,16 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
             <Cable className="h-7 w-7" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-[var(--text-primary)]">
-            暂未发现已接入的 Android 真机（同时支持 iOS 真机）
+            暂未发现已接入的 Android 真机（同时支持 iOS / HarmonyOS 鸿蒙真机）
           </h2>
           <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-[var(--text-muted)]">
-            请通过 USB 数据线将 Android 或 iPhone 真机接入当前机器或远端 Agent 节点：Android 开启「USB 调试」并点击授权，iOS 点击「信任此电脑」即可免 iproxy 自动上线。
+            请通过 USB 数据线将 Android、iPhone 或鸿蒙真机接入当前机器或远端 Agent 节点：Android 开启「USB 调试」并点击授权，iOS 点击「信任此电脑」，HarmonyOS NEXT 开启「HDC 调试」即可毫秒级自动上线。
           </p>
-          <div className="mt-5 flex items-center gap-2 rounded-xl border border-subtle bg-canvas px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-subtle bg-canvas px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
             <Terminal className="h-4 w-4 text-blue-500" />
-            <span>adb devices</span>
+            <span>adb devices / hdc list targets</span>
             <span className="text-[var(--text-muted)]">
-              # 确认设备状态显示为 device 后将毫秒级自动上线
+              # 确认设备连接就绪后将毫秒级自动上线
             </span>
           </div>
         </section>

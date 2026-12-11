@@ -9,6 +9,8 @@ import {
   clipboard,
   ipcMain,
   nativeImage,
+  screen,
+  session,
   shell,
 } from "electron";
 import {
@@ -254,23 +256,41 @@ function refreshTrayMenu(): void {
 }
 
 function setupTray(): void {
-  const icon = nativeImage.createFromDataURL(createTrayIconDataUrl());
-  if (process.platform === "darwin") {
-    icon.setTemplateImage(true);
+  try {
+    const icon = nativeImage.createFromDataURL(createTrayIconDataUrl());
+    if (process.platform === "darwin") {
+      icon.setTemplateImage(true);
+    }
+    tray = new Tray(icon);
+    tray.on("double-click", () => {
+      showAndFocusMainWindow(false);
+    });
+    refreshTrayMenu();
+  } catch (err) {
+    tray = null;
+    console.warn(
+      "[AeroTest] System tray unavailable on current desktop environment (e.g. Wayland/GNOME without AppIndicator):",
+      err
+    );
   }
-  tray = new Tray(icon);
-  tray.on("double-click", () => {
-    showAndFocusMainWindow(false);
-  });
-  refreshTrayMenu();
 }
 
 function createMainWindow(): BrowserWindow {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(
+    1440,
+    Math.max(900, Math.floor(workArea.width * 0.9))
+  );
+  const height = Math.min(
+    920,
+    Math.max(600, Math.floor(workArea.height * 0.9))
+  );
+
   const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1080,
-    minHeight: 700,
+    width,
+    height,
+    minWidth: 900,
+    minHeight: 600,
     title: "AeroTest 真机云测工作台",
     backgroundColor: "#0b1120",
     show: false,
@@ -397,6 +417,13 @@ function registerIpcHandlers(manager: SidecarProcessManager): void {
     refreshTrayMenu();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("desktop:status-changed", status);
+      if (
+        status.state === "running" &&
+        status.targetWebUrl &&
+        mainWindow.webContents.getURL().startsWith("data:")
+      ) {
+        void navigateWindowToSidecarTarget(status);
+      }
     }
   });
 
@@ -447,9 +474,14 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    await session.defaultSession
+      .setProxy({ proxyBypassRules: "<local>,127.0.0.1,localhost,[::1]" })
+      .catch(() => undefined);
+
     const manager = new SidecarProcessManager({
       binDir: resolveSidecarBinDir(),
       userDataDir: app.getPath("userData"),
+      autoRestartOnCrash: true,
     });
     sidecar = manager;
 

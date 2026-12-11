@@ -80,17 +80,35 @@ const SHELL_SHORTCUT_CHIPS: readonly { label: string; cmd: string }[] = [
   { label: "网卡 IP", cmd: "ip addr" },
 ];
 
+const HARMONY_SHELL_SHORTCUT_CHIPS: readonly { label: string; cmd: string }[] = [
+  { label: "鸿蒙应用包", cmd: "bm dump -a" },
+  { label: "Ability 栈", cmd: "aa dump -a" },
+  { label: "系统版本", cmd: "param get const.ohos.fullname" },
+  { label: "电池状态", cmd: "hidumper -s 3302" },
+];
+
 export interface BottomDebugDockProps {
   serial: string;
+  platform?: string;
+  isHarmony?: boolean;
   disabled?: boolean;
   onExpandChange?: (expanded: boolean) => void;
 }
 
 export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
   serial,
+  platform,
+  isHarmony = false,
   disabled = false,
   onExpandChange,
 }) => {
+  const isHarmonyMode =
+    isHarmony || (platform || "").trim().toLowerCase() === "harmonyos";
+  const activeShortcutChips = isHarmonyMode
+    ? HARMONY_SHELL_SHORTCUT_CHIPS
+    : SHELL_SHORTCUT_CHIPS;
+  const logTabTitle = isHarmonyMode ? "Hilog 实时日志" : "实时 Logcat";
+  const shellTabTitle = isHarmonyMode ? "HDC Shell 终端" : "ADB Shell 终端";
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"logcat" | "shell">("logcat");
 
@@ -533,7 +551,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
             }`}
           >
             <ScrollText className="h-3.5 w-3.5" />
-            <span>实时 Logcat</span>
+            <span>{logTabTitle}</span>
             {logLines.length > 0 && (
               <span className="rounded bg-slate-500/15 px-1 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
                 {logLines.length}
@@ -556,7 +574,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
-            <span>ADB Shell 终端</span>
+            <span>{shellTabTitle}</span>
           </button>
         </div>
 
@@ -692,7 +710,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
           {expanded && activeTab === "shell" && (
             <>
               <div className="hidden md:flex items-center gap-1">
-                {SHELL_SHORTCUT_CHIPS.map((chip) => (
+                {activeShortcutChips.map((chip) => (
                   <button
                     key={chip.cmd}
                     type="button"
@@ -756,10 +774,10 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
               {filteredLogLines.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-xs text-slate-500">
                   {logcatStatus === "connecting"
-                    ? "正在连接设备实时 Logcat 流..."
+                    ? `正在连接设备${logTabTitle}流...`
                     : logLines.length > 0
                       ? "当前过滤条件下无匹配日志"
-                      : "等待设备输出 Logcat 日志..."}
+                      : `等待设备输出 ${isHarmonyMode ? "Hilog" : "Logcat"} 日志...`}
                 </div>
               ) : (
                 filteredLogLines.map((item) => (
@@ -776,7 +794,7 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Mobile/narrow shortcut strip if md hidden */}
               <div className="flex md:hidden items-center gap-1 overflow-x-auto border-b border-slate-800 px-2.5 py-1">
-                {SHELL_SHORTCUT_CHIPS.map((chip) => (
+                {activeShortcutChips.map((chip) => (
                   <button
                     key={chip.cmd}
                     type="button"
@@ -796,8 +814,8 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
               >
                 {shellOutput ||
                   (shellStatus === "connecting"
-                    ? "正在建立交互式 ADB Shell 会话...\n"
-                    : "已接入 Android ADB Shell，输入命令并按回车执行。\n")}
+                    ? `正在建立交互式 ${isHarmonyMode ? "HDC" : "ADB"} Shell 会话...\n`
+                    : `已接入 ${isHarmonyMode ? "HarmonyOS HDC" : "Android ADB"} Shell，输入命令并按回车执行。\n`)}
               </pre>
 
               <div className="flex h-8 shrink-0 items-center gap-2 border-t border-slate-800 bg-slate-900/95 px-3 font-mono text-xs">
@@ -819,9 +837,13 @@ export const BottomDebugDock: React.FC<BottomDebugDockProps> = ({
                   placeholder={
                     shellStatus === "connected"
                       ? "输入 shell 命令 (回车发送，↑/↓ 切换历史)..."
-                      : "等待 ADB Shell 连接就绪..."
+                      : `等待 ${isHarmonyMode ? "HDC" : "ADB"} Shell 连接就绪...`
                   }
-                  aria-label="ADB Shell 命令输入框"
+                  aria-label={
+                    isHarmonyMode
+                      ? "HDC Shell 命令输入框"
+                      : "ADB Shell 命令输入框"
+                  }
                   className="h-full flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed"
                 />
               </div>

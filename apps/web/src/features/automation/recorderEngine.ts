@@ -30,6 +30,9 @@ export const STEP_TYPE_OPTIONS: Array<{ value: StepType; label: string }> = [
   { value: "assertExists", label: "断言控件存在 (assertExists)" },
   { value: "assertTextContains", label: "断言文本包含 (assertTextContains)" },
   { value: "screenshot", label: "截取屏幕 (screenshot)" },
+  { value: "extractText", label: "提取控件文本 -> 变量 (extractText)" },
+  { value: "ifExistsTap", label: "可选条件点击 (ifExistsTap)" },
+  { value: "includeCase", label: "嵌套公共子用例 (includeCase)" },
 ];
 
 export const LOCATOR_STRATEGY_OPTIONS: Array<{
@@ -278,6 +281,7 @@ const NO_LOCATOR_STEP_TYPES = new Set<StepType>([
   "launchApp",
   "stopApp",
   "screenshot",
+  "includeCase",
 ]);
 
 /**
@@ -298,6 +302,9 @@ export function normalizeStepOnTypeChange(
       selector: undefined,
       elementId: undefined,
       target: undefined,
+      saveAs: undefined,
+      extractPattern: undefined,
+      refCaseId: nextType === "includeCase" ? step.refCaseId : undefined,
       durationMs:
         nextType === "waitMs"
           ? step.durationMs && step.durationMs > 0
@@ -356,10 +363,25 @@ export function normalizeStepOnTypeChange(
     };
   }
 
+  if (nextType === "ifExistsTap") {
+    return {
+      ...step,
+      type: "ifExistsTap",
+      strategy: step.strategy || "text",
+      refCaseId: undefined,
+      saveAs: undefined,
+      extractPattern: undefined,
+    };
+  }
+
   return {
     ...step,
     type: nextType,
     strategy: step.strategy || "id",
+    refCaseId: undefined,
+    saveAs: nextType === "extractText" ? step.saveAs : undefined,
+    extractPattern:
+      nextType === "extractText" ? step.extractPattern : undefined,
   };
 }
 
@@ -376,6 +398,26 @@ export function normalizeStepsForSave(list: TestStep[]): TestStep[] {
       ...raw,
       order: idx + 1,
     };
+
+    if (step.type !== "includeCase") {
+      delete step.refCaseId;
+    } else if (step.refCaseId) {
+      step.refCaseId = step.refCaseId.trim();
+    }
+
+    if (step.type !== "extractText") {
+      delete step.saveAs;
+      delete step.extractPattern;
+    } else {
+      if (step.saveAs) {
+        step.saveAs = step.saveAs.trim();
+      }
+      if (step.extractPattern?.trim()) {
+        step.extractPattern = step.extractPattern.trim();
+      } else {
+        delete step.extractPattern;
+      }
+    }
 
     if (NO_LOCATOR_STEP_TYPES.has(step.type)) {
       delete step.strategy;

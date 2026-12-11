@@ -1,6 +1,7 @@
 import type { QualityPresetName } from "@aerotest/protocol";
 import {
   Activity,
+  Camera,
   CircleDot,
   Cpu,
   Gauge,
@@ -8,6 +9,11 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RadioTower,
+  RotateCw,
+  Upload,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import React from "react";
 import type {
@@ -26,6 +32,15 @@ export interface HudCapsuleProps {
   recorderMode?: RecorderMode;
   recordedStepsCount?: number;
   activeSyncFollowersCount?: number;
+  audioMuted?: boolean;
+  audioActive?: boolean;
+  harmonyBadgeLabel?: string | null;
+  onToggleAudioMute?: () => void;
+  onTriggerFileUpload?: () => void;
+  onRotateScreen?: () => void;
+  onVolumeUp?: () => void;
+  onVolumeDown?: () => void;
+  onScreenshot?: () => void;
   onQuickRecordAction?: () => void;
   onOpenSyncPanel?: () => void;
   onSwitchTransportMode?: (mode: SessionTransportMode) => void;
@@ -59,6 +74,15 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
   recorderMode = "idle",
   recordedStepsCount = 0,
   activeSyncFollowersCount = 0,
+  audioMuted,
+  audioActive,
+  harmonyBadgeLabel,
+  onToggleAudioMute,
+  onTriggerFileUpload,
+  onRotateScreen,
+  onVolumeUp,
+  onVolumeDown,
+  onScreenshot,
   onQuickRecordAction,
   onOpenSyncPanel,
   onSwitchTransportMode,
@@ -66,6 +90,8 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
   onTogglePanel,
   onExit,
 }) => {
+  const effectiveAudioMuted = audioMuted ?? stats.audioMuted ?? false;
+  const effectiveAudioActive = audioActive ?? stats.audioActive ?? false;
   const effectiveTransport: SessionTransportMode =
     transportMode ?? stats.transportMode ?? "ws";
   const rtt = stats.rttMs;
@@ -119,6 +145,15 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
             <span className="text-[11px] text-[var(--text-muted)]">RTT</span>
           </div>
         </div>
+
+        {harmonyBadgeLabel && (
+          <span
+            data-testid="hud-harmony-badge"
+            className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-cyan-700 ring-1 ring-amber-400/30 dark:text-cyan-300"
+          >
+            <span>◎ {harmonyBadgeLabel}</span>
+          </span>
+        )}
 
         {/* Active Decoder Engine Badge */}
         <span
@@ -201,8 +236,110 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
         )}
       </div>
 
-      {/* Right Controls: Recorder Quick Switch + Quality Preset + Panel Toggle + Exit */}
-      <div className="flex items-center gap-2">
+      {/* Right Controls: Quick File Push / Audio / Volume / Rotate / Screenshot + Recorder + Quality + Sidebar Toggle + Exit */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onTriggerFileUpload && (
+          <button
+            type="button"
+            onClick={onTriggerFileUpload}
+            data-testid="hud-upload-file-btn"
+            title="上传安装包 (.apk/.hap/.ipa) 或直传任意文件至真机下载目录"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-cyan-500/45 hover:text-cyan-600 dark:hover:text-cyan-300"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>传文件</span>
+          </button>
+        )}
+
+        {onToggleAudioMute && (
+          <button
+            type="button"
+            onClick={onToggleAudioMute}
+            data-testid="hud-audio-toggle-btn"
+            title={
+              effectiveAudioMuted
+                ? "点击恢复真机实时音频播放"
+                : "真机实时音频同传已开启 (点击静音)"
+            }
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              effectiveAudioMuted
+                ? "border-subtle bg-surface text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            {effectiveAudioMuted ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+            <span>{effectiveAudioMuted ? "静音" : "声音"}</span>
+            {effectiveAudioActive && !effectiveAudioMuted && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+            )}
+          </button>
+        )}
+
+        {(onVolumeDown || onVolumeUp) && (
+          <div
+            role="group"
+            aria-label="真机音量调节"
+            className="inline-flex h-8 items-center rounded-lg border border-subtle bg-surface px-0.5 text-xs"
+          >
+            {onVolumeDown && (
+              <button
+                type="button"
+                onClick={onVolumeDown}
+                data-testid="hud-volume-down-btn"
+                title="音量 -"
+                aria-label="音量减"
+                className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 font-mono font-semibold text-[var(--text-secondary)] transition-colors hover:bg-canvas hover:text-[var(--text-primary)]"
+              >
+                <Volume1 className="h-3 w-3" />
+                <span>-</span>
+              </button>
+            )}
+            {onVolumeUp && (
+              <button
+                type="button"
+                onClick={onVolumeUp}
+                data-testid="hud-volume-up-btn"
+                title="音量 +"
+                aria-label="音量加"
+                className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 font-mono font-semibold text-[var(--text-secondary)] transition-colors hover:bg-canvas hover:text-[var(--text-primary)]"
+              >
+                <Volume2 className="h-3 w-3" />
+                <span>+</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {onRotateScreen && (
+          <button
+            type="button"
+            onClick={onRotateScreen}
+            data-testid="hud-rotate-btn"
+            title="旋转屏幕方向 (Ctrl/Cmd + R)"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-[var(--text-primary)]"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            <span>旋转</span>
+          </button>
+        )}
+
+        {onScreenshot && (
+          <button
+            type="button"
+            onClick={onScreenshot}
+            data-testid="hud-screenshot-btn"
+            title="截取高清 PNG 画面并立即下载"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-[var(--text-primary)]"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span>截屏</span>
+          </button>
+        )}
+
         {onQuickRecordAction && (
           <button
             type="button"
@@ -262,7 +399,8 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
         <button
           type="button"
           onClick={onTogglePanel}
-          title={panelOpen ? "收起右侧效率面板" : "展开右侧效率面板"}
+          data-testid="hud-toggle-sidebar-btn"
+          title={panelOpen ? "收起右侧效率面板以放大画布" : "展开右侧效率面板"}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-blue-500/40 hover:text-[var(--text-primary)]"
         >
           {panelOpen ? (
@@ -270,7 +408,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
           ) : (
             <PanelRightOpen className="h-3.5 w-3.5" />
           )}
-          <span className="hidden md:inline">控制面板</span>
+          <span>{panelOpen ? "收起侧栏" : "展开侧栏"}</span>
         </button>
 
         <button

@@ -7,6 +7,7 @@ import {
 import {
   computeStageRect,
   mapClientToCodedPoint,
+  normalizeWheelDeltaPx,
   TouchSurfaceBinder,
 } from "./touchMapper";
 
@@ -267,5 +268,64 @@ describe("TouchSurfaceBinder", () => {
     );
     expect(touches).toHaveLength(countBeforeDestroy);
     expect(scrolls).toHaveLength(1);
+  });
+
+  it("applies Safari touchAction/userSelect lockdown and normalizes Firefox DOM_DELTA_LINE / DOM_DELTA_PAGE wheel events", () => {
+    expect(normalizeWheelDeltaPx(40, 0)).toBe(40);
+    expect(normalizeWheelDeltaPx(6, 1)).toBe(192);
+    expect(normalizeWheelDeltaPx(-1, 2)).toBe(-320);
+
+    const el = document.createElement("div");
+    el.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 288,
+        height: 720,
+        right: 288,
+        bottom: 720,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const scrolls: ScrollEventPayload[] = [];
+    const binder = new TouchSurfaceBinder({
+      element: el,
+      getCodedSize: () => ({ width: 576, height: 1440 }),
+      onTouch: () => {},
+      onScroll: (s) => scrolls.push(s),
+    });
+
+    expect(el.style.touchAction).toBe("none");
+    expect(el.style.userSelect).toBe("none");
+
+    // Firefox line-mode wheel: deltaY=6, deltaMode=1 (6 * 32 = 192px -> round(192/60) = 3 steps -> -3)
+    const lineWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 144,
+      clientY: 360,
+      deltaY: 6,
+      deltaMode: 1,
+    });
+    el.dispatchEvent(lineWheel);
+    expect(scrolls).toHaveLength(1);
+    expect(scrolls[0]?.vScroll).toBe(-3);
+
+    // Page-mode wheel: deltaY=-1, deltaMode=2 (-320px -> round(320/60) = 5 steps -> +5)
+    const pageWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 144,
+      clientY: 360,
+      deltaY: -1,
+      deltaMode: 2,
+    });
+    el.dispatchEvent(pageWheel);
+    expect(scrolls).toHaveLength(2);
+    expect(scrolls[1]?.vScroll).toBe(5);
+
+    binder.destroy();
   });
 });

@@ -1,4 +1,9 @@
-import type { AuthUser, DeviceSnapshot } from "@aerotest/protocol";
+import {
+  type AuthUser,
+  type DeviceSnapshot,
+  effectiveDevicePlatform,
+  isHarmonyOSDevice,
+} from "@aerotest/protocol";
 import {
   Battery,
   BatteryCharging,
@@ -17,7 +22,7 @@ import {
   Wifi,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
-import { copyTextToHostClipboard } from "../lib/clipboard";
+import { safeCopyText } from "../lib/clipboard";
 
 export interface DeviceCardProps {
   device: DeviceSnapshot;
@@ -77,7 +82,10 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   }, [editingAlias]);
 
   const hardwareName = formatDeviceDisplayName(device);
-  const isIOS = device.platform === "ios";
+  const platform = effectiveDevicePlatform(device);
+  const isIOS = platform === "ios";
+  const isHarmonyNext = platform === "harmonyos";
+  const isHarmony = isHarmonyOSDevice(device);
   const isWifi = device.connectionType === "wifi";
   const isIdle = device.state === "IDLE";
   const isBusy = device.state === "BUSY";
@@ -127,7 +135,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   };
 
   const handleCopySerial = async () => {
-    const ok = await copyTextToHostClipboard(device.serial);
+    const ok = await safeCopyText(device.serial);
     if (ok) {
       setCopiedSerial(true);
       setTimeout(() => setCopiedSerial(false), 1500);
@@ -189,12 +197,22 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
               <span
                 data-testid={`platform-badge-${device.serial}`}
                 className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide ${
-                  isIOS
-                    ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                    : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  isHarmonyNext
+                    ? "border border-cyan-500/40 bg-cyan-500/15 text-cyan-700 ring-1 ring-amber-400/35 dark:text-cyan-300"
+                    : isHarmony
+                      ? "border border-amber-500/40 bg-amber-500/15 text-amber-700 ring-1 ring-cyan-400/35 dark:text-amber-300"
+                      : isIOS
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                 }`}
               >
-                {isIOS ? " iOS" : "Android"}
+                {isHarmonyNext
+                  ? "◎ HarmonyOS NEXT"
+                  : isHarmony
+                    ? "◎ HarmonyOS"
+                    : isIOS
+                      ? " iOS"
+                      : "Android"}
               </span>
               <span
                 className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
@@ -306,8 +324,21 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
         <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
           <div className="rounded-lg border border-subtle/70 bg-canvas/40 px-2.5 py-1.5">
             <div className="text-[11px] text-[var(--text-muted)]">系统版本</div>
-            <div className="mt-0.5 font-medium text-[var(--text-primary)] tabular-nums">
-              {isIOS ? (
+            <div className="mt-0.5 truncate font-medium text-[var(--text-primary)] tabular-nums">
+              {device.osVersion?.trim() ? (
+                <>
+                  {device.osVersion.trim()}
+                  {!isHarmonyNext && !isIOS && device.sdkInt > 0 && (
+                    <>
+                      {" "}
+                      <span className="text-[var(--text-muted)]">·</span> API{" "}
+                      {device.sdkInt}
+                    </>
+                  )}
+                </>
+              ) : isHarmonyNext ? (
+                <>HarmonyOS NEXT {device.androidVersion || "5.0"}</>
+              ) : isIOS ? (
                 <>iOS {device.androidVersion || "--"}</>
               ) : (
                 <>

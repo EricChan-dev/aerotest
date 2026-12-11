@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AndroidKeyCode,
+  AudioCodec,
   decodeFrame,
   DeviceCommandType,
+  encodeAudioConfigFrame,
+  encodeAudioPacketFrame,
   encodeFrame,
   FrameType,
   KeyAction,
@@ -10,6 +13,11 @@ import {
   ScreenMeta,
   TouchAction,
 } from "@aerotest/protocol";
+import {
+  type AudioBufferLike,
+  type AudioContextLike,
+  WebAudioStreamPlayer,
+} from "./audioPlayer";
 import {
   JMuxerEngine,
   type VideoDecoderEngine,
@@ -473,6 +481,208 @@ describe("RemoteSessionController", () => {
     expect(controller.transportMode).toBe("ws");
 
     controller.dispose(false);
+  });
+
+  it("decodes 0x08/0x09 PCM_S16LE WebAudio frames with 180ms drift clamping, supports mute/volume/rotate helpers, and auto-reconnects on Wi-Fi drop", async () => {
+    // 1. Verify WebAudioStreamPlayer PCM conversion, GainNode mute, and >0.18s drift clamping
+    let fakeCurrentTime = 1.0;
+    let fakeState = "suspended";
+    let resumeCalls = 0;
+    let closeCalls = 0;
+    let latestGain = -1;
+    const scheduledStarts: Array<{ when: number; left0: number; right0: number }> =
+      [];
+
+    const fakeAudioCtx: AudioContextLike = {
+      get currentTime() {
+        return fakeCurrentTime;
+      },
+      get state() {
+        return fakeState;
+      },
+      destination: {},
+      createGain: () => {
+        const gainObj = {
+          gain: {
+            get value() {
+              return latestGain;
+            },
+            set value(v: number) {
+              latestGain = v;
+            },
+          },
+          connect: vi.fn(),
+        };
+        return gainObj;
+      },
+      createBuffer: (numCh: number, len: number, sr: number): AudioBufferLike => {
+        const channels = Array.from({ length: numCh }, () => new Float32Array(len));
+        return {
+          duration: len / sr,
+          length: len,
+          numberOfChannels: numCh,
+          sampleRate: sr,
+          getChannelData: (ch: number) => channels[ch]!,
+        };
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null as AudioBufferLike | null,
+          connect: vi.fn(),
+          start: (when = 0) => {
+            scheduledStarts.push({
+              when,
+              left0: node.buffer?.getChannelData(0)[0] ?? 0,
+              right0: node.buffer?.getChannelData(1)[0] ?? 0,
+            });
+          },
+        };
+        return node;
+      },
+      resume: async () => {
+        resumeCalls++;
+        fakeState = "running";
+      },
+      close: async () => {
+        closeCalls++;
+        fakeState = "closed";
+      },
+    };
+
+    const audioPlayer = new WebAudioStreamPlayer({
+      createAudioContext: () => fakeAudioCtx,
+    });
+
+    const sockets: MockWebSocket[] = [];
+    const states: Array<{ state: string; reason?: string }> = [];
+    const statsList: SessionHudStats[] = [];
+    const releaseSessionFn = vi.fn(async () => ({ ok: true }));
+
+    const mockDecoder: VideoDecoderEngine = {
+      engineName: "WebCodecs GPU",
+      onConfig: vi.fn(),
+      onVideoChunk: vi.fn(),
+      capturePngBlob: vi.fn(async () => null),
+      destroy: vi.fn(),
+    };
+
+    const controller = new RemoteSessionController({
+      sessionId: "ses_v020_audio_reconnect",
+      serial: "HUAWEI_MATE70_01",
+      decoder: mockDecoder,
+      audioPlayer,
+      maxReconnectAttempts: 3,
+      reconnectBaseDelayMs: 400,
+      onStateChange: (state, reason) => states.push({ state, reason }),
+      onStats: (st) => statsList.push({ ...st }),
+      buildWsUrl: async (p) => `ws://127.0.0.1:8080${p}`,
+      createWebSocket: () => {
+        const ws = new MockWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+      releaseSessionFn,
+    });
+
+    await controller.connect();
+    expect(sockets).toHaveLength(1);
+    const ws1 = sockets[0]!;
+    ws1.triggerOpen();
+    expect(controller.getState()).toBe("connected");
+
+    // Push 0x08 AudioConfig (48000Hz, 2ch, PCM_S16LE) + 0x09 AudioPacket (2 stereo frames)
+    ws1.pushUpstreamFrame(
+      encodeAudioConfigFrame(100, {
+        sampleRate: 48000,
+        channels: 2,
+        codec: AudioCodec.PCMS16LE,
+      })
+    );
+    expect(statsList.at(-1)?.audioActive).toBe(true);
+    expect(statsList.at(-1)?.audioMuted).toBe(false);
+
+    const pcmBytes = new Uint8Array(8);
+    const pcmView = new DataView(pcmBytes.buffer);
+    pcmView.setInt16(0, 16384, true); // L0 = +0.5
+    pcmView.setInt16(2, -32768, true); // R0 = -1.0
+    pcmView.setInt16(4, 8192, true); // L1 = +0.25
+    pcmView.setInt16(6, -16384, true); // R1 = -0.5
+
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(200, pcmBytes));
+    expect(resumeCalls).toBe(1);
+    expect(latestGain).toBe(1);
+    expect(scheduledStarts).toHaveLength(1);
+    expect(scheduledStarts[0]?.when).toBeCloseTo(1.02, 4);
+    expect(scheduledStarts[0]?.left0).toBeCloseTo(0.5, 4);
+    expect(scheduledStarts[0]?.right0).toBeCloseTo(-1.0, 4);
+
+    // Simulate clock backward jump / drift > 0.18s (currentTime drops to 0.5 while nextPlayTime was ~1.02)
+    fakeCurrentTime = 0.5;
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(300, pcmBytes));
+    expect(scheduledStarts).toHaveLength(2);
+    expect(scheduledStarts[1]?.when).toBeCloseTo(0.52, 4); // Clamped to now + 0.02!
+
+    // Mute & unmute toggle
+    controller.setAudioMuted(true);
+    expect(controller.isAudioMuted()).toBe(true);
+    expect(latestGain).toBe(0);
+    expect(statsList.at(-1)?.audioMuted).toBe(true);
+
+    controller.setAudioMuted(false);
+    expect(controller.isAudioMuted()).toBe(false);
+    expect(latestGain).toBe(1);
+
+    // Verify rotateScreen / volumeUp / volumeDown / volumeMute helpers
+    const countBeforeCmds = ws1.sentFrames.length;
+    controller.rotateScreen();
+    controller.volumeUp();
+    controller.volumeDown();
+    controller.volumeMute();
+    const cmdFrames = ws1.sentFrames
+      .slice(countBeforeCmds)
+      .map((f) => decodeFrame(f).header);
+    expect(cmdFrames.map((h) => [h.type, h.flags])).toEqual([
+      [FrameType.DeviceCommand, DeviceCommandType.Rotate],
+      [FrameType.DeviceCommand, DeviceCommandType.VolumeUp],
+      [FrameType.DeviceCommand, DeviceCommandType.VolumeDown],
+      [FrameType.DeviceCommand, DeviceCommandType.VolumeMute],
+    ]);
+
+    // 2. Simulate unexpected Wi-Fi glitch WS drop (code 1006) -> schedules attempt 1 in 400ms
+    ws1.readyState = 3;
+    ws1.onclose?.({ code: 1006, reason: "wifi_glitch" } as CloseEvent);
+    expect(controller.getState()).toBe("connecting");
+    expect(releaseSessionFn).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sockets).toHaveLength(2);
+    const ws2 = sockets[1]!;
+
+    // Simulate attempt 1 also failing before open -> schedules attempt 2 in 800ms
+    ws2.readyState = 3;
+    ws2.onclose?.({ code: 1006, reason: "wifi_still_down" } as CloseEvent);
+    expect(controller.getState()).toBe("connecting");
+
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sockets).toHaveLength(3);
+    const ws3 = sockets[2]!;
+    ws3.triggerOpen();
+    expect(controller.getState()).toBe("connected");
+    // Reconnect open must send SetQuality (requesting fresh keyframe) + Ping
+    const reconnectTypes = ws3.sentFrames.map((f) => decodeFrame(f).header.type);
+    expect(reconnectTypes).toContain(FrameType.SetQuality);
+    expect(reconnectTypes).toContain(FrameType.Ping);
+
+    // 3. Eviction close code (4409 / 1008) must close IMMEDIATELY without auto-reconnect!
+    ws3.readyState = 3;
+    ws3.onclose?.({ code: 4409, reason: "lease_takeover" } as CloseEvent);
+    expect(controller.getState()).toBe("closed");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sockets).toHaveLength(3);
+
+    controller.dispose();
+    expect(closeCalls).toBe(1);
+    expect(releaseSessionFn).toHaveBeenCalledTimes(1);
   });
 });
 

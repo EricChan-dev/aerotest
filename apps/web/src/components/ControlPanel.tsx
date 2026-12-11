@@ -1,4 +1,8 @@
-import type { DeviceSnapshot, ScreenMeta } from "@aerotest/protocol";
+import {
+  type DeviceSnapshot,
+  effectiveDevicePlatform,
+  type ScreenMeta,
+} from "@aerotest/protocol";
 import {
   AlertCircle,
   Check,
@@ -17,7 +21,7 @@ import {
   type StudioTabDescriptor,
   type StudioTabId,
 } from "../features/workspace/studioTabs";
-import { copyTextToHostClipboard } from "../lib/clipboard";
+import { safeCopyText } from "../lib/clipboard";
 import { formatDeviceDisplayName } from "./DeviceCard";
 
 export interface ControlPanelProps {
@@ -81,7 +85,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     if (!incomingClipboard) {
       return;
     }
-    const ok = await copyTextToHostClipboard(incomingClipboard);
+    const ok = await safeCopyText(incomingClipboard);
     setCopiedHostStatus(ok ? "copied" : "failed");
     setTimeout(() => setCopiedHostStatus("idle"), 1600);
   };
@@ -355,7 +359,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-[var(--text-muted)]">系统 / SDK</dt>
                 <dd className="font-medium text-[var(--text-primary)] tabular-nums">
-                  {device.platform === "ios" ? (
+                  {device.osVersion?.trim() ? (
+                    <>
+                      {device.osVersion.trim()}
+                      {effectiveDevicePlatform(device) === "android" &&
+                        device.sdkInt > 0 && <> · API {device.sdkInt}</>}
+                    </>
+                  ) : effectiveDevicePlatform(device) === "harmonyos" ? (
+                    <>HarmonyOS NEXT {device.androidVersion || "5.0"}</>
+                  ) : effectiveDevicePlatform(device) === "ios" ? (
                     <>iOS {device.androidVersion || "--"}</>
                   ) : (
                     <>

@@ -16,7 +16,9 @@ import type {
   FollowerSyncOutcome,
   IOSDDIStatus,
   IOSWDAStatus,
+  PopupWatcherRule,
   Project,
+  ProjectBundle,
   QualityConfig,
   QualityPresetName,
   SavedElement,
@@ -27,6 +29,8 @@ import type {
   TestCase,
   TestRun,
   TestStep,
+  TestSuite,
+  TestSuiteRun,
   UIHierarchyResult,
   UpdateComponent,
   UpdateManifestItem,
@@ -462,11 +466,11 @@ export async function installApp(
       };
 
       xhr.onerror = () => {
-        reject(new ApiError("APK 上传网络连接异常", 0));
+        reject(new ApiError("应用安装包上传网络连接异常", 0));
       };
 
       xhr.onabort = () => {
-        reject(new ApiError("APK 上传已取消", 0));
+        reject(new ApiError("应用安装包上传已取消", 0));
       };
 
       xhr.send(formData);
@@ -479,6 +483,96 @@ export async function installApp(
     body: formData,
   });
   onProgress?.(100);
+}
+
+export const installDeviceApp = installApp;
+
+export interface PushDeviceFileResponse {
+  ok: boolean;
+  fileName: string;
+  remotePath: string;
+  sizeBytes: number;
+}
+
+export async function pushDeviceFile(
+  serial: string,
+  file: File,
+  targetDir?: string,
+  onProgress?: (pct: number) => void
+): Promise<PushDeviceFileResponse> {
+  const url = `/api/v1/devices/${encodeURIComponent(serial)}/files`;
+  const formData = new FormData();
+  if (targetDir && targetDir.trim().length > 0) {
+    formData.append("targetDir", targetDir.trim());
+  }
+  formData.append("file", file, file.name || "upload.bin");
+
+  onProgress?.(0);
+
+  if (typeof XMLHttpRequest === "function") {
+    return await new Promise<PushDeviceFileResponse>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      xhr.withCredentials = true;
+      if (bearerToken) {
+        xhr.setRequestHeader("Authorization", `Bearer ${bearerToken}`);
+      }
+      if (activeWorkspaceId) {
+        xhr.setRequestHeader(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+      }
+
+      if (xhr.upload && onProgress) {
+        xhr.upload.onprogress = (ev: ProgressEvent) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            const pct = Math.min(
+              98,
+              Math.max(0, Math.round((ev.loaded / ev.total) * 100))
+            );
+            onProgress(pct);
+          }
+        };
+      }
+
+      xhr.onload = () => {
+        const parsed = parseJsonSafe(xhr.responseText || "");
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress?.(100);
+          resolve({
+            ok: Boolean(parsed?.ok ?? true),
+            fileName:
+              typeof parsed?.fileName === "string"
+                ? parsed.fileName
+                : file.name,
+            remotePath:
+              typeof parsed?.remotePath === "string" ? parsed.remotePath : "",
+            sizeBytes:
+              typeof parsed?.sizeBytes === "number"
+                ? parsed.sizeBytes
+                : file.size,
+          });
+          return;
+        }
+        reject(createApiErrorFromBody(xhr.status, xhr.statusText, parsed));
+      };
+
+      xhr.onerror = () => {
+        reject(new ApiError("文件直传网络连接异常", 0));
+      };
+
+      xhr.onabort = () => {
+        reject(new ApiError("文件直传已取消", 0));
+      };
+
+      xhr.send(formData);
+    });
+  }
+
+  const resp = await requestJson<PushDeviceFileResponse>(url, {
+    method: "POST",
+    body: formData,
+  });
+  onProgress?.(100);
+  return resp;
 }
 
 export async function launchApp(serial: string, pkg: string): Promise<void> {
@@ -636,10 +730,83 @@ export async function createProject(req: {
   id?: string;
   name: string;
   description?: string;
+  variables?: Record<string, string>;
+  popupWatchers?: PopupWatcherRule[];
 }): Promise<Project> {
   return requestJson<Project>("/api/v1/projects", {
     method: "POST",
     body: JSON.stringify(req),
+  });
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  description?: string;
+  variables?: Record<string, string>;
+  popupWatchers?: PopupWatcherRule[];
+  archived?: boolean;
+}
+
+export async function updateProject(
+  id: string,
+  patch: UpdateProjectInput
+): Promise<Project> {
+  return requestJson<Project>(
+    `/api/v1/automation/projects/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }
+  );
+}
+
+export async function deleteProject(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/automation/projects/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
+export async function exportProjectBundle(
+  id: string,
+  format: "yaml" | "json" = "yaml"
+): Promise<string> {
+  const headers = new Headers();
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
+  const res = await fetch(
+    `/api/v1/automation/projects/${encodeURIComponent(id)}/export?format=${encodeURIComponent(format)}`,
+    {
+      method: "GET",
+      credentials: "include",
+      headers,
+    }
+  );
+  const text = await res.text();
+  if (!res.ok) {
+    throw createApiErrorFromBody(res.status, res.statusText, parseJsonSafe(text));
+  }
+  return text;
+}
+
+export async function importProjectBundle(
+  content: string,
+  format?: "yaml" | "json",
+  projectName?: string
+): Promise<ProjectBundle> {
+  return requestJson<ProjectBundle>("/api/v1/automation/projects/import", {
+    method: "POST",
+    body: JSON.stringify({
+      content,
+      format,
+      name: projectName?.trim() || undefined,
+    }),
   });
 }
 
@@ -695,6 +862,9 @@ export interface UpsertTestCaseInput {
   name: string;
   description?: string;
   platform?: string;
+  folder?: string;
+  priority?: string;
+  tags?: string[];
   steps: TestStep[];
 }
 
@@ -721,6 +891,19 @@ export async function deleteTestCase(id: string): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>(
     `/api/v1/test-cases/${encodeURIComponent(id)}`,
     { method: "DELETE" }
+  );
+}
+
+export async function cloneTestCase(
+  id: string,
+  opts?: { name?: string; folder?: string; projectId?: string }
+): Promise<TestCase> {
+  return requestJson<TestCase>(
+    `/api/v1/test-cases/${encodeURIComponent(id)}/clone`,
+    {
+      method: "POST",
+      body: opts ? JSON.stringify(opts) : undefined,
+    }
   );
 }
 
@@ -761,6 +944,109 @@ export async function getTestRun(id: string): Promise<TestRun> {
   return requestJson<TestRun>(`/api/v1/test-runs/${encodeURIComponent(id)}`, {
     method: "GET",
   });
+}
+
+// --- v0.2.0: Enterprise Test Suites, Suite Matrix Runs & Standalone HTML Report ---
+
+export interface UpsertTestSuiteInput {
+  id?: string;
+  projectId?: string;
+  name: string;
+  description?: string;
+  setupCaseId?: string;
+  caseIds: string[];
+  teardownCaseId?: string;
+  webhookToken?: string;
+}
+
+export async function listTestSuites(projectId?: string): Promise<TestSuite[]> {
+  const qs =
+    projectId && projectId.trim().length > 0
+      ? `?projectId=${encodeURIComponent(projectId.trim())}`
+      : "";
+  const resp = await requestJson<{ suites?: TestSuite[] }>(
+    `/api/v1/automation/suites${qs}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.suites) ? resp.suites : [];
+}
+
+export async function createTestSuite(
+  input: UpsertTestSuiteInput
+): Promise<TestSuite> {
+  return requestJson<TestSuite>("/api/v1/automation/suites", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateTestSuite(
+  id: string,
+  input: Partial<UpsertTestSuiteInput>,
+  regenerateToken = false
+): Promise<TestSuite> {
+  const qs = regenerateToken ? "?regenerateToken=true" : "";
+  return requestJson<TestSuite>(
+    `/api/v1/automation/suites/${encodeURIComponent(id)}${qs}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function deleteTestSuite(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/automation/suites/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function runTestSuite(
+  id: string,
+  deviceSerials: string[]
+): Promise<TestSuiteRun> {
+  return requestJson<TestSuiteRun>(
+    `/api/v1/automation/suites/${encodeURIComponent(id)}/run`,
+    {
+      method: "POST",
+      body: JSON.stringify({ deviceSerials }),
+    }
+  );
+}
+
+export async function listTestSuiteRuns(params?: {
+  projectId?: string;
+  suiteId?: string;
+  limit?: number;
+}): Promise<TestSuiteRun[]> {
+  const sp = new URLSearchParams();
+  if (params?.projectId?.trim()) {
+    sp.set("projectId", params.projectId.trim());
+  }
+  if (params?.suiteId?.trim()) {
+    sp.set("suiteId", params.suiteId.trim());
+  }
+  if (params?.limit && params.limit > 0) {
+    sp.set("limit", String(params.limit));
+  }
+  const qs = sp.toString();
+  const resp = await requestJson<{ suiteRuns?: TestSuiteRun[] }>(
+    `/api/v1/automation/suite-runs${qs ? `?${qs}` : ""}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.suiteRuns) ? resp.suiteRuns : [];
+}
+
+export async function getTestSuiteRun(id: string): Promise<TestSuiteRun> {
+  return requestJson<TestSuiteRun>(
+    `/api/v1/automation/suite-runs/${encodeURIComponent(id)}`,
+    { method: "GET" }
+  );
+}
+
+export function getSuiteRunHtmlReportUrl(id: string): string {
+  return `/api/v1/automation/suite-runs/${encodeURIComponent(id)}/report.html`;
 }
 
 // --- Phase 2: 1-to-N Element-Semantic Multi-Device Sync ---

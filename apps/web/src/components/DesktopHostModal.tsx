@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { safeCopyText } from "../lib/clipboard";
 import type {
   AerotestDesktopBridge,
   DesktopConfig,
@@ -142,7 +143,7 @@ export const DesktopHostModal: React.FC<DesktopHostModalProps> = ({
   }
 
   const markCopied = (key: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
+    void safeCopyText(text);
     setCopiedKey(key);
     window.setTimeout(() => {
       setCopiedKey((cur) => (cur === key ? null : cur));

@@ -112,12 +112,29 @@ function normalizePressure(rawPressure: number | undefined): number {
   return Math.min(65535, Math.max(1, Math.round(Math.min(1, rawPressure) * 65535)));
 }
 
-function wheelDeltaToScrollSteps(delta: number): number {
-  if (!Number.isFinite(delta) || Math.abs(delta) < 1) {
+export function normalizeWheelDeltaPx(delta: number, deltaMode = 0): number {
+  if (!Number.isFinite(delta) || delta === 0) {
     return 0;
   }
-  const steps = Math.max(1, Math.min(8, Math.round(Math.abs(delta) / 60)));
-  return delta > 0 ? -steps : steps;
+  if (deltaMode === 1) {
+    // DOM_DELTA_LINE (Firefox default) -> 32px per line
+    return delta * 32;
+  }
+  if (deltaMode === 2) {
+    // DOM_DELTA_PAGE -> 320px per page
+    return delta * 320;
+  }
+  // DOM_DELTA_PIXEL (0)
+  return delta;
+}
+
+function wheelDeltaToScrollSteps(delta: number, deltaMode = 0): number {
+  const pxDelta = normalizeWheelDeltaPx(delta, deltaMode);
+  if (!Number.isFinite(pxDelta) || Math.abs(pxDelta) < 1) {
+    return 0;
+  }
+  const steps = Math.max(1, Math.min(8, Math.round(Math.abs(pxDelta) / 60)));
+  return pxDelta > 0 ? -steps : steps;
 }
 
 export interface TouchSurfaceBinderOptions {
@@ -160,6 +177,12 @@ export class TouchSurfaceBinder {
       ((cb: FrameRequestCallback) => window.requestAnimationFrame(cb));
     this.cancelFrame =
       opts.cancelFrame ?? ((id: number) => window.cancelAnimationFrame(id));
+
+    this.element.style.touchAction = "none";
+    this.element.style.userSelect = "none";
+    (
+      this.element.style as CSSStyleDeclaration & { webkitUserSelect?: string }
+    ).webkitUserSelect = "none";
 
     this.element.addEventListener("pointerdown", this.handlePointerDown);
     this.element.addEventListener("pointermove", this.handlePointerMove);
@@ -311,8 +334,9 @@ export class TouchSurfaceBinder {
     }
 
     e.preventDefault();
-    const hScroll = wheelDeltaToScrollSteps(e.deltaX);
-    const vScroll = wheelDeltaToScrollSteps(e.deltaY);
+    const mode = typeof e.deltaMode === "number" ? e.deltaMode : 0;
+    const hScroll = wheelDeltaToScrollSteps(e.deltaX, mode);
+    const vScroll = wheelDeltaToScrollSteps(e.deltaY, mode);
     if (hScroll === 0 && vScroll === 0) {
       return;
     }

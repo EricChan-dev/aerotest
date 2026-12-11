@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  installApp,
+  installDeviceApp,
   launchApp,
   listApps,
   stopApp,
@@ -23,7 +23,53 @@ import {
 
 export interface AppsPanelProps {
   serial: string;
+  platform?: string;
   disabled?: boolean;
+}
+
+interface PlatformPackageSpec {
+  accept: string;
+  validExts: readonly string[];
+  dropLabel: string;
+  dropSubLabel: string;
+  invalidMsg: string;
+  uploadingMsg: string;
+  installingMsg: string;
+}
+
+function getPlatformPackageSpec(platform?: string): PlatformPackageSpec {
+  const norm = (platform || "android").trim().toLowerCase();
+  if (norm === "harmonyos") {
+    return {
+      accept: ".hap,.hsp",
+      validExts: [".hap", ".hsp"],
+      dropLabel: "拖拽或选择 .hap / .hsp 鸿蒙应用包安装",
+      dropSubLabel: "支持 bm install 推送安装，最大 512 MiB",
+      invalidMsg: "请选择 .hap 或 .hsp 格式的鸿蒙应用安装包",
+      uploadingMsg: "正在流式上传鸿蒙应用包至控制面...",
+      installingMsg: "正在推送至真机并执行 bm install...",
+    };
+  }
+  if (norm === "ios") {
+    return {
+      accept: ".ipa",
+      validExts: [".ipa"],
+      dropLabel: "拖拽或选择 .ipa 应用包安装",
+      dropSubLabel: "支持 iOS 真机应用包推送安装，最大 512 MiB",
+      invalidMsg: "请选择 .ipa 格式的 iOS 应用安装包",
+      uploadingMsg: "正在流式上传 .ipa 至控制面...",
+      installingMsg: "正在推送至 iOS 真机安装...",
+    };
+  }
+  return {
+    accept: ".apk,application/vnd.android.package-archive",
+    validExts: [".apk"],
+    dropLabel: "拖拽或选择 .apk 安装",
+    dropSubLabel: "支持覆盖安装 (-r)，最大 512 MiB",
+    invalidMsg: "请选择 .apk 格式的 Android 安装包",
+    uploadingMsg: "正在流式上传 APK 至控制面...",
+    installingMsg: "正在推送至真机并执行 pm install -r...",
+  };
 }
 
 interface ToastFeedback {
@@ -33,8 +79,10 @@ interface ToastFeedback {
 
 export const AppsPanel: React.FC<AppsPanelProps> = ({
   serial,
+  platform = "android",
   disabled = false,
 }) => {
+  const pkgSpec = useMemo(() => getPlatformPackageSpec(platform), [platform]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -131,14 +179,15 @@ export const AppsPanel: React.FC<AppsPanelProps> = ({
     if (!file || disabled || installState !== null) {
       return;
     }
-    if (!file.name.toLowerCase().endsWith(".apk")) {
-      showToast("error", "请选择 .apk 格式的 Android 安装包");
+    const lowerName = file.name.toLowerCase();
+    if (!pkgSpec.validExts.some((ext) => lowerName.endsWith(ext))) {
+      showToast("error", pkgSpec.invalidMsg);
       return;
     }
 
     setInstallState({ fileName: file.name, progress: 0 });
     try {
-      await installApp(serial, file, (pct) => {
+      await installDeviceApp(serial, file, (pct) => {
         setInstallState((prev) =>
           prev ? { ...prev, progress: pct } : { fileName: file.name, progress: pct }
         );
@@ -146,7 +195,7 @@ export const AppsPanel: React.FC<AppsPanelProps> = ({
       showToast("success", `安装成功：${file.name}`);
       await refreshApps(true);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "APK 安装失败";
+      const msg = err instanceof Error ? err.message : "应用包安装失败";
       showToast("error", `安装失败：${msg}`);
     } finally {
       setInstallState(null);
@@ -273,8 +322,8 @@ export const AppsPanel: React.FC<AppsPanelProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".apk,application/vnd.android.package-archive"
-          aria-label="选择 APK 安装包"
+          accept={pkgSpec.accept}
+          aria-label="选择应用安装包"
           className="hidden"
           onChange={(e) => {
             const selected = e.target.files?.[0];
@@ -307,8 +356,8 @@ export const AppsPanel: React.FC<AppsPanelProps> = ({
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
               {installState.progress < 98
-                ? "正在流式上传 APK 至控制面..."
-                : "正在推送至真机并执行 pm install -r..."}
+                ? pkgSpec.uploadingMsg
+                : pkgSpec.installingMsg}
             </p>
           </div>
         ) : (
@@ -318,10 +367,10 @@ export const AppsPanel: React.FC<AppsPanelProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
-                拖拽或点击安装 APK
+                {pkgSpec.dropLabel}
               </div>
               <div className="truncate text-[11px] text-[var(--text-muted)]">
-                支持覆盖安装 (-r)，最大 512 MiB
+                {pkgSpec.dropSubLabel}
               </div>
             </div>
           </div>

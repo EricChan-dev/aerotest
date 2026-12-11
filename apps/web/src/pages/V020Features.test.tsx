@@ -1,0 +1,1172 @@
+import {
+  decodeFrame,
+  DeviceCommandType,
+  encodeJpegFrame,
+  FrameType,
+} from "@aerotest/protocol";
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppsPanel } from "../components/AppsPanel";
+import { BottomDebugDock } from "../components/BottomDebugDock";
+import {
+  setAccessToken,
+  setActiveWorkspaceId,
+  setCachedAuthMode,
+} from "../lib/api";
+import { safeCopyText } from "../lib/clipboard";
+import { useDeviceStore } from "../stores/deviceStore";
+import { useWorkspaceStore } from "../stores/workspaceStore";
+import { AutomationPage } from "./AutomationPage";
+import { DeviceHubPage } from "./DeviceHubPage";
+import { RemoteStudioPage } from "./RemoteStudioPage";
+
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+class FakeV020WebSocket {
+  static instances: FakeV020WebSocket[] = [];
+
+  readonly url: string;
+  binaryType: BinaryType = "blob";
+  readyState = 0;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  readonly sentFrames: Uint8Array[] = [];
+  readonly sentStrings: string[] = [];
+
+  constructor(url: string) {
+    this.url = url;
+    FakeV020WebSocket.instances.push(this);
+  }
+
+  send(data: unknown): void {
+    if (typeof data === "string") {
+      this.sentStrings.push(data);
+    } else if (ArrayBuffer.isView(data)) {
+      this.sentFrames.push(
+        new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+      );
+    } else if (data instanceof ArrayBuffer) {
+      this.sentFrames.push(new Uint8Array(data).slice());
+    }
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+
+  emitOpen(): void {
+    this.readyState = 1;
+    this.onopen?.(new Event("open"));
+  }
+}
+
+async function flushUi(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 15));
+  });
+}
+
+function setNativeValue(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string
+): void {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
+  let container: HTMLDivElement;
+  let root: Root | null = null;
+  const OriginalWebSocket = globalThis.WebSocket;
+  const OriginalXHR = globalThis.XMLHttpRequest;
+
+  const mate70HarmonyNext = {
+    serial: "HM_NEXT_MATE70_001",
+    workspaceId: "default",
+    agentId: "local-agent",
+    alias: "纯血鸿蒙主力机",
+    platform: "harmonyos" as const,
+    connectionType: "usb" as const,
+    brand: "HUAWEI",
+    model: "Mate 70 Pro",
+    androidVersion: "",
+    osVersion: "HarmonyOS NEXT 5.0.0",
+    sdkInt: 12,
+    abi: "arm64-v8a",
+    width: 1260,
+    height: 2720,
+    battery: 96,
+    state: "IDLE" as const,
+    lastOnlineAt: Date.now(),
+  };
+
+  const mate60HarmonyDual = {
+    serial: "HM_DUAL_MATE60_002",
+    workspaceId: "default",
+    agentId: "local-agent",
+    alias: "鸿蒙4.2兼容机",
+    platform: "android" as const,
+    connectionType: "usb" as const,
+    brand: "HUAWEI",
+    model: "Mate 60",
+    androidVersion: "12",
+    osVersion: "HarmonyOS 4.2.0",
+    sdkInt: 31,
+    abi: "arm64-v8a",
+    width: 1216,
+    height: 2688,
+    battery: 85,
+    touchFallback: true,
+    state: "IDLE" as const,
+    lastOnlineAt: Date.now(),
+  };
+
+  const pixelAndroid = {
+    serial: "PIXEL_8_ANDROID_003",
+    workspaceId: "default",
+    agentId: "local-agent",
+    alias: "原生安卓基准机",
+    platform: "android" as const,
+    connectionType: "usb" as const,
+    brand: "Google",
+    model: "Pixel 8",
+    androidVersion: "14",
+    osVersion: "Android 14",
+    sdkInt: 34,
+    abi: "arm64-v8a",
+    width: 1080,
+    height: 2400,
+    battery: 90,
+    state: "IDLE" as const,
+    lastOnlineAt: Date.now(),
+  };
+
+  const iphoneIOS = {
+    serial: "IPHONE_15_IOS_004",
+    workspaceId: "default",
+    agentId: "local-agent",
+    alias: "iOS 回归机",
+    platform: "ios" as const,
+    connectionType: "usb" as const,
+    brand: "Apple",
+    model: "iPhone 15",
+    androidVersion: "17.5",
+    osVersion: "iOS 17.5",
+    sdkInt: 17,
+    abi: "arm64",
+    width: 1179,
+    height: 2556,
+    battery: 82,
+    state: "IDLE" as const,
+    lastOnlineAt: Date.now(),
+  };
+
+  const adminUser = {
+    id: "u_admin",
+    name: "QA Lead",
+    role: "super_admin",
+    workspaceId: "default",
+  };
+
+  beforeEach(() => {
+    FakeV020WebSocket.instances = [];
+    globalThis.WebSocket = FakeV020WebSocket as unknown as typeof WebSocket;
+
+    setAccessToken(null);
+    setCachedAuthMode("loopback");
+    setActiveWorkspaceId("default", false);
+    useDeviceStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    useDeviceStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+    container.remove();
+    globalThis.WebSocket = OriginalWebSocket;
+    globalThis.XMLHttpRequest = OriginalXHR;
+    vi.restoreAllMocks();
+  });
+
+  it("safeCopyText falls back to offscreen textarea + execCommand('copy') when Secure Context Clipboard API throws", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new DOMException("Insecure HTTP LAN context", "NotAllowedError");
+        }),
+      },
+      configurable: true,
+    });
+    const execCmdSpy = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", {
+      value: execCmdSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    const ok = await safeCopyText("http://192.168.1.20:18080");
+    expect(ok).toBe(true);
+    expect(execCmdSpy).toHaveBeenCalledWith("copy");
+  });
+
+  it("renders HarmonyOS NEXT & HarmonyOS badges, filters tri-platform DeviceHubPage, and adapts AppsPanel (.hap) & BottomDebugDock (Hilog / HDC Shell)", async () => {
+    useDeviceStore.setState({
+      devices: {
+        [mate70HarmonyNext.serial]: mate70HarmonyNext,
+        [mate60HarmonyDual.serial]: mate60HarmonyDual,
+        [pixelAndroid.serial]: pixelAndroid,
+        [iphoneIOS.serial]: iphoneIOS,
+      },
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <DeviceHubPage
+          currentUser={adminUser}
+          connectingSerial={null}
+          connectError={null}
+          onDismissError={() => {}}
+          onStartRemote={() => {}}
+        />
+      );
+    });
+    await flushUi();
+
+    expect(
+      container.querySelector(
+        `[data-testid="platform-badge-${mate70HarmonyNext.serial}"]`
+      )?.textContent
+    ).toContain("HarmonyOS NEXT");
+    expect(
+      container.querySelector(
+        `[data-testid="platform-badge-${mate60HarmonyDual.serial}"]`
+      )?.textContent
+    ).toContain("HarmonyOS");
+    expect(container.textContent).toContain("HarmonyOS NEXT 5.0.0");
+    expect(container.textContent).toContain("HarmonyOS 4.2.0");
+
+    // Click HarmonyOS filter tab -> displays Mate 70 Pro & Mate 60, hides Pixel 8 & iPhone 15
+    const harmonyFilterBtn = container.querySelector(
+      '[data-testid="platform-filter-harmonyos"]'
+    ) as HTMLButtonElement;
+    expect(harmonyFilterBtn).not.toBeNull();
+    expect(harmonyFilterBtn.textContent).toContain("2");
+
+    await act(async () => {
+      harmonyFilterBtn.click();
+    });
+    expect(container.textContent).toContain("Mate 70 Pro");
+    expect(container.textContent).toContain("Mate 60");
+    expect(container.textContent).not.toContain("Pixel 8");
+    expect(container.textContent).not.toContain("iPhone 15");
+
+    // Verify AppsPanel in harmonyos mode (.hap/.hsp) + BottomDebugDock (Hilog & HDC Shell)
+    const xhrUrls: string[] = [];
+    class FakeHapXHR {
+      withCredentials = false;
+      status = 200;
+      statusText = "OK";
+      responseText = '{"ok":true,"fileName":"entry-default.hap"}';
+      upload: { onprogress: ((ev: ProgressEvent) => void) | null } = {
+        onprogress: null,
+      };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open(method: string, url: string): void {
+        xhrUrls.push(`${method} ${url}`);
+      }
+      setRequestHeader(): void {}
+      send(): void {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 100,
+          total: 100,
+        } as ProgressEvent);
+        this.onload?.();
+      }
+    }
+    globalThis.XMLHttpRequest = FakeHapXHR as unknown as typeof XMLHttpRequest;
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ apps: [] }), { status: 200 })
+    );
+
+    await act(async () => {
+      root?.render(
+        <div>
+          <AppsPanel serial={mate70HarmonyNext.serial} platform="harmonyos" />
+          <BottomDebugDock
+            serial={mate70HarmonyNext.serial}
+            platform="harmonyos"
+          />
+        </div>
+      );
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain(
+      "拖拽或选择 .hap / .hsp 鸿蒙应用包安装"
+    );
+    expect(container.textContent).toContain("Hilog 实时日志");
+    expect(container.textContent).toContain("HDC Shell 终端");
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    expect(fileInput.accept).toBe(".hap,.hsp");
+
+    const hapFile = new File(["hap-binary"], "entry-default.hap");
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", {
+        value: [hapFile],
+        configurable: true,
+      });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi();
+
+    expect(xhrUrls).toContain(
+      `POST /api/v1/devices/${mate70HarmonyNext.serial}/apps/install`
+    );
+    expect(container.textContent).toContain("安装成功：entry-default.hap");
+
+    // Expand HDC Shell tab and verify HarmonyOS quick chips
+    const hdcShellTab = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("HDC Shell 终端")
+    )!;
+    await act(async () => {
+      hdcShellTab.click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain("bm dump -a");
+    expect(container.textContent).toContain("aa dump -a");
+    expect(container.textContent).toContain("param get const.ohos.fullname");
+    expect(container.textContent).toContain("hidumper -s 3302");
+  });
+
+  it("supports RemoteStudioPage drag-and-drop file push, audio toggle, Ctrl+R rotate, volume +/-, screenshot download, sidebar collapse, and touchFallback banner", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    );
+
+    const xhrCalls: string[] = [];
+    class FakeFilePushXHR {
+      withCredentials = false;
+      status = 200;
+      statusText = "OK";
+      responseText =
+        '{"ok":true,"fileName":"test-data.json","remotePath":"/sdcard/Download/test-data.json","sizeBytes":128}';
+      upload: { onprogress: ((ev: ProgressEvent) => void) | null } = {
+        onprogress: null,
+      };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open(method: string, url: string): void {
+        xhrCalls.push(`${method} ${url}`);
+        if (url.endsWith("/apps/install")) {
+          this.responseText = '{"ok":true,"fileName":"demo.apk"}';
+        }
+      }
+      setRequestHeader(): void {}
+      send(): void {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 80,
+          total: 100,
+        } as ProgressEvent);
+        this.onload?.();
+      }
+    }
+    globalThis.XMLHttpRequest =
+      FakeFilePushXHR as unknown as typeof XMLHttpRequest;
+
+    // Stub canvas.toBlob so decoder.capturePngBlob() produces a non-null PNG Blob
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
+      cb(new Blob(["png-data"], { type: "image/png" }));
+    });
+    let downloadedFileName = "";
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:v020-shot"),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+      writable: true,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloadedFileName = this.download;
+      }
+    );
+
+    const sessionResp = {
+      sessionId: "ses_v020_studio",
+      leaseId: "lease_v020",
+      device: { ...mate60HarmonyDual, state: "BUSY" as const },
+      quality: { maxSize: 720, bitRate: 3_000_000, maxFps: 60 },
+      qualityPreset: "hd" as const,
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <RemoteStudioPage
+          activeSession={sessionResp}
+          currentUser={adminUser}
+          onExit={() => {}}
+        />
+      );
+    });
+    await flushUi();
+
+    const streamWs = FakeV020WebSocket.instances[0]!;
+    await act(async () => {
+      streamWs.emitOpen();
+      const jpegFrame = encodeJpegFrame(
+        1000,
+        new Uint8Array([0xff, 0xd8, 0x01, 0xff, 0xd9])
+      );
+      const ab = jpegFrame.buffer.slice(
+        jpegFrame.byteOffset,
+        jpegFrame.byteOffset + jpegFrame.byteLength
+      );
+      streamWs.onmessage?.({ data: ab } as MessageEvent);
+    });
+    await flushUi();
+
+    // 1. Verify touchFallback amber compatibility banner is shown and dismissible
+    const fallbackBanner = container.querySelector(
+      '[data-testid="touch-fallback-banner"]'
+    );
+    expect(fallbackBanner?.textContent).toContain(
+      "已自动启用 ADB Shell 触控兼容通道"
+    );
+    const closeBannerBtn = container.querySelector(
+      'button[aria-label="关闭触控兼容提示"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      closeBannerBtn.click();
+    });
+    expect(
+      container.querySelector('[data-testid="touch-fallback-banner"]')
+    ).toBeNull();
+
+    // 2. Drag-and-drop arbitrary file onto phone stage -> shows overlay, calls POST /files, shows remotePath
+    const stageEl = container.querySelector(
+      '[data-testid="remote-phone-stage"]'
+    ) as HTMLDivElement;
+    await act(async () => {
+      stageEl.dispatchEvent(
+        new Event("dragenter", { bubbles: true, cancelable: true })
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="stage-file-drop-overlay"]')
+        ?.textContent
+    ).toContain("释放文件以安装应用 (.apk/.hap/.ipa) 或直传真机下载目录");
+
+    const dropEv = new Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    }) as Event & { dataTransfer: { files: File[] } };
+    dropEv.dataTransfer = {
+      files: [new File(["{}"], "test-data.json", { type: "application/json" })],
+    };
+    await act(async () => {
+      stageEl.dispatchEvent(dropEv);
+    });
+    await flushUi();
+
+    expect(xhrCalls).toContain(
+      `POST /api/v1/devices/${mate60HarmonyDual.serial}/files`
+    );
+    expect(
+      container.querySelector('[data-testid="studio-file-transfer-banner"]')
+        ?.textContent
+    ).toContain("/sdcard/Download/test-data.json");
+
+    // 3. Toolbar Audio toggle, Volume +/-, Rotate button & Ctrl+R shortcut, Screenshot & Sidebar toggle
+    const audioBtn = container.querySelector(
+      '[data-testid="hud-audio-toggle-btn"]'
+    ) as HTMLButtonElement;
+    expect(audioBtn.textContent).toContain("声音");
+    await act(async () => {
+      audioBtn.click();
+    });
+    expect(audioBtn.textContent).toContain("静音");
+
+    const beforeCmdCount = streamWs.sentFrames.length;
+    (
+      container.querySelector(
+        '[data-testid="hud-volume-up-btn"]'
+      ) as HTMLButtonElement
+    ).click();
+    (
+      container.querySelector(
+        '[data-testid="hud-volume-down-btn"]'
+      ) as HTMLButtonElement
+    ).click();
+    (
+      container.querySelector(
+        '[data-testid="hud-rotate-btn"]'
+      ) as HTMLButtonElement
+    ).click();
+
+    // Global Ctrl+R shortcut outside inputs triggers Rotate
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "r",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+
+    const emittedCmds = streamWs.sentFrames
+      .slice(beforeCmdCount)
+      .map((f) => decodeFrame(f).header);
+    expect(emittedCmds.map((h) => [h.type, h.flags])).toEqual([
+      [FrameType.DeviceCommand, DeviceCommandType.VolumeUp],
+      [FrameType.DeviceCommand, DeviceCommandType.VolumeDown],
+      [FrameType.DeviceCommand, DeviceCommandType.Rotate],
+      [FrameType.DeviceCommand, DeviceCommandType.Rotate],
+    ]);
+
+    // Screenshot button downloads aerotest-<serial>-<ts>.png
+    const shotBtn = container.querySelector(
+      '[data-testid="hud-screenshot-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      shotBtn.click();
+    });
+    await flushUi();
+    expect(downloadedFileName).toMatch(
+      new RegExp(`^aerotest-${mate60HarmonyDual.serial}-\\d+\\.png$`)
+    );
+
+    // Collapse & re-expand right sidebar for small 1280x720 screens
+    const toggleSidebarBtn = container.querySelector(
+      '[data-testid="hud-toggle-sidebar-btn"]'
+    ) as HTMLButtonElement;
+    expect(toggleSidebarBtn.textContent).toContain("收起侧栏");
+    expect(
+      container.querySelector('[data-testid="studio-right-panel"]')
+    ).not.toBeNull();
+    await act(async () => {
+      toggleSidebarBtn.click();
+    });
+    expect(toggleSidebarBtn.textContent).toContain("展开侧栏");
+    expect(
+      container.querySelector('[data-testid="studio-right-panel"]')
+    ).toBeNull();
+  });
+
+  it("orchestrates AutomationPage Test Suites, CI Webhook copy/regen, extractText/ifExistsTap/includeCase steps, Suite HTML matrix report, and YAML export/import", async () => {
+    const clipboardSpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: clipboardSpy },
+      configurable: true,
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:yaml-bundle"),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+      writable: true,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    useDeviceStore.setState({
+      devices: {
+        [mate70HarmonyNext.serial]: mate70HarmonyNext,
+        [pixelAndroid.serial]: pixelAndroid,
+      },
+    });
+
+    const apiLog: string[] = [];
+    const captured: {
+      casePayload: Record<string, unknown> | null;
+      projectPayload: Record<string, unknown> | null;
+    } = {
+      casePayload: null,
+      projectPayload: null,
+    };
+
+    const loginSetupCase = {
+      id: "tc_setup_login",
+      workspaceId: "default",
+      projectId: "default",
+      name: "公共前置登录",
+      description: "公共子用例",
+      platform: "harmonyos",
+      folder: "核心链路/登录",
+      priority: "P0",
+      tags: ["冒烟", "三端通用"],
+      steps: [
+        {
+          id: "s1",
+          order: 1,
+          name: "点击登录",
+          type: "tap" as const,
+          strategy: "text" as const,
+          selector: "登录",
+        },
+      ],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      apiLog.push(`${method} ${url}`);
+
+      if (url.endsWith("/api/v1/projects")) {
+        return new Response(
+          JSON.stringify({
+            projects: [
+              {
+                id: "default",
+                workspaceId: "default",
+                name: "默认项目",
+                description: "核心三端工程",
+                variables: { APP_PKG: "com.aerotest.shop" },
+                popupWatchers: [],
+                createdAt: 1000,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/v1/test-cases") && method === "GET") {
+        return new Response(
+          JSON.stringify({ testCases: [loginSetupCase] }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/test-cases/tc_setup_login/clone") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            ...loginSetupCase,
+            id: "tc_setup_login_copy",
+            name: "公共前置登录 (副本)",
+          }),
+          { status: 201 }
+        );
+      }
+      if (url.endsWith("/api/v1/test-cases") && method === "POST") {
+        captured.casePayload = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            id: "tc_order_extract",
+            workspaceId: "default",
+            projectId: "default",
+            ...captured.casePayload,
+            createdAt: 2000,
+            updatedAt: 2000,
+          }),
+          { status: 201 }
+        );
+      }
+      if (url.includes("/api/v1/elements")) {
+        return new Response(JSON.stringify({ elements: [] }), { status: 200 });
+      }
+      if (url.includes("/api/v1/test-runs")) {
+        const sampleRun = {
+          id: "run_v020_01",
+          workspaceId: "default",
+          projectId: "default",
+          caseId: "tc_order_extract",
+          caseName: "鸿蒙下单提取订单号",
+          deviceSerial: mate70HarmonyNext.serial,
+          deviceModel: "HUAWEI Mate 70 Pro",
+          status: "PASSED",
+          totalSteps: 2,
+          passedSteps: 2,
+          failedSteps: 0,
+          healedSteps: 0,
+          steps: [
+            {
+              stepId: "st_1",
+              order: 1,
+              name: "提取订单号",
+              type: "extractText",
+              status: "PASS",
+              matchedBy: "id",
+              extractedVar: "orderId",
+              extractedValue: "202612119901",
+              dismissedPopups: ["允许"],
+              durationMs: 142,
+            },
+          ],
+          startedAt: 1000,
+          finishedAt: 2200,
+        };
+        if (url.includes("/api/v1/test-runs/run_v020_01")) {
+          return new Response(JSON.stringify(sampleRun), { status: 200 });
+        }
+        return new Response(JSON.stringify({ runs: [sampleRun] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/v1/automation/suites") && method === "GET") {
+        return new Response(JSON.stringify({ suites: [] }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/automation/suites") && method === "POST") {
+        const body = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            id: "suite_smoke_01",
+            workspaceId: "default",
+            projectId: "default",
+            name: body.name,
+            description: body.description || "",
+            setupCaseId: body.setupCaseId,
+            caseIds: body.caseIds || [],
+            teardownCaseId: body.teardownCaseId,
+            webhookToken: "whk_initial_token_123",
+            createdAt: 2000,
+            updatedAt: 2000,
+          }),
+          { status: 201 }
+        );
+      }
+      if (
+        url.includes("/api/v1/automation/suites/suite_smoke_01?regenerateToken=true") &&
+        method === "PUT"
+      ) {
+        return new Response(
+          JSON.stringify({
+            id: "suite_smoke_01",
+            workspaceId: "default",
+            projectId: "default",
+            name: "三端核心交易冒烟套件",
+            description: "",
+            setupCaseId: "tc_setup_login",
+            caseIds: ["tc_setup_login"],
+            webhookToken: "whk_rotated_token_999",
+            createdAt: 2000,
+            updatedAt: 3000,
+          }),
+          { status: 200 }
+        );
+      }
+      if (
+        url.endsWith("/api/v1/automation/suites/suite_smoke_01/run") &&
+        method === "POST"
+      ) {
+        return new Response(
+          JSON.stringify({
+            id: "srun_matrix_01",
+            workspaceId: "default",
+            projectId: "default",
+            suiteId: "suite_smoke_01",
+            suiteName: "三端核心交易冒烟套件",
+            triggerSource: "manual",
+            deviceSerials: [mate70HarmonyNext.serial, pixelAndroid.serial],
+            status: "PASSED",
+            totalRuns: 2,
+            passedRuns: 2,
+            failedRuns: 0,
+            healedSteps: 1,
+            runIds: ["run_v020_01"],
+            startedAt: 1000,
+            finishedAt: 4500,
+          }),
+          { status: 201 }
+        );
+      }
+      if (url.includes("/api/v1/automation/suite-runs")) {
+        return new Response(
+          JSON.stringify({
+            suiteRuns: [
+              {
+                id: "srun_matrix_01",
+                workspaceId: "default",
+                projectId: "default",
+                suiteId: "suite_smoke_01",
+                suiteName: "三端核心交易冒烟套件",
+                triggerSource: "manual",
+                deviceSerials: [mate70HarmonyNext.serial, pixelAndroid.serial],
+                status: "PASSED",
+                totalRuns: 2,
+                passedRuns: 2,
+                failedRuns: 0,
+                healedSteps: 1,
+                runIds: ["run_v020_01"],
+                startedAt: 1000,
+                finishedAt: 4500,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (
+        url.endsWith("/api/v1/automation/projects/default") &&
+        method === "PUT"
+      ) {
+        captured.projectPayload = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            id: "default",
+            workspaceId: "default",
+            ...captured.projectPayload,
+            createdAt: 1000,
+            updatedAt: 4000,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/v1/automation/projects/default/export?format=yaml")) {
+        return new Response("version: v0.2.0\nproject:\n  name: 默认项目\n", {
+          status: 200,
+        });
+      }
+      if (
+        url.endsWith("/api/v1/automation/projects/import") &&
+        method === "POST"
+      ) {
+        return new Response(
+          JSON.stringify({
+            version: "v0.2.0",
+            exportedAt: 5000,
+            project: {
+              id: "proj_imported_01",
+              workspaceId: "default",
+              name: "Git 导入回归工程",
+              description: "",
+              createdAt: 5000,
+            },
+            elements: [],
+            cases: [loginSetupCase],
+            suites: [],
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<AutomationPage currentUser={adminUser} />);
+    });
+    await flushUi();
+
+    // 1. Clone existing case
+    const cloneBtn = container.querySelector(
+      '[data-testid="clone-case-btn-tc_setup_login"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      cloneBtn.click();
+    });
+    await flushUi();
+    expect(container.textContent).toContain("公共前置登录 (副本)");
+
+    // 2. Create a new HarmonyOS P0 case using extractText, ifExistsTap, and includeCase steps
+    (
+      container.querySelector('[data-testid="new-case-btn"]') as HTMLButtonElement
+    ).click();
+    await flushUi();
+
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="case-editor-name-input"]'
+      ) as HTMLInputElement,
+      "鸿蒙下单提取订单号"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="case-editor-platform-select"]'
+      ) as HTMLSelectElement,
+      "harmonyos"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="case-editor-priority-select"]'
+      ) as HTMLSelectElement,
+      "P0"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="case-editor-folder-input"]'
+      ) as HTMLInputElement,
+      "交易中心/收银台"
+    );
+
+    // Step 1 -> extractText
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-type-select-0"]'
+      ) as HTMLSelectElement,
+      "extractText"
+    );
+    await flushUi();
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-selector-input-0"]'
+      ) as HTMLInputElement,
+      "tv_order_no"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-saveas-input-0"]'
+      ) as HTMLInputElement,
+      "orderId"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-pattern-input-0"]'
+      ) as HTMLInputElement,
+      "(\\d+)"
+    );
+
+    // Add Step 2 -> includeCase
+    const addStepBtn = container.querySelector(
+      '[data-testid="add-case-step-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      addStepBtn.click();
+    });
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-type-select-1"]'
+      ) as HTMLSelectElement,
+      "includeCase"
+    );
+    await flushUi();
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="step-refcase-select-1"]'
+      ) as HTMLSelectElement,
+      "tc_setup_login"
+    );
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="save-case-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    expect(captured.casePayload?.platform).toBe("harmonyos");
+    expect(captured.casePayload?.priority).toBe("P0");
+    expect(captured.casePayload?.folder).toBe("交易中心/收银台");
+    const savedSteps = captured.casePayload?.steps as Array<
+      Record<string, unknown>
+    >;
+    expect(savedSteps[0]?.type).toBe("extractText");
+    expect(savedSteps[0]?.saveAs).toBe("orderId");
+    expect(savedSteps[1]?.type).toBe("includeCase");
+    expect(savedSteps[1]?.refCaseId).toBe("tc_setup_login");
+
+    // 3. Switch to Suites Tab -> Create Suite -> Copy CI Webhook -> Regenerate Token -> Execute Matrix Suite
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="automation-tab-suites"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="suite-name-input"]'
+      ) as HTMLInputElement,
+      "三端核心交易冒烟套件"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="suite-setup-select"]'
+      ) as HTMLSelectElement,
+      "tc_setup_login"
+    );
+    setNativeValue(
+      container.querySelector(
+        '[data-testid="suite-add-case-select"]'
+      ) as HTMLSelectElement,
+      "tc_setup_login"
+    );
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="suite-add-case-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="save-suite-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    expect(
+      container.querySelector('[data-testid="suite-webhook-curl"]')?.textContent
+    ).toContain(
+      "/api/v1/webhooks/suites/suite_smoke_01/trigger?token=whk_initial_token_123"
+    );
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="copy-suite-webhook-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+    expect(clipboardSpy).toHaveBeenCalledWith(
+      expect.stringContaining("whk_initial_token_123")
+    );
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="regen-suite-token-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+    expect(
+      container.querySelector('[data-testid="suite-webhook-curl"]')?.textContent
+    ).toContain("whk_rotated_token_999");
+
+    // Launch Suite across online Android + HarmonyOS devices
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="editor-run-suite-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="confirm-launch-run-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    // 4. Verify Runs Tab renders Suite Matrix HTML Report link + Step extractedVar & dismissedPopups badges
+    const htmlLink = container.querySelector(
+      '[data-testid="suite-report-html-link-srun_matrix_01"]'
+    ) as HTMLAnchorElement;
+    expect(htmlLink).not.toBeNull();
+    expect(htmlLink.getAttribute("href")).toBe(
+      "/api/v1/automation/suite-runs/srun_matrix_01/report.html"
+    );
+    expect(
+      container.querySelector('[data-testid="step-extracted-var-1"]')
+        ?.textContent
+    ).toContain("${orderId}=202612119901");
+    expect(
+      container.querySelector('[data-testid="step-dismissed-popups-1"]')
+        ?.textContent
+    ).toContain("已消弹窗: 允许");
+
+    // 5. Open Project Settings & YAML Import/Export Modal
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="open-project-settings-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="load-recommended-watchers-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="save-project-settings-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    const savedWatchers = captured.projectPayload?.popupWatchers as Array<{
+      matchText: string;
+    }>;
+    expect(savedWatchers.map((w) => w.matchText)).toEqual(
+      expect.arrayContaining(["允许", "始终允许", "跳过", "我知道了", "Allow", "Skip"])
+    );
+
+    // Export YAML -> populates textarea, then Import YAML Bundle
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="export-project-yaml-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+    expect(
+      (
+        container.querySelector(
+          '[data-testid="import-bundle-textarea"]'
+        ) as HTMLTextAreaElement
+      ).value
+    ).toContain("version: v0.2.0");
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="confirm-import-bundle-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+
+    expect(apiLog).toContain("POST /api/v1/automation/projects/import");
+    expect(container.textContent).toContain("Git 导入回归工程");
+  });
+});

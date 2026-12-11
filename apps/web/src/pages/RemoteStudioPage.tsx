@@ -2,6 +2,8 @@ import {
   AndroidKeyCode,
   type AuthUser,
   type DeviceCommandType,
+  effectiveDevicePlatform,
+  isHarmonyOSDevice,
   KeyAction,
   type QualityPresetName,
   type ScreenMeta,
@@ -11,7 +13,16 @@ import {
   TouchAction,
   type UIHierarchyResult,
 } from "@aerotest/protocol";
-import { AlertTriangle, ArrowLeft, Keyboard, Loader2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Keyboard,
+  Loader2,
+  ShieldAlert,
+  Upload,
+  X,
+} from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppsPanel } from "../components/AppsPanel";
 import { BottomDebugDock } from "../components/BottomDebugDock";
@@ -49,7 +60,10 @@ import {
   type SessionTransportMode,
 } from "../features/remote/sessionController";
 import { computeStageRect } from "../features/remote/touchMapper";
-import { createVideoDecoderEngine } from "../features/remote/videoDecoder";
+import {
+  createVideoDecoderEngine,
+  type VideoDecoderEngine,
+} from "../features/remote/videoDecoder";
 import {
   DEFAULT_STUDIO_EXTENSION_SLOTS,
   type StudioTabDescriptor,
@@ -60,6 +74,8 @@ import {
   deleteSyncGroup,
   dispatchSyncAction,
   fetchUIHierarchy,
+  installDeviceApp,
+  pushDeviceFile,
   releaseSession,
 } from "../lib/api";
 import { useDeviceStore } from "../stores/deviceStore";
@@ -95,12 +111,17 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     (s) => s.devices[activeSession.device.serial]
   );
   const device = liveDeviceFromStore ?? activeSession.device;
+  const effectivePlatform = effectiveDevicePlatform(device);
+  const isHarmonyDevice = isHarmonyOSDevice(device);
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const touchSurfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
+  const toolbarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const decoderRef = useRef<VideoDecoderEngine | null>(null);
+  const dragDepthRef = useRef(0);
 
   const controllerRef = useRef<RemoteSessionController | null>(null);
   const mountedSessionIdRef = useRef<string | null>(null);
@@ -143,6 +164,18 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const [activeSyncGroup, setActiveSyncGroup] = useState<SyncGroup | null>(null);
   const [syncLogs, setSyncLogs] = useState<SyncActionLogEntry[]>([]);
 
+  // v0.2.0: Audio mute state, stage drag-and-drop file transfer & touchFallback compatibility banner
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [touchFallbackDismissed, setTouchFallbackDismissed] = useState(false);
+  const [stageDragActive, setStageDragActive] = useState(false);
+  const [fileTransferState, setFileTransferState] = useState<{
+    status: "uploading" | "done" | "error";
+    kind: "app" | "file";
+    fileName: string;
+    progress: number;
+    message: string;
+  } | null>(null);
+
   const uiHierarchyRef = useRef<UIHierarchyResult | null>(null);
   uiHierarchyRef.current = uiHierarchy;
   const recorderModeRef = useRef<RecorderMode>("idle");
@@ -157,7 +190,9 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     kbps: 0,
     rttMs: null,
     engineName:
-      device.platform === "ios" ? "MJPEG Canvas" : "WebCodecs GPU",
+      effectivePlatform === "ios" || effectivePlatform === "harmonyos"
+        ? "MJPEG Canvas"
+        : "WebCodecs GPU",
     qualityPreset: activeSession.qualityPreset || "hd",
     codedWidth: 0,
     codedHeight: 0,
@@ -166,12 +201,14 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     rotation: 0,
   });
 
-  // Reset UI inspector snapshot when switching to a different device serial
+  // Reset UI inspector snapshot & banners when switching to a different device serial
   useEffect(() => {
     setUiHierarchy(null);
     setUiError(null);
     setHoveredNodeId(null);
     setSelectedNodeId(null);
+    setTouchFallbackDismissed(false);
+    setFileTransferState(null);
   }, [device.serial]);
 
   const refreshHierarchySilently = useCallback(async () => {
@@ -270,16 +307,19 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
     let ctrl: RemoteSessionController | null = null;
 
+    const currentPlatform = effectiveDevicePlatform(currentDevice);
     const decoder = createVideoDecoderEngine({
       canvas: canvasEl,
       video: videoEl,
-      preferJpeg: currentDevice.platform === "ios",
+      preferJpeg:
+        currentPlatform === "ios" || currentPlatform === "harmonyos",
       onFrameRendered: () => {
         if (controllerRef.current === ctrl) {
           setHasFirstFrame(true);
         }
       },
     });
+    decoderRef.current = decoder;
 
     setHudStats((prev) => ({
       ...prev,
@@ -295,6 +335,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       decoder,
       touchElement: touchEl,
       webrtcVideoElement: webrtcVideoRef.current,
+      maxReconnectAttempts: 3,
       onStateChange: (st, reason) => {
         if (controllerRef.current !== ctrl) {
           return;
@@ -558,6 +599,9 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
     return () => {
       detachObserver();
+      if (decoderRef.current === decoder) {
+        decoderRef.current = null;
+      }
       if (controllerRef.current === ctrl) {
         controllerRef.current = null;
         setControllerInstance(null);
@@ -598,6 +642,157 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     }
     onExit();
   }, [activeSession.sessionId, onExit]);
+
+  const handleToggleAudioMute = useCallback(() => {
+    const nextMuted = !audioMuted;
+    setAudioMuted(nextMuted);
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      ctrl.unlockAudio();
+      ctrl.setAudioMuted(nextMuted);
+    }
+  }, [audioMuted]);
+
+  const handleRotateScreen = useCallback(() => {
+    controllerRef.current?.rotateScreen();
+  }, []);
+
+  const handleToolbarScreenshot = useCallback(async () => {
+    let blob = (await decoderRef.current?.capturePngBlob()) ?? null;
+    if (!blob && controllerRef.current) {
+      blob = await controllerRef.current.downloadScreenshot(device.serial);
+      return;
+    }
+    if (!blob) {
+      return;
+    }
+    if (
+      typeof document !== "undefined" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      const safeSerial = device.serial.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const filename = `aerotest-${safeSerial}-${Date.now()}.png`;
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = objUrl;
+        anchor.download = filename;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } finally {
+        if (typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+    }
+  }, [device.serial]);
+
+  const handleStudioFileTransfer = useCallback(
+    async (file: File | null | undefined) => {
+      if (!file || device.state === "OFFLINE") {
+        return;
+      }
+      const lower = file.name.toLowerCase();
+      const isAppPkg = [".apk", ".hap", ".hsp", ".ipa"].some((ext) =>
+        lower.endsWith(ext)
+      );
+
+      setFileTransferState({
+        status: "uploading",
+        kind: isAppPkg ? "app" : "file",
+        fileName: file.name,
+        progress: 0,
+        message: isAppPkg
+          ? `正在上传并安装应用包 ${file.name}...`
+          : `正在直传文件 ${file.name} 至真机下载目录...`,
+      });
+
+      try {
+        if (isAppPkg) {
+          await installDeviceApp(device.serial, file, (pct) => {
+            setFileTransferState((prev) =>
+              prev ? { ...prev, progress: pct } : null
+            );
+          });
+          setFileTransferState({
+            status: "done",
+            kind: "app",
+            fileName: file.name,
+            progress: 100,
+            message: `应用包安装完成：${file.name}`,
+          });
+        } else {
+          const res = await pushDeviceFile(
+            device.serial,
+            file,
+            undefined,
+            (pct) => {
+              setFileTransferState((prev) =>
+                prev ? { ...prev, progress: pct } : null
+              );
+            }
+          );
+          const remoteTarget =
+            res.remotePath ||
+            (effectivePlatform === "harmonyos"
+              ? `/data/local/tmp/Download/${res.fileName || file.name}`
+              : `/sdcard/Download/${res.fileName || file.name}`);
+          setFileTransferState({
+            status: "done",
+            kind: "file",
+            fileName: file.name,
+            progress: 100,
+            message: `已直传真机：${remoteTarget}`,
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "文件传输失败";
+        setFileTransferState({
+          status: "error",
+          kind: isAppPkg ? "app" : "file",
+          fileName: file.name,
+          progress: 0,
+          message: `${isAppPkg ? "安装失败" : "传输失败"}：${msg}`,
+        });
+      } finally {
+        if (toolbarFileInputRef.current) {
+          toolbarFileInputRef.current.value = "";
+        }
+      }
+    },
+    [device.serial, device.state, effectivePlatform]
+  );
+
+  // Global Ctrl/Cmd + R shortcut for screen rotation when focus is not inside an editable input/textarea
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "r"
+      ) {
+        const target = (e.target ??
+          document.activeElement) as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() ?? "";
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        controllerRef.current?.rotateScreen();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   const handleStartRecording = useCallback(() => {
     setRecorderMode("recording");
@@ -736,7 +931,11 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
           ...slot,
           disabled: false,
           render: () => (
-            <AppsPanel serial={device.serial} disabled={isDeviceUnplugged} />
+            <AppsPanel
+              serial={device.serial}
+              platform={effectivePlatform}
+              disabled={isDeviceUnplugged}
+            />
           ),
         };
       }
@@ -752,7 +951,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
               pickMode={inspectorPickMode}
               hoveredNodeId={hoveredNodeId}
               selectedNodeId={selectedNodeId}
-              platform={device.platform || "android"}
+              platform={effectivePlatform}
               onCapture={() => void handleCaptureUIHierarchy()}
               onTogglePickMode={setInspectorPickMode}
               onHoverNode={setHoveredNodeId}
@@ -768,7 +967,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
           render: () => (
             <WebViewPanel
               serial={device.serial}
-              platform={device.platform || "android"}
+              platform={effectivePlatform}
               disabled={isDeviceUnplugged}
             />
           ),
@@ -784,7 +983,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
             <RecorderDrawer
               mode={recorderMode}
               steps={recordedSteps}
-              platform={device.platform || "android"}
+              platform={effectivePlatform}
               defaultCaseName={`${formatDeviceDisplayName(device)} 回归测试`}
               onStart={handleStartRecording}
               onPause={() => setRecorderMode("paused")}
@@ -837,6 +1036,18 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] w-full flex-col overflow-hidden bg-canvas">
+      <input
+        ref={toolbarFileInputRef}
+        type="file"
+        data-testid="studio-file-input"
+        aria-label="上传安装包或直传文件至真机"
+        className="hidden"
+        onChange={(e) => {
+          const selected = e.target.files?.[0];
+          void handleStudioFileTransfer(selected);
+        }}
+      />
+
       {/* Top HUD Telemetry & Quality Bar */}
       <HudCapsule
         stats={hudStats}
@@ -849,13 +1060,28 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         activeSyncFollowersCount={
           activeSyncGroup ? activeSyncGroup.followerSerials.length : 0
         }
+        audioMuted={audioMuted}
+        audioActive={hudStats.audioActive}
+        harmonyBadgeLabel={
+          effectivePlatform === "harmonyos"
+            ? "HarmonyOS NEXT"
+            : isHarmonyDevice
+              ? "HarmonyOS"
+              : null
+        }
+        onToggleAudioMute={handleToggleAudioMute}
+        onTriggerFileUpload={() => toolbarFileInputRef.current?.click()}
+        onRotateScreen={handleRotateScreen}
+        onVolumeUp={() => controllerRef.current?.volumeUp()}
+        onVolumeDown={() => controllerRef.current?.volumeDown()}
+        onScreenshot={() => void handleToolbarScreenshot()}
         onQuickRecordAction={handleQuickRecordToggle}
         onOpenSyncPanel={() => {
           setPanelOpen(true);
           setActiveRightTab("sync");
         }}
         onSwitchTransportMode={
-          device.platform === "ios"
+          effectivePlatform === "ios" || effectivePlatform === "harmonyos"
             ? undefined
             : (mode) => void handleSwitchTransportMode(mode)
         }
@@ -865,6 +1091,30 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onExit={handleExplicitExit}
       />
+
+      {/* Automatic ADB Shell Touch Compatibility Banner */}
+      {device.touchFallback && !touchFallbackDismissed && (
+        <div
+          role="status"
+          data-testid="touch-fallback-banner"
+          className="flex items-center justify-between gap-3 border-b border-amber-500/35 bg-amber-500/12 px-5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              已自动启用 ADB Shell 触控兼容通道（检测到系统限制模拟点击或低版本兼容模式）
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭触控兼容提示"
+            onClick={() => setTouchFallbackDismissed(true)}
+            className="rounded p-0.5 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Mid-Session Device Unplug / Stream Disconnect Toast Banner */}
       {isStreamInterrupted && (
@@ -894,11 +1144,107 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       {/* Main Split Workbench: Left (Center Phone Stage + Hardware Dock + BottomDebugDock) | Right Panel */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Center Responsive Screen Stage */}
+          {/* Center Responsive Screen Stage (with Drag-and-Drop File & Package Transfer) */}
           <div
             ref={stageContainerRef}
+            data-testid="remote-phone-stage"
+            onDragEnter={(e) => {
+              e.preventDefault();
+              if (isDeviceUnplugged) {
+                return;
+              }
+              dragDepthRef.current += 1;
+              setStageDragActive(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDeviceUnplugged && !stageDragActive) {
+                setStageDragActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+              if (dragDepthRef.current === 0) {
+                setStageDragActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              dragDepthRef.current = 0;
+              setStageDragActive(false);
+              const dropped = e.dataTransfer?.files?.[0];
+              void handleStudioFileTransfer(dropped);
+            }}
             className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
           >
+            {/* Floating File Transfer / Package Install Progress Banner */}
+            {fileTransferState && (
+              <div
+                role="status"
+                data-testid="studio-file-transfer-banner"
+                className={`absolute left-1/2 top-3 z-30 flex w-full max-w-md -translate-x-1/2 flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md ${
+                  fileTransferState.status === "error"
+                    ? "border-rose-500/45 bg-surface/95 text-rose-700 dark:text-rose-300"
+                    : fileTransferState.status === "done"
+                      ? "border-emerald-500/45 bg-surface/95 text-emerald-700 dark:text-emerald-300"
+                      : "border-cyan-500/45 bg-surface/95 text-[var(--text-primary)]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 font-medium">
+                    {fileTransferState.status === "uploading" ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-500" />
+                    ) : fileTransferState.status === "done" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                    )}
+                    <span className="truncate">{fileTransferState.message}</span>
+                  </div>
+                  {fileTransferState.status === "uploading" ? (
+                    <span className="shrink-0 font-mono text-[11px] font-semibold text-cyan-600 dark:text-cyan-300 tabular-nums">
+                      {fileTransferState.progress}%
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label="关闭文件传输提示"
+                      onClick={() => setFileTransferState(null)}
+                      className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                {fileTransferState.status === "uploading" && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-cyan-500 transition-all duration-150"
+                      style={{ width: `${fileTransferState.progress}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Glassmorphic Drag-and-Drop Overlay */}
+            {stageDragActive && (
+              <div
+                data-testid="stage-file-drop-overlay"
+                className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-cyan-400/80 bg-slate-950/75 p-6 text-center text-slate-100 backdrop-blur-md"
+              >
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/40">
+                  <Upload className="h-6 w-6" />
+                </div>
+                <div className="text-sm font-semibold">
+                  释放文件以安装应用 (.apk/.hap/.ipa) 或直传真机下载目录
+                </div>
+                <div className="text-xs text-slate-300">
+                  安装包自动调用系统安装器，其他任意文件自动直传真机 Download 目录
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-3.5">
               {/* Tactile Rounded Phone Bezel */}
               <div
@@ -974,9 +1320,11 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/85 text-slate-200">
                         <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
                         <span className="text-xs font-medium">
-                          {device.platform === "ios"
+                          {effectivePlatform === "ios"
                             ? "正在同步首帧 iOS WDA 画面..."
-                            : "正在同步首帧 H.264 画面..."}
+                            : effectivePlatform === "harmonyos"
+                              ? "正在同步首帧 HarmonyOS HDC 画面..."
+                              : "正在同步首帧 H.264 画面..."}
                         </span>
                       </div>
                     )}
@@ -1033,9 +1381,11 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
             </div>
           </div>
 
-          {/* Bottom Collapsible Live Logcat + Interactive ADB Shell Dock */}
+          {/* Bottom Collapsible Live Logcat / Hilog + Interactive ADB / HDC Shell Dock */}
           <BottomDebugDock
             serial={device.serial}
+            platform={effectivePlatform}
+            isHarmony={effectivePlatform === "harmonyos"}
             disabled={isDeviceUnplugged}
           />
         </div>

@@ -10,6 +10,7 @@ import {
   type SidecarLogEntry,
   SidecarProcessManager,
   type SidecarStatus,
+  collectToolchainSearchDirs,
   isTrustedRendererUrl,
   resolveClusterTargetWebUrl,
 } from "./processManager";
@@ -166,10 +167,19 @@ describe("SidecarProcessManager", () => {
     });
     activeManagers.push(mgr);
 
+    const readyPromise = new Promise<void>((resolve) => {
+      mgr.on("log", (entry) => {
+        if (entry.stream === "stdout" && entry.text === "stubborn_ready") {
+          resolve();
+        }
+      });
+    });
+
     const started = await mgr.start();
     const stubbornPid = started.pid!;
     expect(stubbornPid).toBeGreaterThan(0);
     expect(isProcessAlive(stubbornPid)).toBe(true);
+    await readyPromise;
 
     const t0 = Date.now();
     const stopped = await mgr.stop();
@@ -389,4 +399,163 @@ sleep 10
       expect(diskLog).not.toContain("--token");
     }
   );
+
+  it("collectToolchainSearchDirs augments Android adb and HarmonyOS hdc paths on both win32 and darwin/linux", () => {
+    // 1. Deterministic win32 toolchain discovery (AppData Huawei Sdk + Program Files DevEco Studio OpenHarmony/HMS)
+    const winExistingDirs = new Set(
+      [
+        "C:\\Users\\QA\\AppData\\Local\\Huawei\\Sdk",
+        "C:\\Users\\QA\\AppData\\Local\\Huawei\\Sdk\\12\\toolchains",
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk",
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\toolchains",
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\hms\\toolchains",
+      ].map((d) => d.toLowerCase())
+    );
+    const winEntries: Record<string, string[]> = {
+      "c:\\users\\qa\\appdata\\local\\huawei\\sdk": ["12", "uninstalled"],
+      "c:\\program files\\huawei\\deveco studio\\sdk": ["default"],
+    };
+
+    const winDirs = collectToolchainSearchDirs(
+      "win32",
+      "C:\\Users\\QA",
+      {
+        LOCALAPPDATA: "C:\\Users\\QA\\AppData\\Local",
+        ProgramFiles: "C:\\Program Files",
+      },
+      {
+        isDirectory: (p) => winExistingDirs.has(p.toLowerCase()),
+        readdirSync: (p) => winEntries[p.toLowerCase()] ?? [],
+      }
+    );
+
+    expect(winDirs).toEqual([
+      "C:\\Users\\QA\\AppData\\Local\\Android\\Sdk\\platform-tools",
+      "C:\\Users\\QA\\AppData\\Local\\Huawei\\Sdk\\12\\toolchains",
+      "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\toolchains",
+      "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\hms\\toolchains",
+    ]);
+
+    // 2. Real filesystem darwin/linux discovery using temp directories for DevEco Studio & ~/Library/Huawei/Sdk
+    const fakeRoot = makeTempDir("aerotest-toolchains-");
+    const fakeHome = path.join(fakeRoot, "home");
+    const fakeDevEcoSdk = path.join(fakeRoot, "DevEco-Studio.app/Contents/sdk");
+
+    const ohToolchains = path.join(
+      fakeDevEcoSdk,
+      "HarmonyOS-NEXT-DB1/openharmony/toolchains"
+    );
+    const hmsToolchains = path.join(
+      fakeDevEcoSdk,
+      "HarmonyOS-NEXT-DB1/hms/toolchains"
+    );
+    const userLibToolchains = path.join(
+      fakeHome,
+      "Library/Huawei/Sdk/openharmony-12/toolchains"
+    );
+    const userLinuxToolchains = path.join(
+      fakeHome,
+      "Huawei/Sdk/12/toolchains"
+    );
+
+    fs.mkdirSync(ohToolchains, { recursive: true });
+    fs.mkdirSync(hmsToolchains, { recursive: true });
+    fs.mkdirSync(userLibToolchains, { recursive: true });
+    fs.mkdirSync(userLinuxToolchains, { recursive: true });
+
+    const posixDirs = collectToolchainSearchDirs("darwin", fakeHome, {
+      AEROTEST_DEVECO_SDK_ROOT: fakeDevEcoSdk,
+    });
+
+    expect(posixDirs).toContain("/opt/homebrew/bin");
+    expect(posixDirs).toContain("/usr/local/bin");
+    expect(posixDirs).toContain(
+      path.posix.join(fakeHome, "Library/Android/sdk/platform-tools")
+    );
+    expect(posixDirs).toContain(
+      path.posix.join(fakeHome, "Android/Sdk/platform-tools")
+    );
+    expect(posixDirs).toContain(ohToolchains);
+    expect(posixDirs).toContain(hmsToolchains);
+    expect(posixDirs).toContain(userLibToolchains);
+    expect(posixDirs).toContain(userLinuxToolchains);
+  });
+
+  it("auto-restarts crashed sidecar with exponential backoff when autoRestartOnCrash is true and cancels pending timer on stop()", async () => {
+    const userDataDir = makeTempDir("aerotest-watchdog-");
+    let spawnCount = 0;
+
+    const mgr = new SidecarProcessManager({
+      binDir: REPO_BIN_DIR,
+      userDataDir,
+      autoRestartOnCrash: true,
+      crashBackoffBaseMs: 60,
+      maxCrashRestarts: 3,
+      crashWindowMs: 60_000,
+      clusterSettleMs: 30,
+      customCommandResolver: () => {
+        spawnCount += 1;
+        const currentAttempt = spawnCount;
+        // Spawn 1 crashes after 70ms (after startup settles); Spawn 2 stays alive until killed by test; Spawn 3 stays alive.
+        const script =
+          currentAttempt === 1
+            ? "setTimeout(() => process.exit(137), 70);"
+            : "setInterval(() => {}, 1000);";
+        return {
+          command: process.execPath,
+          args: ["-e", script],
+          skipHealthCheck: true,
+        };
+      },
+    });
+    activeManagers.push(mgr);
+
+    const recoveredToSecondSpawn = new Promise<SidecarStatus>((resolve) => {
+      mgr.on("status", (st: SidecarStatus) => {
+        if (st.state === "running" && spawnCount === 2) {
+          resolve(st);
+        }
+      });
+    });
+
+    const initial = await mgr.start();
+    expect(initial.state).toBe("running");
+    expect(spawnCount).toBe(1);
+
+    const recovered = await recoveredToSecondSpawn;
+    expect(recovered.state).toBe("running");
+    expect(recovered.pid).not.toBe(initial.pid);
+
+    const logsAfterFirstRecovery = mgr
+      .getLogs()
+      .map((l) => l.text)
+      .join("\n");
+    expect(logsAfterFirstRecovery).toContain(
+      "Watchdog scheduling sidecar auto-restart attempt 1/3 in 60ms"
+    );
+
+    // Kill second process externally, then immediately call stop() while 120ms backoff timer is pending
+    const timerScheduled = new Promise<void>((resolve) => {
+      mgr.on("log", (entry) => {
+        if (
+          entry.text.includes(
+            "Watchdog scheduling sidecar auto-restart attempt 2/3 in 120ms"
+          )
+        ) {
+          resolve();
+        }
+      });
+    });
+
+    process.kill(recovered.pid!, "SIGKILL");
+    await timerScheduled;
+
+    const afterStop = await mgr.stop();
+    expect(afterStop.state).toBe("stopped");
+
+    // Wait longer than 120ms backoff to confirm stop() cancelled the pending restart!
+    await new Promise((r) => setTimeout(r, 200));
+    expect(spawnCount).toBe(2);
+    expect(mgr.getStatus().state).toBe("stopped");
+  });
 });

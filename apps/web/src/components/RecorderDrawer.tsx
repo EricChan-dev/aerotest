@@ -187,7 +187,9 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
     t === "inputText" ||
     t === "clearText" ||
     t === "assertExists" ||
-    t === "assertTextContains";
+    t === "assertTextContains" ||
+    t === "extractText" ||
+    t === "ifExistsTap";
 
   const needsText = (t: StepType) =>
     t === "inputText" || t === "assertTextContains";
@@ -575,6 +577,44 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
                   }
                   aria-label={`步骤 ${idx + 1} 文本参数`}
                   className="h-7 w-full rounded-lg border border-subtle bg-surface px-2 text-[11px] text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
+                />
+              )}
+
+              {step.type === "extractText" && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={step.saveAs || ""}
+                    onChange={(e) =>
+                      updateStep(idx, { saveAs: e.target.value })
+                    }
+                    placeholder="保存变量名 (如 orderId)"
+                    aria-label={`步骤 ${idx + 1} 保存变量名`}
+                    className="h-7 rounded-lg border border-subtle bg-surface px-2 font-mono text-[11px] text-[var(--text-primary)]"
+                  />
+                  <input
+                    type="text"
+                    value={step.extractPattern || ""}
+                    onChange={(e) =>
+                      updateStep(idx, { extractPattern: e.target.value })
+                    }
+                    placeholder="可选正则，如 (\d+)"
+                    aria-label={`步骤 ${idx + 1} 正则提取`}
+                    className="h-7 rounded-lg border border-subtle bg-surface px-2 font-mono text-[11px] text-[var(--text-primary)]"
+                  />
+                </div>
+              )}
+
+              {step.type === "includeCase" && (
+                <input
+                  type="text"
+                  value={step.refCaseId || ""}
+                  onChange={(e) =>
+                    updateStep(idx, { refCaseId: e.target.value })
+                  }
+                  placeholder="输入引用的公共子用例 ID (如 tc_login_01)"
+                  aria-label={`步骤 ${idx + 1} 引用子用例 ID`}
+                  className="h-7 w-full rounded-lg border border-subtle bg-surface px-2 font-mono text-[11px] text-[var(--text-primary)]"
                 />
               )}
 

@@ -1,8 +1,10 @@
-import type {
-  DevicePlatform,
-  DeviceSnapshot,
-  DeviceState,
-  HubEvent,
+import {
+  type DevicePlatform,
+  type DeviceSnapshot,
+  type DeviceState,
+  effectiveDevicePlatform,
+  type HubEvent,
+  isHarmonyOSDevice,
 } from "@aerotest/protocol";
 import { create } from "zustand";
 import * as api from "../lib/api";
@@ -11,7 +13,7 @@ export type DeviceStateFilter = "ALL" | DeviceState;
 export type DevicePlatformFilter = "ALL" | DevicePlatform;
 
 export function getEffectivePlatform(dev: DeviceSnapshot): DevicePlatform {
-  return dev.platform === "ios" ? "ios" : "android";
+  return effectiveDevicePlatform(dev);
 }
 
 const MIN_BACKOFF_MS = 500;
@@ -54,8 +56,19 @@ export function selectOrderedDevices(
       return false;
     }
     const plat = getEffectivePlatform(dev);
-    if (platformFilter !== "ALL" && plat !== platformFilter) {
-      return false;
+    const isHarmony = isHarmonyOSDevice(dev);
+    if (platformFilter !== "ALL") {
+      if (platformFilter === "harmonyos") {
+        if (!isHarmony) {
+          return false;
+        }
+      } else if (platformFilter === "android") {
+        if (plat !== "android" || isHarmony) {
+          return false;
+        }
+      } else if (plat !== platformFilter) {
+        return false;
+      }
     }
     if (!q) {
       return true;
@@ -66,6 +79,8 @@ export function selectOrderedDevices(
       dev.model,
       dev.serial,
       plat,
+      isHarmony ? "harmonyos 鸿蒙" : "",
+      dev.osVersion ?? "",
       dev.androidVersion,
       dev.agentId,
       dev.lease?.ownerName ?? "",
