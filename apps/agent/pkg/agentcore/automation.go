@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/harmony"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 )
 
@@ -62,10 +64,79 @@ func (r *Runtime) executeAutomationAction(ctx context.Context, pl protocol.Autom
 		return protocol.AutomationActionResult{}, err
 	}
 
-	if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+	switch devSnap.EffectivePlatform() {
+	case protocol.PlatformIOS:
 		return r.executeIOSAutomationAction(ctx, devSnap, pl)
+	case protocol.PlatformHarmonyOS:
+		return r.executeHarmonyAutomationAction(ctx, devSnap, pl)
+	default:
+		return r.executeAndroidAutomationAction(ctx, devSnap, pl)
 	}
-	return r.executeAndroidAutomationAction(ctx, devSnap, pl)
+}
+
+func (r *Runtime) executeHarmonyAutomationAction(
+	ctx context.Context,
+	dev protocol.DeviceSnapshot,
+	pl protocol.AutomationActionPayload,
+) (protocol.AutomationActionResult, error) {
+	switch strings.TrimSpace(pl.Action) {
+	case protocol.AutomationActionTap:
+		cmd := fmt.Sprintf("uitest uiInput click %d %d", pl.X, pl.Y)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, cmd)
+
+	case protocol.AutomationActionDoubleTap:
+		cmd := fmt.Sprintf("uitest uiInput doubleClick %d %d", pl.X, pl.Y)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, cmd)
+
+	case protocol.AutomationActionLongPress:
+		cmd := fmt.Sprintf("uitest uiInput longClick %d %d", pl.X, pl.Y)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, cmd)
+
+	case protocol.AutomationActionSwipe:
+		dur := pl.DurationMs
+		if dur <= 0 {
+			dur = 300
+		}
+		dist := math.Hypot(float64(pl.EndX-pl.X), float64(pl.EndY-pl.Y))
+		speed := int(math.Round(dist * 1000.0 / float64(dur)))
+		if speed < 200 {
+			speed = 1200
+		} else if speed > 15000 {
+			speed = 15000
+		}
+		cmd := fmt.Sprintf("uitest uiInput swipe %d %d %d %d %d", pl.X, pl.Y, pl.EndX, pl.EndY, speed)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, cmd)
+
+	case protocol.AutomationActionInputText:
+		if pl.Text == "" {
+			return protocol.AutomationActionResult{}, nil
+		}
+		cmd := harmony.BuildSafeInputTextCmd(pl.X, pl.Y, pl.Text)
+		if cmd == "" {
+			return protocol.AutomationActionResult{}, nil
+		}
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, cmd)
+
+	case protocol.AutomationActionClearText:
+		// HarmonyOS KEYCODE_MOVE_END (2073) + KEYCODE_DEL (2055)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, "uitest uiInput keyEvent 2073 && uitest uiInput keyEvent 2055")
+
+	case protocol.AutomationActionKeyEvent:
+		mapped := harmony.MapAndroidKeyToHarmony(pl.KeyCode)
+		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, "uitest uiInput keyEvent "+mapped)
+
+	case protocol.AutomationActionScreenshot:
+		jpegBytes, err := r.harmony.CaptureScreenJPEG(ctx, dev.Serial, "auto_"+sanitizeIdentifier(dev.Serial))
+		if err != nil {
+			return protocol.AutomationActionResult{}, err
+		}
+		return protocol.AutomationActionResult{
+			ScreenshotBase64: base64.StdEncoding.EncodeToString(jpegBytes),
+		}, nil
+
+	default:
+		return protocol.AutomationActionResult{}, fmt.Errorf("unsupported automation action %q", pl.Action)
+	}
 }
 
 func (r *Runtime) executeAndroidAutomationAction(
@@ -236,8 +307,8 @@ func (r *Runtime) readAndroidScreencap(ctx context.Context, serial string) ([]by
 	if len(raw) > maxAutomationScreenshotByte {
 		return nil, fmt.Errorf("adb screencap -p on %s exceeded %d bytes", serial, maxAutomationScreenshotByte)
 	}
-	// Normalize legacy PTY CRLF translation if detected in PNG magic header (\x89PNG\r\r\n\x1a\n -> \x89PNG\r\n\x1a\n).
-	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\r', '\n', 0x1a, '\n'}) {
+	// Normalize legacy PTY ONLCR translation if detected in PNG magic header (\x89PNG\r\r\n... -> \x89PNG\r\n\x1a\n).
+	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\r', '\n'}) {
 		raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	}
 	if len(raw) == 0 {
@@ -247,7 +318,7 @@ func (r *Runtime) readAndroidScreencap(ctx context.Context, serial string) ([]by
 }
 
 // buildAndroidInputTextShellCmd builds a shell-injection-safe command for typing text on Android.
-// Printable ASCII uses `input text '<escaped>'` (spaces -> %s, single quotes -> '\'');
+// Printable ASCII uses `input text '<escaped>'` (spaces -> %s, single quotes -> '\”);
 // Unicode / non-ASCII uses clipboard + KEYCODE_PASTE (279) with ADBKeyboard broadcast fallback.
 func buildAndroidInputTextShellCmd(text string) string {
 	allPrintableASCII := true

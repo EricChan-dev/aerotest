@@ -14,6 +14,7 @@ const (
 	CtrlAppStop      ControlType = "device.apps.stop"
 	CtrlAppUninstall ControlType = "device.apps.uninstall"
 	CtrlAppInstall   ControlType = "device.apps.install"
+	CtrlFilePush     ControlType = "device.file.push"
 	CtrlUIDump       ControlType = "device.ui.dump"
 	CtrlLogcatClear  ControlType = "device.logcat.clear"
 	CtrlLogcatStart  ControlType = "device.logcat.start"
@@ -25,6 +26,7 @@ const (
 	UIDumpSourceUIAutomator     = "uiautomator"
 	UIDumpSourceDumpsysActivity = "dumpsys_activity"
 	UIDumpSourceWDA             = "wda"
+	UIDumpSourceHarmonyUITest   = "harmony_uitest"
 )
 
 var (
@@ -167,6 +169,20 @@ type AppInstallPayload struct {
 	FileName   string `json:"fileName,omitempty"`
 	LocalPath  string `json:"localPath,omitempty"`
 	TransferID string `json:"transferId,omitempty"`
+}
+
+type FilePushPayload struct {
+	Serial     string `json:"serial"`
+	FileName   string `json:"fileName"`
+	TargetDir  string `json:"targetDir,omitempty"`
+	LocalPath  string `json:"localPath,omitempty"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+	TransferID string `json:"transferId,omitempty"`
+}
+
+type FilePushResult struct {
+	RemotePath string `json:"remotePath"`
+	SizeBytes  int64  `json:"sizeBytes"`
 }
 
 type UIDumpPayload struct {

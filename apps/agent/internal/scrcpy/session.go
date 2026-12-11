@@ -7,7 +7,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/jpeg"
+	"image/png"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strings"
@@ -23,7 +26,10 @@ const (
 	RemoteServerJarPath       = "/data/local/tmp/aerotest-scrcpy-server.jar"
 	scrcpyCodecIDH264         = 0x68323634 // 'h264'
 	maxScrcpyVideoPacketBytes = 16 * 1024 * 1024
+	maxLegacyScreencapBytes   = 32 * 1024 * 1024
 	maxShellLogBytes          = 8 * 1024
+	legacyScreencapDesc       = "level4-legacy-screencap"
+	legacyJPEGQuality         = 75
 
 	defaultHandshakeTimeout    = 3 * time.Second
 	defaultDialRetryInterval   = 40 * time.Millisecond
@@ -87,13 +93,15 @@ type rawVideoPacket struct {
 }
 
 type cappedLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu               sync.Mutex
+	buf              bytes.Buffer
+	tail             string
+	onSecurityDenied func()
+	deniedFired      atomic.Bool
 }
 
 func (b *cappedLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	rem := maxShellLogBytes - b.buf.Len()
 	if rem > 0 {
 		if len(p) <= rem {
@@ -101,6 +109,25 @@ func (b *cappedLogBuffer) Write(p []byte) (int, error) {
 		} else {
 			_, _ = b.buf.Write(p[:rem])
 		}
+	}
+	cb := b.onSecurityDenied
+	var hitDenied bool
+	if cb != nil && !b.deniedFired.Load() {
+		window := b.tail + string(p)
+		lower := strings.ToLower(window)
+		if strings.Contains(lower, "securityexception") || strings.Contains(lower, "inject_events") {
+			hitDenied = true
+		}
+		if len(window) > 128 {
+			b.tail = window[len(window)-128:]
+		} else {
+			b.tail = window
+		}
+	}
+	b.mu.Unlock()
+
+	if hitDenied && b.deniedFired.CompareAndSwap(false, true) {
+		cb()
 	}
 	return len(p), nil
 }
@@ -118,6 +145,7 @@ type encoderProc struct {
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
 	desc        string
+	legacyMode  bool
 	localPort   int
 	codedWidth  uint16
 	codedHeight uint16
@@ -127,6 +155,7 @@ type encoderProc struct {
 	shellDone   chan struct{}
 	shellLog    *cappedLogBuffer
 	firstPacket *rawVideoPacket
+	firstJPEG   []byte
 }
 
 func (p *encoderProc) stop(adbClient ADBTransport, serial string) {
@@ -181,13 +210,24 @@ type Session struct {
 	preferredEncoder string
 	codedWidth       uint16
 	codedHeight      uint16
+	lastLegacyMeta   protocol.ScreenMeta
+	lastLegacyJPEG   []byte
 
-	qualityCh chan protocol.QualityConfig
-	clipSeq   atomic.Uint64
+	touchFallback atomic.Bool
+	shellInputCh  chan string
+	qualityCh     chan protocol.QualityConfig
+	clipSeq       atomic.Uint64
 
 	stoppedByCaller atomic.Bool
 	closeOnce       sync.Once
 	sessionWG       sync.WaitGroup
+}
+
+type shellTouchTracker struct {
+	active bool
+	downX  int
+	downY  int
+	downAt time.Time
 }
 
 // StartSession pushes scrcpy-server v2.7, runs the non-deadlocking dual-socket handshake
@@ -253,10 +293,27 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 		ctx:                 sessCtx,
 		cancel:              sessCancel,
 		currentQuality:      quality,
+		shellInputCh:        make(chan string, 64),
 		qualityCh:           make(chan protocol.QualityConfig, 1),
 	}
 
-	proc, err := s.startEncoderWithFallback(ctx, quality)
+	var (
+		proc *encoderProc
+		err  error
+	)
+	if s.sdkInt > 0 && s.sdkInt < 21 {
+		proc, err = s.startLegacyScreencapProc(ctx)
+	} else {
+		proc, err = s.startEncoderWithFallback(ctx, quality)
+		if err != nil && ctx.Err() == nil && s.ctx.Err() == nil {
+			if legacyProc, legacyErr := s.startLegacyScreencapProc(ctx); legacyErr == nil {
+				proc = legacyProc
+				err = nil
+			} else {
+				err = fmt.Errorf("%w; level4-legacy-screencap: %v", err, legacyErr)
+			}
+		}
+	}
 	if err != nil {
 		sessCancel()
 		return nil, err
@@ -265,11 +322,18 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 	s.setActiveProc(proc, quality)
 	s.launchProcLoops(proc)
 
-	s.sessionWG.Add(2)
+	s.sessionWG.Add(3)
 	go s.downstreamReadLoop()
 	go s.qualityWorkerLoop()
+	go s.shellInputWorkerLoop()
 
 	return s, nil
+}
+
+// IsTouchFallback returns true when downstream controls have self-healed to `adb shell input`
+// (either due to Chinese-ROM INJECT_EVENTS SecurityException or Level 4 legacy screencap mode).
+func (s *Session) IsTouchFallback() bool {
+	return s.touchFallback.Load()
 }
 
 // ID returns the session identifier.
@@ -312,7 +376,15 @@ func (s *Session) UpdateQuality(ctx context.Context, quality protocol.QualityCon
 
 	s.stateMu.RLock()
 	oldProc := s.activeProc
+	isLegacy := oldProc != nil && oldProc.legacyMode
 	s.stateMu.RUnlock()
+
+	if isLegacy {
+		s.stateMu.Lock()
+		s.currentQuality = norm
+		s.stateMu.Unlock()
+		return nil
+	}
 
 	if oldProc != nil {
 		oldProc.stop(s.adb, s.serial)
@@ -345,8 +417,26 @@ func mergeCancelContext(primary, secondary context.Context) (context.Context, co
 }
 
 // RequestKeyframe refreshes the Scrcpy encoder at the current quality so a clean SPS/PPS + IDR
-// keyframe sequence is emitted onto the StreamPipe immediately.
+// keyframe sequence is emitted onto the StreamPipe immediately (or replays the latest JPEG in Level 4 mode).
 func (s *Session) RequestKeyframe(ctx context.Context) error {
+	s.stateMu.RLock()
+	isLegacy := s.activeProc != nil && s.activeProc.legacyMode
+	meta := s.lastLegacyMeta
+	jpegBytes := s.lastLegacyJPEG
+	s.stateMu.RUnlock()
+
+	if isLegacy {
+		if len(jpegBytes) == 0 {
+			return nil
+		}
+		nowUs := nowMicros()
+		if meta.CodedWidth > 0 && meta.CodedHeight > 0 {
+			if err := s.sendPipeFrame(ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
+				return err
+			}
+		}
+		return s.sendPipeFrame(ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
+	}
 	return s.UpdateQuality(ctx, s.CurrentQuality())
 }
 
@@ -544,7 +634,11 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	stopParentWatch := context.AfterFunc(parentCtx, procCancel)
 	defer stopParentWatch()
 
-	shellLog := &cappedLogBuffer{}
+	shellLog := &cappedLogBuffer{
+		onSecurityDenied: func() {
+			s.touchFallback.Store(true)
+		},
+	}
 	shellDone := make(chan struct{})
 
 	proc := &encoderProc{
@@ -795,9 +889,184 @@ func readVideoPayloadFromHeader(r net.Conn, hdr [12]byte, deadline time.Time) (*
 }
 
 func (s *Session) launchProcLoops(proc *encoderProc) {
+	if proc.legacyMode {
+		proc.wg.Add(1)
+		go s.legacyScreencapLoop(proc)
+		return
+	}
 	proc.wg.Add(2)
 	go s.videoReadLoop(proc)
 	go s.controlReadLoop(proc)
+}
+
+func (s *Session) startLegacyScreencapProc(parentCtx context.Context) (*encoderProc, error) {
+	firstJPEG, w, h, err := s.captureSingleScreencapJPEG(parentCtx)
+	if err != nil {
+		return nil, err
+	}
+	s.touchFallback.Store(true)
+
+	procCtx, procCancel := context.WithCancel(s.ctx)
+	return &encoderProc{
+		ctx:         procCtx,
+		cancel:      procCancel,
+		desc:        legacyScreencapDesc,
+		legacyMode:  true,
+		codedWidth:  w,
+		codedHeight: h,
+		firstJPEG:   firstJPEG,
+	}, nil
+}
+
+func (s *Session) captureSingleScreencapJPEG(parentCtx context.Context) ([]byte, uint16, uint16, error) {
+	timeout := max(3*time.Second, s.handshakeTimeout)
+	capCtx, cancel := context.WithTimeout(parentCtx, timeout)
+	defer cancel()
+
+	conn, err := s.adb.OpenShellStream(capCtx, s.serial, "screencap -p")
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("adb screencap -p open on %s: %w", s.serial, err)
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(capCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := capCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(conn, maxLegacyScreencapBytes+1))
+	if err != nil {
+		if capCtx.Err() != nil {
+			return nil, 0, 0, fmt.Errorf("adb screencap -p timeout on %s: %w", s.serial, capCtx.Err())
+		}
+		return nil, 0, 0, fmt.Errorf("adb screencap -p read on %s: %w", s.serial, err)
+	}
+	if len(raw) == 0 {
+		return nil, 0, 0, fmt.Errorf("adb screencap -p returned empty output on %s", s.serial)
+	}
+	if len(raw) > maxLegacyScreencapBytes {
+		return nil, 0, 0, fmt.Errorf("adb screencap -p exceeded %d bytes on %s", maxLegacyScreencapBytes, s.serial)
+	}
+
+	return transcodeScreencapToJPEG(raw)
+}
+
+func transcodeScreencapToJPEG(raw []byte) ([]byte, uint16, uint16, error) {
+	// Normalize Android 4.4 / 5.0 PTY ONLCR (`\n -> \r\n`) corruption in PNG signature (`\x89PNG\r\r\n\x1a\r\n`).
+	if crlfIdx := bytes.Index(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\r', '\n'}); crlfIdx >= 0 {
+		raw = bytes.ReplaceAll(raw[crlfIdx:], []byte("\r\n"), []byte("\n"))
+	} else if pngIdx := bytes.Index(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}); pngIdx > 0 {
+		raw = raw[pngIdx:]
+	}
+
+	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return nil, 0, 0, fmt.Errorf("decode screencap PNG: %w", err)
+		}
+		b := img.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if w <= 0 || h <= 0 || w > 0xFFFF || h > 0xFFFF {
+			return nil, 0, 0, fmt.Errorf("invalid screencap PNG dimensions %dx%d", w, h)
+		}
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: legacyJPEGQuality}); err != nil {
+			return nil, 0, 0, fmt.Errorf("encode screencap JPEG: %w", err)
+		}
+		return out.Bytes(), uint16(w), uint16(h), nil
+	}
+
+	if soi := bytes.Index(raw, []byte{0xff, 0xd8}); soi >= 0 {
+		cand := raw[soi:]
+		if cfg, err := jpeg.DecodeConfig(bytes.NewReader(cand)); err == nil && cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= 0xFFFF && cfg.Height <= 0xFFFF {
+			return cand, uint16(cfg.Width), uint16(cfg.Height), nil
+		}
+	}
+
+	return nil, 0, 0, errors.New("screencap output is not a valid PNG or JPEG image")
+}
+
+func (s *Session) legacyScreencapLoop(proc *encoderProc) {
+	defer proc.wg.Done()
+
+	var lastMeta protocol.ScreenMeta
+	emitLegacy := func(jpegBytes []byte, codedW, codedH uint16) error {
+		physW, physH := s.effectivePhysicalSize(codedW, codedH)
+		rot := inferRotation(codedW, codedH, physW, physH)
+		meta := protocol.ScreenMeta{
+			Rotation:       rot,
+			CodedWidth:     codedW,
+			CodedHeight:    codedH,
+			PhysicalWidth:  physW,
+			PhysicalHeight: physH,
+		}
+		s.setCodedDimensions(codedW, codedH)
+		s.stateMu.Lock()
+		s.lastLegacyMeta = meta
+		s.lastLegacyJPEG = bytes.Clone(jpegBytes)
+		s.stateMu.Unlock()
+
+		nowUs := nowMicros()
+		if meta != lastMeta {
+			lastMeta = meta
+			if err := s.sendPipeFrame(proc.ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
+				return err
+			}
+		}
+		return s.sendPipeFrame(proc.ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
+	}
+
+	if len(proc.firstJPEG) > 0 {
+		first := proc.firstJPEG
+		proc.firstJPEG = nil
+		if err := emitLegacy(first, proc.codedWidth, proc.codedHeight); err != nil {
+			if !proc.stopping.Load() && s.ctx.Err() == nil {
+				go s.failUnexpected(fmt.Errorf("send initial legacy screencap frame: %w", err))
+			}
+			return
+		}
+	}
+
+	consecutiveFailures := 0
+	for {
+		if proc.stopping.Load() || proc.ctx.Err() != nil {
+			return
+		}
+		q := s.CurrentQuality()
+		fps := int(q.MaxFPS)
+		if fps <= 0 || fps > 12 {
+			fps = 10
+		}
+		interval := time.Second / time.Duration(fps)
+		if err := sleepWithContext(proc.ctx, interval); err != nil {
+			return
+		}
+
+		t0 := time.Now()
+		jpegBytes, w, h, capErr := s.captureSingleScreencapJPEG(proc.ctx)
+		if capErr != nil {
+			if proc.stopping.Load() || proc.ctx.Err() != nil {
+				return
+			}
+			consecutiveFailures++
+			if consecutiveFailures >= 5 {
+				go s.failUnexpected(fmt.Errorf("legacy screencap stream lost on %s: %w", s.serial, capErr))
+				return
+			}
+			continue
+		}
+		consecutiveFailures = 0
+		if err := emitLegacy(jpegBytes, w, h); err != nil {
+			if !proc.stopping.Load() && proc.ctx.Err() == nil {
+				go s.failUnexpected(fmt.Errorf("send legacy screencap frame: %w", err))
+			}
+			return
+		}
+		_ = t0
+	}
 }
 
 func (s *Session) videoReadLoop(proc *encoderProc) {
@@ -954,6 +1223,8 @@ func (s *Session) enqueueQualityUpdate(q protocol.QualityConfig) {
 func (s *Session) downstreamReadLoop() {
 	defer s.sessionWG.Done()
 
+	var shellTouch shellTouchTracker
+
 	for {
 		raw, err := s.pipe.RecvBinaryFrame(s.ctx)
 		if err != nil {
@@ -986,8 +1257,19 @@ func (s *Session) downstreamReadLoop() {
 					cw, ch := s.getCodedDimensions()
 					ev.ScreenWidth, ev.ScreenHeight = cw, ch
 				}
-				pkt := EncodeScrcpyTouch(ev)
-				_ = s.writeControlBytes(pkt[:])
+				// Always track DOWN/UP coordinates so if INJECT_EVENTS SecurityException is detected on DOWN,
+				// the corresponding UP seamlessly fires `adb shell input tap` without dropping the user's tap!
+				fallbackCmd := s.trackShellFallbackTouch(&shellTouch, ev)
+				if s.touchFallback.Load() {
+					if fallbackCmd != "" {
+						s.enqueueShellInput(fallbackCmd)
+					}
+				} else {
+					pkt := EncodeScrcpyTouch(ev)
+					if wErr := s.writeControlBytes(pkt[:]); wErr != nil && s.touchFallback.Load() && fallbackCmd != "" {
+						s.enqueueShellInput(fallbackCmd)
+					}
+				}
 			}
 
 		case protocol.FrameScrollEvent:
@@ -997,46 +1279,277 @@ func (s *Session) downstreamReadLoop() {
 					cw, ch := s.getCodedDimensions()
 					ev.ScreenWidth, ev.ScreenHeight = cw, ch
 				}
-				pkt := EncodeScrcpyScroll(ev)
-				_ = s.writeControlBytes(pkt)
+				if s.touchFallback.Load() {
+					if cmd := s.buildShellScrollCmd(ev); cmd != "" {
+						s.enqueueShellInput(cmd)
+					}
+				} else {
+					pkt := EncodeScrcpyScroll(ev)
+					_ = s.writeControlBytes(pkt)
+				}
 			}
 
 		case protocol.FrameKeyEvent:
 			ev, err := protocol.DecodeKeyEvent(hdr, payload)
 			if err == nil {
-				pkt, encErr := EncodeScrcpyKey(ev)
-				if encErr == nil {
-					_ = s.writeControlBytes(pkt)
+				if s.touchFallback.Load() {
+					if ev.Action != protocol.KeyActionUp {
+						s.enqueueShellInput(fmt.Sprintf("input keyevent %d", ev.KeyCode))
+					}
+				} else {
+					pkt, encErr := EncodeScrcpyKey(ev)
+					if encErr == nil {
+						_ = s.writeControlBytes(pkt)
+					}
 				}
 			}
 
 		case protocol.FrameTextInject:
 			text, err := protocol.DecodeTextInject(hdr, payload)
-			if err == nil {
-				pkt := EncodeScrcpyTextInject(text)
-				if len(pkt) > 0 {
-					_ = s.writeControlBytes(pkt)
+			if err == nil && text != "" {
+				if s.touchFallback.Load() {
+					if cmd := buildFallbackShellTextCmd(text); cmd != "" {
+						s.enqueueShellInput(cmd)
+					}
+				} else {
+					pkt := EncodeScrcpyTextInject(text)
+					if len(pkt) > 0 {
+						_ = s.writeControlBytes(pkt)
+					}
 				}
 			}
 
 		case protocol.FrameSetClipboard:
 			paste, text, err := protocol.DecodeSetClipboard(hdr, payload)
 			if err == nil {
-				seq := s.clipSeq.Add(1)
-				pkt := EncodeScrcpySetClipboard(seq, paste, text)
-				_ = s.writeControlBytes(pkt)
+				if s.touchFallback.Load() {
+					// Still set device clipboard via Scrcpy control socket if active (without paste keycode injection),
+					// then inject text/paste via shell when paste=true.
+					if s.getActiveProc() != nil && !s.getActiveProc().legacyMode {
+						seq := s.clipSeq.Add(1)
+						pkt := EncodeScrcpySetClipboard(seq, false, text)
+						_ = s.writeControlBytes(pkt)
+					}
+					if paste && text != "" {
+						if cmd := buildFallbackShellTextCmd(text); cmd != "" {
+							s.enqueueShellInput(cmd)
+						}
+					}
+				} else {
+					seq := s.clipSeq.Add(1)
+					pkt := EncodeScrcpySetClipboard(seq, paste, text)
+					_ = s.writeControlBytes(pkt)
+				}
 			}
 
 		case protocol.FrameDeviceCommand:
 			cmd, err := protocol.DecodeDeviceCommand(hdr, payload)
 			if err == nil {
-				pkt, encErr := EncodeScrcpyDeviceCommand(cmd)
-				if encErr == nil {
-					_ = s.writeControlBytes(pkt)
+				if s.touchFallback.Load() {
+					if shellCmd := buildFallbackDeviceCmd(cmd); shellCmd != "" {
+						s.enqueueShellInput(shellCmd)
+					} else if pkt, encErr := EncodeScrcpyDeviceCommand(cmd); encErr == nil {
+						_ = s.writeControlBytes(pkt)
+					}
+				} else {
+					pkt, encErr := EncodeScrcpyDeviceCommand(cmd)
+					if encErr == nil {
+						_ = s.writeControlBytes(pkt)
+					}
 				}
 			}
 		}
 	}
+}
+
+func (s *Session) shellInputWorkerLoop() {
+	defer s.sessionWG.Done()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case cmd := <-s.shellInputCh:
+			if cmd == "" {
+				continue
+			}
+			s.execFallbackShellCmd(cmd)
+		}
+	}
+}
+
+func (s *Session) enqueueShellInput(cmd string) {
+	if cmd == "" {
+		return
+	}
+	select {
+	case <-s.ctx.Done():
+	case s.shellInputCh <- cmd:
+	default:
+	}
+}
+
+func (s *Session) execFallbackShellCmd(cmd string) {
+	cCtx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+	defer cancel()
+
+	conn, err := s.adb.OpenShellStream(cCtx, s.serial, cmd)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(cCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := cCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+func (s *Session) scaleToDisplayPixels(x, y, screenW, screenH uint16) (int, int, int, int) {
+	cw, ch := s.getCodedDimensions()
+	physW, physH := s.effectivePhysicalSize(cw, ch)
+	dispW, dispH := int(physW), int(physH)
+	if dispW <= 0 || dispH <= 0 {
+		dispW, dispH = int(screenW), int(screenH)
+	}
+	if screenW > 0 && screenH > 0 && dispW > 0 && dispH > 0 {
+		if (screenW > screenH) != (dispW > dispH) {
+			dispW, dispH = dispH, dispW
+		}
+		px := int(math.Round(float64(x) * float64(dispW) / float64(screenW)))
+		py := int(math.Round(float64(y) * float64(dispH) / float64(screenH)))
+		return clampCoord(px, 0, dispW), clampCoord(py, 0, dispH), dispW, dispH
+	}
+	return int(x), int(y), max(1, dispW), max(1, dispH)
+}
+
+func (s *Session) trackShellFallbackTouch(tr *shellTouchTracker, ev protocol.TouchEvent) string {
+	px, py, _, _ := s.scaleToDisplayPixels(ev.X, ev.Y, ev.ScreenWidth, ev.ScreenHeight)
+
+	switch ev.Action {
+	case protocol.TouchActionDown:
+		tr.active = true
+		tr.downX = px
+		tr.downY = py
+		tr.downAt = time.Now()
+		return ""
+
+	case protocol.TouchActionCancel:
+		tr.active = false
+		return ""
+
+	case protocol.TouchActionUp:
+		startX, startY := px, py
+		var durMs int64
+		if tr.active {
+			startX = tr.downX
+			startY = tr.downY
+			durMs = time.Since(tr.downAt).Milliseconds()
+			tr.active = false
+		}
+		dist := math.Hypot(float64(px-startX), float64(py-startY))
+		if dist <= 12.0 {
+			if durMs >= 450 {
+				if durMs > 3000 {
+					durMs = 3000
+				}
+				return fmt.Sprintf("input swipe %d %d %d %d %d", startX, startY, startX, startY, durMs)
+			}
+			return fmt.Sprintf("input tap %d %d", px, py)
+		}
+		if durMs < 120 {
+			durMs = 220
+		} else if durMs > 2000 {
+			durMs = 2000
+		}
+		return fmt.Sprintf("input swipe %d %d %d %d %d", startX, startY, px, py, durMs)
+
+	default:
+		return ""
+	}
+}
+
+func (s *Session) buildShellScrollCmd(ev protocol.ScrollEvent) string {
+	px, py, dispW, dispH := s.scaleToDisplayPixels(ev.X, ev.Y, ev.ScreenWidth, ev.ScreenHeight)
+	dx := int(ev.HScroll) * 10
+	dy := int(ev.VScroll) * 10
+	if dx == 0 && dy == 0 {
+		return ""
+	}
+	if dx > 400 {
+		dx = 400
+	} else if dx < -400 {
+		dx = -400
+	}
+	if dy > 500 {
+		dy = 500
+	} else if dy < -500 {
+		dy = -500
+	}
+	toX := clampCoord(px+dx, 10, max(10, dispW-10))
+	toY := clampCoord(py+dy, 10, max(10, dispH-10))
+	if toX == px && toY == py {
+		return ""
+	}
+	return fmt.Sprintf("input swipe %d %d %d %d 180", px, py, toX, toY)
+}
+
+func buildFallbackShellTextCmd(text string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r == 0 || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, ""))
+	if clean == "" {
+		return ""
+	}
+	allASCII := true
+	for _, r := range clean {
+		if r < 0x20 || r > 0x7e {
+			allASCII = false
+			break
+		}
+	}
+	quote := func(v string) string {
+		return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+	}
+	if allASCII {
+		escaped := strings.ReplaceAll(clean, " ", "%s")
+		return "input text " + quote(escaped)
+	}
+	q := quote(clean)
+	return fmt.Sprintf("am broadcast -a ADB_INPUT_TEXT --es msg %s >/dev/null 2>&1 || (cmd clipboard set-text %s >/dev/null 2>&1 && input keyevent 279)", q, q)
+}
+
+func buildFallbackDeviceCmd(cmd protocol.DeviceCommandType) string {
+	switch cmd {
+	case protocol.DeviceCmdScreenPowerOff, protocol.DeviceCmdScreenPowerOn:
+		return "input keyevent 26"
+	case protocol.DeviceCmdExpandNotifications:
+		return "cmd statusbar expand-notifications"
+	case protocol.DeviceCmdVolumeUp:
+		return "input keyevent 24"
+	case protocol.DeviceCmdVolumeDown:
+		return "input keyevent 25"
+	case protocol.DeviceCmdVolumeMute:
+		return "input keyevent 164"
+	default:
+		return ""
+	}
+}
+
+func clampCoord(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func (s *Session) sendPipeFrame(ctx context.Context, frame []byte) error {

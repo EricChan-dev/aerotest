@@ -78,6 +78,9 @@ const (
 	StepAssertExists       StepType = "assertExists"
 	StepAssertTextContains StepType = "assertTextContains"
 	StepScreenshot         StepType = "screenshot"
+	StepExtractText        StepType = "extractText"
+	StepIfExistsTap        StepType = "ifExistsTap"
+	StepIncludeCase        StepType = "includeCase"
 )
 
 // StepErrorPolicy controls whether a step failure aborts the test case or continues execution.
@@ -90,22 +93,25 @@ const (
 
 // TestStep describes a single ordered step inside an automation TestCase.
 type TestStep struct {
-	ID          string          `json:"id"`
-	Order       int             `json:"order"`
-	Name        string          `json:"name"`
-	Type        StepType        `json:"type"`
-	Strategy    LocatorStrategy `json:"strategy,omitempty"`
-	Selector    string          `json:"selector,omitempty"`
-	ElementID   string          `json:"elementId,omitempty"`
-	Target      *SemanticTarget `json:"target,omitempty"`
-	Text        string          `json:"text,omitempty"`
-	KeyCode     int             `json:"keyCode,omitempty"`
-	PackageName string          `json:"packageName,omitempty"`
-	DurationMs  int             `json:"durationMs,omitempty"`
-	EndNormX    float64         `json:"endNormX,omitempty"`
-	EndNormY    float64         `json:"endNormY,omitempty"`
-	TimeoutMs   int             `json:"timeoutMs,omitempty"`
-	OnError     StepErrorPolicy `json:"onError,omitempty"`
+	ID             string          `json:"id"`
+	Order          int             `json:"order"`
+	Name           string          `json:"name"`
+	Type           StepType        `json:"type"`
+	Strategy       LocatorStrategy `json:"strategy,omitempty"`
+	Selector       string          `json:"selector,omitempty"`
+	ElementID      string          `json:"elementId,omitempty"`
+	Target         *SemanticTarget `json:"target,omitempty"`
+	Text           string          `json:"text,omitempty"`
+	KeyCode        int             `json:"keyCode,omitempty"`
+	PackageName    string          `json:"packageName,omitempty"`
+	DurationMs     int             `json:"durationMs,omitempty"`
+	EndNormX       float64         `json:"endNormX,omitempty"`
+	EndNormY       float64         `json:"endNormY,omitempty"`
+	TimeoutMs      int             `json:"timeoutMs,omitempty"`
+	OnError        StepErrorPolicy `json:"onError,omitempty"`
+	SaveAs         string          `json:"saveAs,omitempty"`
+	ExtractPattern string          `json:"extractPattern,omitempty"`
+	RefCaseID      string          `json:"refCaseId,omitempty"`
 }
 
 // TestCase describes an ordered automation test case scoped to a Workspace and Project.
@@ -116,18 +122,34 @@ type TestCase struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
 	Platform    string     `json:"platform"`
+	Folder      string     `json:"folder,omitempty"`
+	Priority    string     `json:"priority,omitempty"`
+	Tags        []string   `json:"tags,omitempty"`
 	Steps       []TestStep `json:"steps"`
 	CreatedAt   int64      `json:"createdAt"`
 	UpdatedAt   int64      `json:"updatedAt"`
 }
 
-// Project groups saved UI elements, test cases, and playback reports within a Workspace.
+// PopupWatcherRule configures automatic dismissal of unexpected permission or promo dialogs during test runs.
+type PopupWatcherRule struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	MatchText string `json:"matchText"`
+	Action    string `json:"action,omitempty"`
+	Enabled   bool   `json:"enabled"`
+}
+
+// Project groups saved UI elements, test cases, test suites, and playback reports within a Workspace.
 type Project struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspaceId"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	CreatedAt   int64  `json:"createdAt"`
+	ID            string             `json:"id"`
+	WorkspaceID   string             `json:"workspaceId"`
+	Name          string             `json:"name"`
+	Description   string             `json:"description"`
+	Variables     map[string]string  `json:"variables,omitempty"`
+	PopupWatchers []PopupWatcherRule `json:"popupWatchers,omitempty"`
+	Archived      bool               `json:"archived,omitempty"`
+	CreatedAt     int64              `json:"createdAt"`
+	UpdatedAt     int64              `json:"updatedAt,omitempty"`
 }
 
 const (
@@ -153,7 +175,54 @@ type StepRunResult struct {
 	HealingReason    string    `json:"healingReason,omitempty"`
 	Error            string    `json:"error,omitempty"`
 	ScreenshotBase64 string    `json:"screenshotBase64,omitempty"`
+	ExtractedVar     string    `json:"extractedVar,omitempty"`
+	ExtractedValue   string    `json:"extractedValue,omitempty"`
+	DismissedPopups  []string  `json:"dismissedPopups,omitempty"`
 	DurationMs       int64     `json:"durationMs"`
+}
+
+// TestSuite groups ordered business cases with optional global setup/teardown cases and CI webhook trigger token.
+type TestSuite struct {
+	ID             string   `json:"id"`
+	WorkspaceID    string   `json:"workspaceId"`
+	ProjectID      string   `json:"projectId"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	SetupCaseID    string   `json:"setupCaseId,omitempty"`
+	CaseIDs        []string `json:"caseIds"`
+	TeardownCaseID string   `json:"teardownCaseId,omitempty"`
+	WebhookToken   string   `json:"webhookToken,omitempty"`
+	CreatedAt      int64    `json:"createdAt"`
+	UpdatedAt      int64    `json:"updatedAt"`
+}
+
+// TestSuiteRun tracks an aggregated multi-device suite execution and references individual per-device TestRun IDs.
+type TestSuiteRun struct {
+	ID            string   `json:"id"`
+	WorkspaceID   string   `json:"workspaceId"`
+	ProjectID     string   `json:"projectId"`
+	SuiteID       string   `json:"suiteId"`
+	SuiteName     string   `json:"suiteName"`
+	TriggerSource string   `json:"triggerSource"`
+	DeviceSerials []string `json:"deviceSerials"`
+	Status        string   `json:"status"`
+	TotalRuns     int      `json:"totalRuns"`
+	PassedRuns    int      `json:"passedRuns"`
+	FailedRuns    int      `json:"failedRuns"`
+	HealedSteps   int      `json:"healedSteps"`
+	RunIDs        []string `json:"runIds"`
+	StartedAt     int64    `json:"startedAt"`
+	FinishedAt    int64    `json:"finishedAt"`
+}
+
+// ProjectBundle encapsulates a complete portable project export/import package (JSON or YAML).
+type ProjectBundle struct {
+	Version    string         `json:"version"`
+	ExportedAt int64          `json:"exportedAt"`
+	Project    Project        `json:"project"`
+	Elements   []SavedElement `json:"elements"`
+	Cases      []TestCase     `json:"cases"`
+	Suites     []TestSuite    `json:"suites"`
 }
 
 // TestRun stores a per-device automation playback run and its step-level report.

@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net"
 	"os"
@@ -250,6 +254,21 @@ func TestControlWire_ScrollKeyTextClipboardAndCommands(t *testing.T) {
 		got, err := EncodeScrcpyDeviceCommand(tc.cmd)
 		if err != nil || !bytes.Equal(got, tc.want) {
 			t.Fatalf("EncodeScrcpyDeviceCommand(%d) = %v, %v; want %v, nil", tc.cmd, got, err, tc.want)
+		}
+	}
+
+	// Volume commands (VolumeUp=24, VolumeDown=25, VolumeMute=164)
+	for _, vc := range []struct {
+		cmd     protocol.DeviceCommandType
+		wantKey uint32
+	}{
+		{protocol.DeviceCmdVolumeUp, 24},
+		{protocol.DeviceCmdVolumeDown, 25},
+		{protocol.DeviceCmdVolumeMute, 164},
+	} {
+		got, err := EncodeScrcpyDeviceCommand(vc.cmd)
+		if err != nil || len(got) != 28 || binary.BigEndian.Uint32(got[2:6]) != vc.wantKey || binary.BigEndian.Uint32(got[16:20]) != vc.wantKey {
+			t.Fatalf("EncodeScrcpyDeviceCommand(vol=%d) = %x, err=%v; want 28-byte CLICK keycode=%d", vc.cmd, got, err, vc.wantKey)
 		}
 	}
 
@@ -510,18 +529,18 @@ func TestSession_DualSocketNonDeadlockingHandshakeStreamControlAndLiveQuality(t 
 
 	pipe := newMemStreamPipe("ses_test_1")
 	sess, err := StartSession(context.Background(), SessionConfig{
-		SessionID:          "ses_test_1",
-		Serial:             "Qin2Pro1911000823",
-		SDKInt:             28,
-		PhysicalWidth:      576,
-		PhysicalHeight:     1440,
-		Quality:            protocol.QualityConfig{MaxSize: 720, BitRate: 3_000_000, MaxFPS: 60},
-		ADB:                mockADB,
-		Pipe:               pipe,
-		ServerJarPath:      tmpJar,
-		DialRetryInterval:  5 * time.Millisecond,
-		HandshakeTimeout:   2 * time.Second,
-		FirstFrameWait:     100 * time.Millisecond,
+		SessionID:         "ses_test_1",
+		Serial:            "Qin2Pro1911000823",
+		SDKInt:            28,
+		PhysicalWidth:     576,
+		PhysicalHeight:    1440,
+		Quality:           protocol.QualityConfig{MaxSize: 720, BitRate: 3_000_000, MaxFPS: 60},
+		ADB:               mockADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  2 * time.Second,
+		FirstFrameWait:    100 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("StartSession() error: %v", err)
@@ -1120,4 +1139,293 @@ func TestSession_RealHardware_Qin2ProStream(t *testing.T) {
 		// Check cmdline of app_process if ps truncated process name
 		t.Fatalf("residual scrcpy process detected on Qin 2 Pro after Stop():\n%s", lastPS)
 	}
+}
+
+func makeLegacyScreencapPNG(t *testing.T, w, h int, injectCRLF bool) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 30, G: 160, B: 90, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if injectCRLF {
+		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
+	}
+	return out
+}
+
+func TestSession_Level4LegacyScreencapFallback_KitKatNoEncoderAndBrokenADBFailure(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	crlfPNG := makeLegacyScreencapPNG(t, 480, 800, true)
+
+	// Case A: Android 4.4 KitKat (SDKInt = 19 < 21) -> immediately enters Level 4 screencap JPEG mode + shell input fallback!
+	kitkatADB := newMockScrcpyADB(func(_ int, cmd string, _ net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+		if cmd == "screencap -p" {
+			_, _ = shellServer.Write(crlfPNG)
+		}
+	})
+	pipeA := newMemStreamPipe("ses_kitkat")
+	sessA, err := StartSession(context.Background(), SessionConfig{
+		SessionID:      "ses_kitkat",
+		Serial:         "KitKat44CarHeadUnit",
+		SDKInt:         19,
+		PhysicalWidth:  480,
+		PhysicalHeight: 800,
+		ADB:            kitkatADB,
+		Pipe:           pipeA,
+		ServerJarPath:  tmpJar,
+	})
+	if err != nil {
+		t.Fatalf("StartSession(SDKInt=19 Level 4) failed: %v", err)
+	}
+	defer sessA.Stop()
+
+	if sessA.EncoderDesc() != legacyScreencapDesc || !sessA.IsTouchFallback() {
+		t.Fatalf("expected %s & touchFallback=true, got desc=%q fallback=%v", legacyScreencapDesc, sessA.EncoderDesc(), sessA.IsTouchFallback())
+	}
+
+	// Verify 0x04 FrameScreenMeta + 0x07 FrameVideoJPEG (re-encoded JPEG quality 75 from CRLF PNG!)
+	rawMeta := <-pipeA.upCh
+	hMeta, plMeta, err := protocol.DecodeFrame(rawMeta)
+	if err != nil || hMeta.Type != protocol.FrameScreenMeta {
+		t.Fatalf("expected FrameScreenMeta, got hdr=%+v err=%v", hMeta, err)
+	}
+	meta, _ := protocol.DecodeScreenMeta(hMeta, plMeta)
+	if meta.CodedWidth != 480 || meta.CodedHeight != 800 {
+		t.Fatalf("unexpected KitKat ScreenMeta: %+v", meta)
+	}
+
+	rawJPEG := <-pipeA.upCh
+	hJPEG, plJPEG, err := protocol.DecodeFrame(rawJPEG)
+	if err != nil || hJPEG.Type != protocol.FrameVideoJPEG {
+		t.Fatalf("expected FrameVideoJPEG (0x07), got hdr=%+v err=%v", hJPEG, err)
+	}
+	jCfg, err := jpeg.DecodeConfig(bytes.NewReader(plJPEG))
+	if err != nil || jCfg.Width != 480 || jCfg.Height != 800 {
+		t.Fatalf("decoded Level 4 JPEG config = %+v, err=%v", jCfg, err)
+	}
+
+	// Send downstream Touch tap, Scroll, Key, Text, VolumeUp -> verify adb shell input commands!
+	pipeA.downCh <- protocol.EncodeTouchFrame(100, protocol.TouchEvent{
+		Action: protocol.TouchActionDown, X: 120, Y: 200, ScreenWidth: 240, ScreenHeight: 400,
+	})
+	pipeA.downCh <- protocol.EncodeTouchFrame(120, protocol.TouchEvent{
+		Action: protocol.TouchActionUp, X: 120, Y: 200, ScreenWidth: 240, ScreenHeight: 400,
+	})
+	pipeA.downCh <- protocol.EncodeScrollFrame(200, protocol.ScrollEvent{
+		X: 120, Y: 200, ScreenWidth: 240, ScreenHeight: 400, HScroll: 0, VScroll: -15,
+	})
+	pipeA.downCh <- protocol.EncodeKeyFrame(300, protocol.KeyEvent{
+		Action: protocol.KeyActionClick, KeyCode: 4,
+	})
+	pipeA.downCh <- protocol.EncodeTextInjectFrame(400, "hi kitkat")
+	pipeA.downCh <- protocol.EncodeDeviceCommandFrame(500, protocol.DeviceCmdVolumeUp)
+
+	waitCommands := func(m *mockScrcpyADB, wants []string) {
+		t.Helper()
+		dl := time.Now().Add(2 * time.Second)
+		for time.Now().Before(dl) {
+			m.mu.Lock()
+			joined := strings.Join(m.commands, "\n")
+			m.mu.Unlock()
+			okAll := true
+			for _, w := range wants {
+				if !strings.Contains(joined, w) {
+					okAll = false
+					break
+				}
+			}
+			if okAll {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		m.mu.Lock()
+		joined := strings.Join(m.commands, "\n")
+		m.mu.Unlock()
+		t.Fatalf("missing expected shell input commands %v in:\n%s", wants, joined)
+	}
+
+	waitCommands(kitkatADB, []string{
+		"input tap 240 400",
+		"input swipe 240 400 240 250 180",
+		"input keyevent 4",
+		"input text 'hi%skitkat'",
+		"input keyevent 24",
+	})
+
+	// Case B: SDKInt = 23 device where ALL H.264 encoder levels crash -> automatically recovers via Level 4 screencap!
+	noH264ADB := newMockScrcpyADB(func(_ int, cmd string, ln net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+		if cmd == "screencap -p" {
+			_, _ = shellServer.Write(crlfPNG)
+			return
+		}
+		_, _ = shellServer.Write([]byte("ERROR: No H.264 hardware or software MediaCodec available\n"))
+		if ln != nil {
+			_ = ln.Close()
+		}
+	})
+	pipeB := newMemStreamPipe("ses_noh264")
+	sessB, err := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_noh264",
+		Serial:            "SetTopBoxNoCodec",
+		SDKInt:            23,
+		PhysicalWidth:     480,
+		PhysicalHeight:    800,
+		ADB:               noH264ADB,
+		Pipe:              pipeB,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  250 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("StartSession(all H.264 failed -> Level 4 fallback) failed: %v", err)
+	}
+	defer sessB.Stop()
+	if sessB.EncoderDesc() != legacyScreencapDesc || !sessB.IsTouchFallback() {
+		t.Fatalf("expected Level 4 fallback after all H.264 levels failed, got desc=%q", sessB.EncoderDesc())
+	}
+
+	// Case C: Completely broken/unreachable ADB where BOTH H.264 AND screencap -p fail -> StartSession MUST return an error!
+	deadADB := newMockScrcpyADB(func(_ int, _ string, ln net.Listener, shellServer net.Conn) {
+		_ = shellServer.Close()
+		if ln != nil {
+			_ = ln.Close()
+		}
+	})
+	pipeC := newMemStreamPipe("ses_dead_adb")
+	if deadSess, deadErr := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_dead_adb",
+		Serial:            "BrokenPhone",
+		SDKInt:            28,
+		ADB:               deadADB,
+		Pipe:              pipeC,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  200 * time.Millisecond,
+	}); deadErr == nil {
+		_ = deadSess.Stop()
+		t.Fatal("expected StartSession to fail when ADB returns zero valid H.264 or screencap data")
+	}
+}
+
+func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mockADB := newMockScrcpyADB(func(_ int, cmd string, ln net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+		if !strings.Contains(cmd, "com.genymobile.scrcpy.Server") {
+			// Fallback `input ...` shell commands exit cleanly
+			return
+		}
+
+		videoConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer videoConn.Close()
+		_, _ = videoConn.Write([]byte{0x00})
+
+		controlConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer controlConn.Close()
+
+		var devMeta [64]byte
+		copy(devMeta[:], "Xiaomi 14 HyperOS")
+		_, _ = videoConn.Write(devMeta[:])
+
+		var codecMeta [12]byte
+		binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+		binary.BigEndian.PutUint32(codecMeta[4:8], 540)
+		binary.BigEndian.PutUint32(codecMeta[8:12], 1200)
+		_, _ = videoConn.Write(codecMeta[:])
+		_ = writeMockScrcpyFrame(videoConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+
+		// When first control packet arrives on MIUI/HyperOS without USB debugging (Security settings),
+		// emit fragmented java.lang.SecurityException: ... INJECT_EVENTS ... on shellServer!
+		buf := make([]byte, 128)
+		n, rErr := controlConn.Read(buf)
+		if n > 0 && rErr == nil {
+			_, _ = shellServer.Write([]byte("[server] ERROR: java.lang.Secur"))
+			time.Sleep(5 * time.Millisecond)
+			_, _ = shellServer.Write([]byte("ityException: Injecting to another application requires INJECT_EVENTS permission\n"))
+		}
+		_, _ = io.Copy(io.Discard, controlConn)
+	})
+
+	pipe := newMemStreamPipe("ses_miui_heal")
+	sess, err := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_miui_heal",
+		Serial:            "Xiaomi14HyperOS",
+		SDKInt:            34,
+		PhysicalWidth:     1080,
+		PhysicalHeight:    2400,
+		ADB:               mockADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  time.Second,
+		FirstFrameWait:    60 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("StartSession() error: %v", err)
+	}
+	defer sess.Stop()
+
+	if sess.IsTouchFallback() {
+		t.Fatal("expected IsTouchFallback() == false before SecurityException occurs")
+	}
+
+	// Trigger first touch DOWN -> scrcpy-server logs SecurityException -> self-healing flips touchFallback=true!
+	pipe.downCh <- protocol.EncodeTouchFrame(100, protocol.TouchEvent{
+		Action: protocol.TouchActionDown, X: 270, Y: 600, ScreenWidth: 540, ScreenHeight: 1200,
+	})
+
+	dl := time.Now().Add(time.Second)
+	for !sess.IsTouchFallback() && time.Now().Before(dl) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sess.IsTouchFallback() {
+		t.Fatal("expected IsTouchFallback() == true after MIUI INJECT_EVENTS SecurityException")
+	}
+
+	// Complete UP of that VERY FIRST tap + send swipe + key -> must execute via `adb shell input` scaled to 1080x2400!
+	pipe.downCh <- protocol.EncodeTouchFrame(130, protocol.TouchEvent{
+		Action: protocol.TouchActionUp, X: 270, Y: 600, ScreenWidth: 540, ScreenHeight: 1200,
+	})
+	pipe.downCh <- protocol.EncodeKeyFrame(200, protocol.KeyEvent{
+		Action: protocol.KeyActionClick, KeyCode: 3,
+	})
+
+	dl = time.Now().Add(time.Second)
+	for time.Now().Before(dl) {
+		mockADB.mu.Lock()
+		joined := strings.Join(mockADB.commands, "\n")
+		mockADB.mu.Unlock()
+		if strings.Contains(joined, "input tap 540 1200") && strings.Contains(joined, "input keyevent 3") {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mockADB.mu.Lock()
+	joined := strings.Join(mockADB.commands, "\n")
+	mockADB.mu.Unlock()
+	t.Fatalf("expected self-healed `input tap 540 1200` and `input keyevent 3` in:\n%s", joined)
 }

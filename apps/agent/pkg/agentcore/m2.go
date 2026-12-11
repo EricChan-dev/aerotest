@@ -2,16 +2,19 @@ package agentcore
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/harmony"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 )
 
@@ -44,7 +47,7 @@ type activeRawStream struct {
 	serial    string
 	cancel    context.CancelFunc
 	pipe      protocol.StreamPipe
-	conn      net.Conn
+	conn      io.ReadWriteCloser
 	extraStop func()
 	closeOnce sync.Once
 }
@@ -87,16 +90,22 @@ func (r *Runtime) handleM2Control(ctx context.Context, env protocol.ControlEnvel
 			ack, fErr := failAck(errors.New("device.apps.list requires non-empty serial"))
 			return ack, true, fErr
 		}
-		tools, err := r.requireDeviceTools()
+		devSnap, err := r.resolveOnlineDevice(ctx, serial)
 		if err != nil {
 			ack, fErr := failAck(err)
 			return ack, true, fErr
 		}
-		if _, err := r.resolveOnlineDevice(ctx, serial); err != nil {
-			ack, fErr := failAck(err)
-			return ack, true, fErr
+		var apps []protocol.AppPackageInfo
+		if devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS {
+			apps, err = r.harmony.ListApps(ctx, devSnap.Serial, pl.IncludeSystem)
+		} else {
+			tools, tErr := r.requireDeviceTools()
+			if tErr != nil {
+				ack, fErr := failAck(tErr)
+				return ack, true, fErr
+			}
+			apps, err = tools.ListPackages(ctx, devSnap.Serial, pl.IncludeSystem)
 		}
-		apps, err := tools.ListPackages(ctx, serial, pl.IncludeSystem)
 		if err != nil {
 			ack, fErr := failAck(err)
 			return ack, true, fErr
@@ -159,6 +168,24 @@ func (r *Runtime) handleM2Control(ctx context.Context, env protocol.ControlEnvel
 		}
 		return protocol.ControlAckPayload{OK: true}, true, nil
 
+	case protocol.CtrlFilePush:
+		pl, err := protocol.DecodeControlPayload[protocol.FilePushPayload](env)
+		if err != nil {
+			ack, fErr := failAck(err)
+			return ack, true, fErr
+		}
+		res, err := r.handleFilePush(ctx, pl)
+		if err != nil {
+			ack, fErr := failAck(err)
+			return ack, true, fErr
+		}
+		ack, err := protocol.NewControlAckData(res)
+		if err != nil {
+			fAck, fErr := failAck(err)
+			return fAck, true, fErr
+		}
+		return ack, true, nil
+
 	case protocol.CtrlUIDump:
 		pl, err := protocol.DecodeControlPayload[protocol.UIDumpPayload](env)
 		if err != nil {
@@ -176,10 +203,13 @@ func (r *Runtime) handleM2Control(ctx context.Context, env protocol.ControlEnvel
 			return ack, true, fErr
 		}
 		var res protocol.UIHierarchyResult
-		if devSnap.EffectivePlatform() == protocol.PlatformIOS {
+		switch devSnap.EffectivePlatform() {
+		case protocol.PlatformIOS:
 			wdaClient := r.newWDAClient(devSnap.Serial, devSnap.WDAURL)
 			res, err = wdaClient.DumpUIHierarchy(ctx, devSnap.Width, devSnap.Height)
-		} else {
+		case protocol.PlatformHarmonyOS:
+			res, err = r.harmony.DumpUIHierarchy(ctx, devSnap.Serial, devSnap.Width, devSnap.Height)
+		default:
 			tools, tErr := r.requireDeviceTools()
 			if tErr != nil {
 				ack, fErr := failAck(tErr)
@@ -267,6 +297,21 @@ func (r *Runtime) handleAppPackageAction(ctx context.Context, serial, pkg, actio
 		}
 		return wda.TerminateApp(ctx, pkg)
 	}
+	if devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS {
+		if err := protocol.ValidatePackageName(pkg); err != nil {
+			return err
+		}
+		switch action {
+		case "launch":
+			return r.harmony.LaunchApp(ctx, devSnap.Serial, pkg)
+		case "stop":
+			return r.harmony.StopApp(ctx, devSnap.Serial, pkg)
+		case "uninstall":
+			return r.harmony.UninstallApp(ctx, devSnap.Serial, pkg)
+		default:
+			return fmt.Errorf("unknown app action %q", action)
+		}
+	}
 	if err := adb.ValidatePackageName(pkg); err != nil {
 		return err
 	}
@@ -292,19 +337,28 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 	if serial == "" {
 		return errors.New("device.apps.install requires non-empty serial")
 	}
-	tools, err := r.requireDeviceTools()
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
 	if err != nil {
 		return err
 	}
-	if _, err := r.resolveOnlineDevice(ctx, serial); err != nil {
-		return err
+	isHarmony := devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS
+
+	var tools DeviceToolsProvider
+	if !isHarmony {
+		tools, err = r.requireDeviceTools()
+		if err != nil {
+			return err
+		}
 	}
 
 	localPath := strings.TrimSpace(pl.LocalPath)
 	transferID := strings.TrimSpace(pl.TransferID)
 
 	if localPath != "" {
-		return tools.InstallAPK(ctx, serial, localPath)
+		if isHarmony {
+			return r.harmony.InstallHAP(ctx, devSnap.Serial, localPath)
+		}
+		return tools.InstallAPK(ctx, devSnap.Serial, localPath)
 	}
 	if transferID == "" {
 		return errors.New("device.apps.install requires either localPath or transferId")
@@ -315,9 +369,13 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 		return errors.New("agentcore: configured AgentBridge does not support transfer downloads")
 	}
 
-	tmpFile, err := os.CreateTemp("", "aerotest-agent-transfer-*.apk")
+	ext := ".apk"
+	if isHarmony {
+		ext = ".hap"
+	}
+	tmpFile, err := os.CreateTemp("", "aerotest-agent-transfer-*"+ext)
 	if err != nil {
-		return fmt.Errorf("create temp apk file: %w", err)
+		return fmt.Errorf("create temp package file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	defer func() {
@@ -326,13 +384,131 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 	}()
 
 	if err := dl.DownloadTransfer(ctx, transferID, tmpFile); err != nil {
-		return fmt.Errorf("download apk transfer %s: %w", transferID, err)
+		return fmt.Errorf("download package transfer %s: %w", transferID, err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("flush temp apk file: %w", err)
+		return fmt.Errorf("flush temp package file: %w", err)
 	}
 
-	return tools.InstallAPK(ctx, serial, tmpPath)
+	if isHarmony {
+		return r.harmony.InstallHAP(ctx, devSnap.Serial, tmpPath)
+	}
+	return tools.InstallAPK(ctx, devSnap.Serial, tmpPath)
+}
+
+func (r *Runtime) handleFilePush(ctx context.Context, pl protocol.FilePushPayload) (protocol.FilePushResult, error) {
+	serial := strings.TrimSpace(pl.Serial)
+	if serial == "" {
+		return protocol.FilePushResult{}, errors.New("device.file.push requires non-empty serial")
+	}
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return protocol.FilePushResult{}, err
+	}
+
+	srcPath := strings.TrimSpace(pl.LocalPath)
+	dataB64 := strings.TrimSpace(pl.DataBase64)
+	transferID := strings.TrimSpace(pl.TransferID)
+
+	var cleanup func()
+	defer func() {
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+
+	switch {
+	case srcPath != "":
+		info, sErr := os.Stat(srcPath)
+		if sErr != nil || !info.Mode().IsRegular() {
+			return protocol.FilePushResult{}, fmt.Errorf("device.file.push invalid localPath %q: %w", srcPath, sErr)
+		}
+
+	case dataB64 != "":
+		cleanB64 := strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+				return -1
+			}
+			return r
+		}, dataB64)
+		decoded, decErr := base64.StdEncoding.DecodeString(cleanB64)
+		if decErr != nil {
+			return protocol.FilePushResult{}, fmt.Errorf("device.file.push decode base64: %w", decErr)
+		}
+		tmpFile, tErr := os.CreateTemp("", "aerotest-file-push-*")
+		if tErr != nil {
+			return protocol.FilePushResult{}, fmt.Errorf("create temp push file: %w", tErr)
+		}
+		tmpPath := tmpFile.Name()
+		cleanup = func() { _ = os.Remove(tmpPath) }
+		if _, wErr := tmpFile.Write(decoded); wErr != nil {
+			_ = tmpFile.Close()
+			return protocol.FilePushResult{}, fmt.Errorf("write temp push file: %w", wErr)
+		}
+		if cErr := tmpFile.Close(); cErr != nil {
+			return protocol.FilePushResult{}, fmt.Errorf("flush temp push file: %w", cErr)
+		}
+		srcPath = tmpPath
+
+	case transferID != "":
+		dl, ok := r.bridge.(TransferDownloader)
+		if !ok || dl == nil {
+			return protocol.FilePushResult{}, errors.New("agentcore: configured AgentBridge does not support transfer downloads")
+		}
+		tmpFile, tErr := os.CreateTemp("", "aerotest-file-push-*")
+		if tErr != nil {
+			return protocol.FilePushResult{}, fmt.Errorf("create temp push file: %w", tErr)
+		}
+		tmpPath := tmpFile.Name()
+		cleanup = func() { _ = os.Remove(tmpPath) }
+		if dErr := dl.DownloadTransfer(ctx, transferID, tmpFile); dErr != nil {
+			_ = tmpFile.Close()
+			return protocol.FilePushResult{}, fmt.Errorf("download file transfer %s: %w", transferID, dErr)
+		}
+		if cErr := tmpFile.Close(); cErr != nil {
+			return protocol.FilePushResult{}, fmt.Errorf("flush temp push file: %w", cErr)
+		}
+		srcPath = tmpPath
+
+	default:
+		return protocol.FilePushResult{}, errors.New("device.file.push requires localPath, dataBase64, or transferId")
+	}
+
+	rawName := strings.TrimSpace(pl.FileName)
+	if rawName == "" && strings.TrimSpace(pl.LocalPath) != "" {
+		rawName = filepath.Base(strings.TrimSpace(pl.LocalPath))
+	}
+	safeName, err := harmony.SanitizeRemoteFileName(rawName)
+	if err != nil {
+		return protocol.FilePushResult{}, err
+	}
+
+	switch devSnap.EffectivePlatform() {
+	case protocol.PlatformHarmonyOS:
+		return r.harmony.PushFile(ctx, devSnap.Serial, srcPath, pl.TargetDir, safeName)
+
+	case protocol.PlatformAndroid:
+		safeDir, dErr := harmony.ValidateRemoteTargetDir(pl.TargetDir, "/sdcard/Download")
+		if dErr != nil {
+			return protocol.FilePushResult{}, dErr
+		}
+		info, sErr := os.Stat(srcPath)
+		if sErr != nil {
+			return protocol.FilePushResult{}, sErr
+		}
+		_ = r.runAndroidShell(ctx, devSnap.Serial, "mkdir -p "+shellSingleQuote(safeDir), 5*time.Second)
+		remotePath := path.Join(safeDir, safeName)
+		if pErr := r.adb.PushFile(ctx, devSnap.Serial, srcPath, remotePath, 0o644); pErr != nil {
+			return protocol.FilePushResult{}, pErr
+		}
+		return protocol.FilePushResult{
+			RemotePath: remotePath,
+			SizeBytes:  info.Size(),
+		}, nil
+
+	default:
+		return protocol.FilePushResult{}, fmt.Errorf("device.file.push is not supported on platform %q", devSnap.EffectivePlatform())
+	}
 }
 
 func (r *Runtime) handleLogcatClear(ctx context.Context, serial string) error {
@@ -340,16 +516,20 @@ func (r *Runtime) handleLogcatClear(ctx context.Context, serial string) error {
 	if serial == "" {
 		return errors.New("device.logcat.clear requires non-empty serial")
 	}
-	if _, err := r.resolveOnlineDevice(ctx, serial); err != nil {
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
 		return err
+	}
+	if devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS {
+		return r.harmony.ClearHilog(ctx, devSnap.Serial)
 	}
 
 	cCtx, cancel := context.WithTimeout(ctx, logcatClearTimeout)
 	defer cancel()
 
-	conn, err := r.adb.OpenShellStream(cCtx, serial, "logcat -c")
+	conn, err := r.adb.OpenShellStream(cCtx, devSnap.Serial, "logcat -c")
 	if err != nil {
-		return fmt.Errorf("adb logcat -c on %s: %w", serial, err)
+		return fmt.Errorf("adb logcat -c on %s: %w", devSnap.Serial, err)
 	}
 	defer conn.Close()
 
@@ -358,7 +538,7 @@ func (r *Runtime) handleLogcatClear(ctx context.Context, serial string) error {
 	}
 	_, err = io.Copy(io.Discard, conn)
 	if err != nil && cCtx.Err() != nil {
-		return fmt.Errorf("adb logcat -c on %s: %w", serial, cCtx.Err())
+		return fmt.Errorf("adb logcat -c on %s: %w", devSnap.Serial, cCtx.Err())
 	}
 	return nil
 }
@@ -373,6 +553,15 @@ func (r *Runtime) handleLogcatStart(ctx context.Context, pl protocol.LogcatStart
 	if err != nil {
 		return err
 	}
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return err
+	}
+	if devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS {
+		return r.startRawDeviceStream(ctx, streamID, devSnap.Serial, false, func(sCtx context.Context) (io.ReadWriteCloser, error) {
+			return r.harmony.OpenHilogStream(sCtx, devSnap.Serial, pl.FilterSpec)
+		})
+	}
 	cmd := "logcat -v threadtime -T 200"
 	if len(tokens) > 0 {
 		quoted := make([]string, len(tokens))
@@ -381,7 +570,7 @@ func (r *Runtime) handleLogcatStart(ctx context.Context, pl protocol.LogcatStart
 		}
 		cmd += " " + strings.Join(quoted, " ")
 	}
-	return r.startRawShellStream(ctx, streamID, serial, cmd, false)
+	return r.startRawShellStream(ctx, streamID, devSnap.Serial, cmd, false)
 }
 
 func (r *Runtime) handleShellStart(ctx context.Context, pl protocol.ShellStartPayload) error {
@@ -390,10 +579,34 @@ func (r *Runtime) handleShellStart(ctx context.Context, pl protocol.ShellStartPa
 	if streamID == "" || serial == "" {
 		return errors.New("device.shell.start requires non-empty streamId and serial")
 	}
-	return r.startRawShellStream(ctx, streamID, serial, "sh", true)
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return err
+	}
+	if devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS {
+		return r.startRawDeviceStream(ctx, streamID, devSnap.Serial, true, func(sCtx context.Context) (io.ReadWriteCloser, error) {
+			return r.harmony.OpenShellStream(sCtx, devSnap.Serial)
+		})
+	}
+	return r.startRawShellStream(ctx, streamID, devSnap.Serial, "sh", true)
 }
 
 func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, shellCmd string, forwardStdin bool) error {
+	return r.startRawDeviceStream(reqCtx, streamID, serial, forwardStdin, func(sCtx context.Context) (io.ReadWriteCloser, error) {
+		conn, err := r.adb.OpenShellStream(sCtx, serial, shellCmd)
+		if err != nil {
+			return nil, fmt.Errorf("open adb shell %q on %s: %w", shellCmd, serial, err)
+		}
+		return conn, nil
+	})
+}
+
+func (r *Runtime) startRawDeviceStream(
+	reqCtx context.Context,
+	streamID, serial string,
+	forwardStdin bool,
+	openFn func(streamCtx context.Context) (io.ReadWriteCloser, error),
+) error {
 	r.mu.Lock()
 	if r.stopping {
 		r.mu.Unlock()
@@ -422,17 +635,17 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 		return fmt.Errorf("open raw stream %q: %w", streamID, err)
 	}
 
-	adbConn, err := r.adb.OpenShellStream(streamCtx, serial, shellCmd)
+	devStream, err := openFn(streamCtx)
 	if err != nil {
 		stopReqWatch()
 		streamCancel()
 		_ = pipe.Close()
-		return fmt.Errorf("open adb shell %q on %s: %w", shellCmd, serial, err)
+		return err
 	}
 
 	// Disarm request-scoped timeout watch once both pipes are connected so the stream outlives HandleControl.
 	if !stopReqWatch() {
-		_ = adbConn.Close()
+		_ = devStream.Close()
 		_ = pipe.Close()
 		streamCancel()
 		if err := reqCtx.Err(); err != nil {
@@ -445,7 +658,7 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 		serial:   serial,
 		cancel:   streamCancel,
 		pipe:     pipe,
-		conn:     adbConn,
+		conn:     devStream,
 	}
 
 	var prev *activeRawStream
@@ -473,12 +686,12 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 		r.mu.Unlock()
 	}
 
-	// Goroutine 1: ADB stdout/stderr -> StreamPipe upstream binary chunks
+	// Goroutine 1: Device stdout/stderr -> StreamPipe upstream binary chunks
 	go func() {
 		defer cleanupStream()
 		buf := make([]byte, rawStreamChunkSize)
 		for {
-			n, rErr := adbConn.Read(buf)
+			n, rErr := devStream.Read(buf)
 			if n > 0 {
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
@@ -492,7 +705,7 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 		}
 	}()
 
-	// Goroutine 2: StreamPipe downstream -> ADB stdin (if shell) & disconnect detector (for both shell and logcat)
+	// Goroutine 2: StreamPipe downstream -> Device stdin (if shell) & disconnect detector (for both shell and logcat/hilog)
 	go func() {
 		defer cleanupStream()
 		for {
@@ -503,7 +716,7 @@ func (r *Runtime) startRawShellStream(reqCtx context.Context, streamID, serial, 
 			if !forwardStdin || len(data) == 0 {
 				continue
 			}
-			if err := writeFullConn(adbConn, data); err != nil {
+			if err := writeFullConn(devStream, data); err != nil {
 				return
 			}
 		}

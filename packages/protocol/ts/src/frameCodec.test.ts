@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  decodeAudioConfig,
   decodeClipboardEvent,
   decodeFrame,
   decodeScreenMeta,
+  encodeAudioConfigFrame,
+  encodeAudioPacketFrame,
   encodeDeviceCommandFrame,
   encodeFrame,
   encodeJpegFrame,
@@ -15,11 +18,15 @@ import {
   encodeTouchFrame,
 } from "./frameCodec";
 import {
+  AUDIO_CODEC_OPUS,
+  AUDIO_CODEC_PCM_S16LE,
   AndroidKeyCode,
   DeviceCommandType,
+  DevicePlatform,
   FrameType,
   KeyAction,
   PROTOCOL_VERSION,
+  ProjectBundle,
   QUALITY_PRESETS,
   TouchAction,
 } from "./types";
@@ -224,5 +231,103 @@ describe("12-byte binary protocol cross-language compatibility", () => {
         new Uint8Array(0)
       )
     ).toThrow(/invalid CLIPBOARD_EVENT frame/);
+
+    expect(() =>
+      decodeAudioConfig(
+        { version: 1, type: FrameType.Ping, flags: 0, timestampUs: 0 },
+        new Uint8Array(8)
+      )
+    ).toThrow(/invalid AUDIO_CONFIG frame/);
+    expect(() =>
+      decodeAudioConfig(
+        { version: 1, type: FrameType.AudioConfig, flags: 0, timestampUs: 0 },
+        new Uint8Array(7)
+      )
+    ).toThrow(/invalid AUDIO_CONFIG frame/);
+  });
+
+  it("encodes and decodes v0.2.0 audio frames (0x08/0x09), volume commands, and HarmonyOS/Suite types", () => {
+    const audioCfgRaw = encodeAudioConfigFrame(48_000, {
+      sampleRate: 48000,
+      channels: 2,
+      codec: AUDIO_CODEC_PCM_S16LE,
+    });
+    expect(toHex(audioCfgRaw)).toBe("01080000000000000000bb800000bb8000020001");
+    const decodedCfgFrame = decodeFrame(audioCfgRaw);
+    expect(decodedCfgFrame.header.type).toBe(FrameType.AudioConfig);
+    expect(decodeAudioConfig(decodedCfgFrame.header, decodedCfgFrame.payload)).toEqual({
+      sampleRate: 48000,
+      channels: 2,
+      codec: AUDIO_CODEC_PCM_S16LE,
+    });
+
+    const opusCfg = decodeFrame(
+      encodeAudioConfigFrame(100, { sampleRate: 48000, channels: 1, codec: AUDIO_CODEC_OPUS })
+    );
+    expect(decodeAudioConfig(opusCfg.header, opusCfg.payload).codec).toBe(2);
+
+    const pcm = new Uint8Array([0x10, 0x20, 0x30, 0x40]);
+    const audioPktRaw = encodeAudioPacketFrame(96_000, pcm);
+    const decodedPkt = decodeFrame(audioPktRaw);
+    expect(decodedPkt.header.type).toBe(FrameType.AudioPacket);
+    expect(decodedPkt.header.timestampUs).toBe(96_000);
+    expect(Array.from(decodedPkt.payload)).toEqual([0x10, 0x20, 0x30, 0x40]);
+
+    for (const volCmd of [
+      DeviceCommandType.VolumeUp,
+      DeviceCommandType.VolumeDown,
+      DeviceCommandType.VolumeMute,
+    ]) {
+      const f = decodeFrame(encodeDeviceCommandFrame(500, volCmd));
+      expect(f.header.type).toBe(FrameType.DeviceCommand);
+      expect(f.header.flags).toBe(volCmd);
+    }
+
+    const platform: DevicePlatform = "harmonyos";
+    const bundle: ProjectBundle = {
+      version: "0.2.0",
+      exportedAt: 1700000000000,
+      project: {
+        id: "p1",
+        workspaceId: "default",
+        name: "Harmony Suite",
+        description: "",
+        createdAt: 1,
+        variables: { ENV: "prod" },
+        popupWatchers: [{ id: "w1", name: "Allow", matchText: "允许", enabled: true }],
+      },
+      elements: [],
+      cases: [
+        {
+          id: "c1",
+          workspaceId: "default",
+          projectId: "p1",
+          name: "Case 1",
+          description: "",
+          platform,
+          folder: "Smoke",
+          priority: "P0",
+          tags: ["harmony"],
+          steps: [
+            { id: "s1", order: 1, name: "Extract", type: "extractText", saveAs: "v1" },
+          ],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      suites: [
+        {
+          id: "su1",
+          workspaceId: "default",
+          projectId: "p1",
+          name: "Daily",
+          description: "",
+          caseIds: ["c1"],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    };
+    expect(bundle.cases[0]?.platform).toBe("harmonyos");
   });
 });

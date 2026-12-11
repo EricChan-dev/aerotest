@@ -683,3 +683,70 @@ func TestWDASession_UnexpectedDisconnectNoGoroutineLeakAndLandscapeRetinaScale(t
 		t.Fatal("sess.Stop() hung: worker goroutine leaked on unexpected disconnect")
 	}
 }
+
+func TestWDASession_BrokenMJPEGHTTP500AndLegacySessionScreenshotFallback(t *testing.T) {
+	// Simulate broken MJPEG endpoint (HTTP 503) + legacy WDA where /screenshot returns 404 and /session/{id}/screenshot succeeds!
+	pngBytes := makeSamplePNG(t, 375, 667)
+	pngB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	brokenMJPEG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer brokenMJPEG.Close()
+
+	wdaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/status":
+			_, _ = w.Write([]byte(`{"sessionId":"legacy_ios12","value":{"ready":true,"os":{"version":"12.5.7"}}}`))
+		case "/screenshot":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"value":{"error":"unknown command"}}`))
+		case "/session/legacy_ios12/screenshot":
+			_, _ = fmt.Fprintf(w, `{"value":%q}`, pngB64)
+		default:
+			_, _ = w.Write([]byte(`{"value":null}`))
+		}
+	}))
+	defer wdaSrv.Close()
+
+	client := NewWDAClient("legacy_udid_12", nil, WDAEndpoint{
+		WDAURL:   wdaSrv.URL,
+		MJPEGURL: brokenMJPEG.URL,
+	})
+	agentPipe, viewerPipe := newTestPipePair()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	sess, err := StartSession(ctx, SessionConfig{
+		SessionID:      "ses_legacy_ios12",
+		Serial:         "legacy_udid_12",
+		PhysicalWidth:  750,
+		PhysicalHeight: 1334,
+		Client:         client,
+		Pipe:           agentPipe,
+	})
+	if err != nil {
+		t.Fatalf("StartSession() error: %v", err)
+	}
+	defer sess.Stop()
+
+	f1, err := viewerPipe.RecvBinaryFrame(ctx)
+	if err != nil {
+		t.Fatalf("recv ScreenMeta: %v", err)
+	}
+	h1, _, _ := protocol.DecodeFrame(f1)
+	if h1.Type != protocol.FrameScreenMeta {
+		t.Fatalf("expected FrameScreenMeta, got 0x%02x", h1.Type)
+	}
+
+	f2, err := viewerPipe.RecvBinaryFrame(ctx)
+	if err != nil {
+		t.Fatalf("recv fallback JPEG: %v", err)
+	}
+	h2, pl2, err := protocol.DecodeFrame(f2)
+	if err != nil || h2.Type != protocol.FrameVideoJPEG || len(pl2) < 4 || pl2[0] != 0xff || pl2[1] != 0xd8 {
+		t.Fatalf("expected valid JPEG frame from /session/{id}/screenshot fallback, got hdr=%+v err=%v", h2, err)
+	}
+}

@@ -1,6 +1,6 @@
 export type DeviceState = "OFFLINE" | "IDLE" | "BUSY";
 
-export type DevicePlatform = "android" | "ios";
+export type DevicePlatform = "android" | "ios" | "harmonyos";
 export type DeviceConnectionType = "usb" | "wifi";
 
 export interface LeaseInfo {
@@ -23,14 +23,44 @@ export interface DeviceSnapshot {
   brand: string;
   model: string;
   androidVersion: string;
+  osVersion?: string;
   sdkInt: number;
   abi: string;
   width: number;
   height: number;
   battery: number;
+  touchFallback?: boolean;
   state: DeviceState;
   lease?: LeaseInfo;
   lastOnlineAt: number;
+}
+
+export function effectiveDevicePlatform(
+  d: Pick<DeviceSnapshot, "platform" | "brand">
+): DevicePlatform {
+  const p = (d.platform ?? "").trim().toLowerCase();
+  if (p === "harmonyos") {
+    return "harmonyos";
+  }
+  if (p === "ios") {
+    return "ios";
+  }
+  if (p === "android") {
+    return "android";
+  }
+  if ((d.brand ?? "").trim().toLowerCase() === "apple") {
+    return "ios";
+  }
+  return "android";
+}
+
+export function isHarmonyOSDevice(
+  d: Pick<DeviceSnapshot, "platform" | "brand" | "osVersion">
+): boolean {
+  return (
+    effectiveDevicePlatform(d) === "harmonyos" ||
+    (d.osVersion ?? "").toLowerCase().includes("harmonyos")
+  );
 }
 
 export type QualityPresetName = "fluent" | "hd" | "original";
@@ -82,6 +112,8 @@ export enum FrameType {
   ClipboardEvent = 0x05,
   Pong = 0x06,
   VideoJpeg = 0x07,
+  AudioConfig = 0x08,
+  AudioPacket = 0x09,
 
   TouchEvent = 0x10,
   ScrollEvent = 0x11,
@@ -91,6 +123,20 @@ export enum FrameType {
   SetQuality = 0x15,
   Ping = 0x16,
   DeviceCommand = 0x17,
+}
+
+export const AUDIO_CODEC_PCM_S16LE = 1;
+export const AUDIO_CODEC_OPUS = 2;
+
+export enum AudioCodec {
+  PCMS16LE = 1,
+  Opus = 2,
+}
+
+export interface AudioConfig {
+  sampleRate: number;
+  channels: number;
+  codec: number;
 }
 
 export enum TouchAction {
@@ -111,6 +157,9 @@ export enum DeviceCommandType {
   ScreenPowerOff = 2,
   ScreenPowerOn = 3,
   ExpandNotifications = 4,
+  VolumeUp = 5,
+  VolumeDown = 6,
+  VolumeMute = 7,
 }
 
 export enum AndroidKeyCode {
@@ -208,7 +257,21 @@ export interface UINode {
   children?: UINode[];
 }
 
-export type UIDumpSource = "uiautomator" | "dumpsys_activity" | "wda";
+export type UIDumpSource = "uiautomator" | "dumpsys_activity" | "wda" | "harmony_uitest";
+
+export interface FilePushPayload {
+  serial: string;
+  fileName: string;
+  targetDir?: string;
+  localPath?: string;
+  dataBase64?: string;
+  transferId?: string;
+}
+
+export interface FilePushResult {
+  remotePath: string;
+  sizeBytes: number;
+}
 
 export interface UIHierarchyResult {
   serial: string;
@@ -304,7 +367,10 @@ export type StepType =
   | "waitMs"
   | "assertExists"
   | "assertTextContains"
-  | "screenshot";
+  | "screenshot"
+  | "extractText"
+  | "ifExistsTap"
+  | "includeCase";
 
 export type StepErrorPolicy = "abort" | "continue";
 
@@ -325,6 +391,9 @@ export interface TestStep {
   endNormY?: number;
   timeoutMs?: number;
   onError?: StepErrorPolicy;
+  saveAs?: string;
+  extractPattern?: string;
+  refCaseId?: string;
 }
 
 export interface TestCase {
@@ -334,9 +403,20 @@ export interface TestCase {
   name: string;
   description: string;
   platform: string;
+  folder?: string;
+  priority?: string;
+  tags?: string[];
   steps: TestStep[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface PopupWatcherRule {
+  id: string;
+  name: string;
+  matchText: string;
+  action?: string;
+  enabled: boolean;
 }
 
 export interface Project {
@@ -344,7 +424,11 @@ export interface Project {
   workspaceId: string;
   name: string;
   description: string;
+  variables?: Record<string, string>;
+  popupWatchers?: PopupWatcherRule[];
+  archived?: boolean;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export type StepRunStatus = "PASS" | "FAIL" | "HEALED" | "SKIPPED";
@@ -360,10 +444,54 @@ export interface StepRunResult {
   healingReason?: string;
   error?: string;
   screenshotBase64?: string;
+  extractedVar?: string;
+  extractedValue?: string;
+  dismissedPopups?: string[];
   durationMs: number;
 }
 
 export type TestRunStatus = "RUNNING" | "PASSED" | "FAILED";
+
+export interface TestSuite {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  name: string;
+  description: string;
+  setupCaseId?: string;
+  caseIds: string[];
+  teardownCaseId?: string;
+  webhookToken?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TestSuiteRun {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  suiteId: string;
+  suiteName: string;
+  triggerSource: string;
+  deviceSerials: string[];
+  status: TestRunStatus;
+  totalRuns: number;
+  passedRuns: number;
+  failedRuns: number;
+  healedSteps: number;
+  runIds: string[];
+  startedAt: number;
+  finishedAt: number;
+}
+
+export interface ProjectBundle {
+  version: string;
+  exportedAt: number;
+  project: Project;
+  elements: SavedElement[];
+  cases: TestCase[];
+  suites: TestSuite[];
+}
 
 export interface TestRun {
   id: string;

@@ -189,6 +189,12 @@ func EncodeScrcpyDeviceCommand(cmd protocol.DeviceCommandType) ([]byte, error) {
 		return []byte{scrcpyCtrlSetScreenPowerMode, scrcpyScreenPowerModeNormal}, nil
 	case protocol.DeviceCmdExpandNotifications:
 		return []byte{scrcpyCtrlExpandNotificationPanel}, nil
+	case protocol.DeviceCmdVolumeUp:
+		return EncodeScrcpyKey(protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 24})
+	case protocol.DeviceCmdVolumeDown:
+		return EncodeScrcpyKey(protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 25})
+	case protocol.DeviceCmdVolumeMute:
+		return EncodeScrcpyKey(protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 164})
 	default:
 		return nil, fmt.Errorf("scrcpy: unsupported device command %d", cmd)
 	}

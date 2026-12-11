@@ -153,9 +153,9 @@ type WDAClient struct {
 	baseURL     string
 	viaUSBMux   bool
 
-	mu            sync.RWMutex
-	wdaSessionID  string
-	windowWidthPt float64
+	mu             sync.RWMutex
+	wdaSessionID   string
+	windowWidthPt  float64
 	windowHeightPt float64
 }
 
@@ -553,7 +553,8 @@ func (c *WDAClient) SetClipboard(ctx context.Context, text string) error {
 	return c.doJSON(ctx, http.MethodPost, "/wda/setPasteboard", payload, nil)
 }
 
-// CaptureScreenshotJPEG fetches GET /screenshot and guarantees valid JPEG bytes (transcoding PNG -> JPEG if required).
+// CaptureScreenshotJPEG fetches GET /screenshot (falling back to /session/{id}/screenshot on legacy WDA)
+// and guarantees valid JPEG bytes (transcoding PNG -> JPEG if required).
 func (c *WDAClient) CaptureScreenshotJPEG(ctx context.Context) ([]byte, error) {
 	sCtx, cancel := context.WithTimeout(ctx, defaultWDAScreenshotTimeout)
 	defer cancel()
@@ -562,7 +563,13 @@ func (c *WDAClient) CaptureScreenshotJPEG(ctx context.Context) ([]byte, error) {
 		Value string `json:"value"`
 	}
 	if err := c.doJSON(sCtx, http.MethodGet, "/screenshot", nil, &resp); err != nil {
-		return nil, err
+		if sCtx.Err() != nil {
+			return nil, err
+		}
+		sid := url.PathEscape(c.sessionID(sCtx))
+		if err2 := c.doJSON(sCtx, http.MethodGet, "/session/"+sid+"/screenshot", nil, &resp); err2 != nil {
+			return nil, err
+		}
 	}
 	cleanB64 := strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
@@ -598,19 +605,19 @@ type wdaSourceEnvelope struct {
 }
 
 type wdaRawNode struct {
-	Type        string       `json:"type"`
-	Name        *string      `json:"name"`
-	Label       *string      `json:"label"`
-	Value       any          `json:"value"`
-	RawID       string       `json:"rawIdentifier"`
-	BundleID    string       `json:"bundleId"`
-	IsEnabled   any          `json:"isEnabled"`
-	IsVisible   any          `json:"isVisible"`
-	IsFocused   any          `json:"isFocused"`
-	IsSelected  any          `json:"isSelected"`
-	IsAccessible any         `json:"isAccessible"`
-	Rect        wdaRect      `json:"rect"`
-	Children    []wdaRawNode `json:"children"`
+	Type         string       `json:"type"`
+	Name         *string      `json:"name"`
+	Label        *string      `json:"label"`
+	Value        any          `json:"value"`
+	RawID        string       `json:"rawIdentifier"`
+	BundleID     string       `json:"bundleId"`
+	IsEnabled    any          `json:"isEnabled"`
+	IsVisible    any          `json:"isVisible"`
+	IsFocused    any          `json:"isFocused"`
+	IsSelected   any          `json:"isSelected"`
+	IsAccessible any          `json:"isAccessible"`
+	Rect         wdaRect      `json:"rect"`
+	Children     []wdaRawNode `json:"children"`
 }
 
 type wdaRect struct {
@@ -1161,12 +1168,20 @@ func (s *Session) runVideoLoop() {
 
 func (s *Session) streamFromMJPEG(hc *http.Client) error {
 	mjpegURL := s.client.ResolveMJPEGURL()
-	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, mjpegURL, nil)
+	mjpegCtx, cancelMJPEG := context.WithCancel(s.ctx)
+	defer cancelMJPEG()
+
+	// Bound TCP connect + HTTP response headers so a blackholed or hung MJPEG port falls back quickly to /screenshot.
+	connectTimer := time.AfterFunc(2500*time.Millisecond, cancelMJPEG)
+
+	req, err := http.NewRequestWithContext(mjpegCtx, http.MethodGet, mjpegURL, nil)
 	if err != nil {
+		connectTimer.Stop()
 		return err
 	}
 
 	resp, err := hc.Do(req)
+	connectTimer.Stop()
 	if err != nil {
 		return err
 	}
@@ -1175,12 +1190,28 @@ func (s *Session) streamFromMJPEG(hc *http.Client) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("mjpeg HTTP %d", resp.StatusCode)
 	}
-	return ReadMJPEGMultipartStream(s.ctx, resp.Header.Get("Content-Type"), resp.Body, s.emitJPEGFrame)
+
+	// Guard against legacy WDA builds that accept port 9100 and send 200 OK headers but stall before emitting a single JPEG frame.
+	var gotFirstFrame atomic.Bool
+	firstFrameTimer := time.AfterFunc(2500*time.Millisecond, func() {
+		if !gotFirstFrame.Load() {
+			cancelMJPEG()
+			_ = resp.Body.Close()
+		}
+	})
+	defer firstFrameTimer.Stop()
+
+	return ReadMJPEGMultipartStream(mjpegCtx, resp.Header.Get("Content-Type"), resp.Body, func(jpegBytes []byte) error {
+		if gotFirstFrame.CompareAndSwap(false, true) {
+			firstFrameTimer.Stop()
+		}
+		return s.emitJPEGFrame(jpegBytes)
+	})
 }
 
 func (s *Session) pollScreenshotsFallback(_ error) error {
 	consecutiveFailures := 0
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 100; i++ {
 		if s.ctx.Err() != nil {
 			return nil
 		}
@@ -1204,8 +1235,8 @@ func (s *Session) pollScreenshotsFallback(_ error) error {
 		s.mu.RLock()
 		fps := int(s.quality.MaxFPS)
 		s.mu.RUnlock()
-		if fps <= 0 || fps > 15 {
-			fps = 12
+		if fps <= 0 || fps > 10 {
+			fps = 10
 		}
 		interval := time.Second / time.Duration(fps)
 		wait := interval - time.Since(t0)
@@ -1466,6 +1497,14 @@ func (s *Session) handleDeviceCommand(cmd protocol.DeviceCommandType) {
 	case protocol.DeviceCmdScreenPowerOn:
 		s.enqueueAction(func(aCtx context.Context) {
 			_ = s.client.Unlock(aCtx)
+		})
+	case protocol.DeviceCmdVolumeUp:
+		s.enqueueAction(func(aCtx context.Context) {
+			_ = s.client.PressButton(aCtx, "volumeUp")
+		})
+	case protocol.DeviceCmdVolumeDown:
+		s.enqueueAction(func(aCtx context.Context) {
+			_ = s.client.PressButton(aCtx, "volumeDown")
 		})
 	}
 }

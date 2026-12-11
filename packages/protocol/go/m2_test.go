@@ -154,6 +154,19 @@ func TestM2ControlTypesAndPayloads(t *testing.T) {
 		{"device.logcat.start", protocol.CtrlLogcatStart, protocol.LogcatStartPayload{StreamID: "raw_logcat_1", Serial: "S1", FilterSpec: "*:E"}},
 		{"device.shell.start", protocol.CtrlShellStart, protocol.ShellStartPayload{StreamID: "raw_shell_1", Serial: "S1"}},
 		{"device.stream.stop", protocol.CtrlStreamStop, protocol.StreamStopPayload{StreamID: "raw_shell_1"}},
+		{"device.file.push", protocol.CtrlFilePush, protocol.FilePushPayload{Serial: "S1", FileName: "demo.txt", TargetDir: "/sdcard/Download", DataBase64: "YWJj"}},
+	}
+
+	if protocol.UIDumpSourceHarmonyUITest != "harmony_uitest" {
+		t.Fatalf("UIDumpSourceHarmonyUITest = %q, want harmony_uitest", protocol.UIDumpSourceHarmonyUITest)
+	}
+	pushAck, err := protocol.NewControlAckData(protocol.FilePushResult{RemotePath: "/sdcard/Download/demo.txt", SizeBytes: 3})
+	if err != nil {
+		t.Fatalf("NewControlAckData(FilePushResult): %v", err)
+	}
+	pushRes, err := protocol.DecodeControlAckData[protocol.FilePushResult](pushAck)
+	if err != nil || pushRes.RemotePath != "/sdcard/Download/demo.txt" || pushRes.SizeBytes != 3 {
+		t.Fatalf("DecodeControlAckData(FilePushResult) = %+v, err=%v", pushRes, err)
 	}
 
 	for _, tc := range cases {

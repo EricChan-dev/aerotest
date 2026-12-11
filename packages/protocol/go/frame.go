@@ -29,6 +29,8 @@ const (
 	FrameClipboardEvent FrameType = 0x05
 	FramePong           FrameType = 0x06
 	FrameVideoJPEG      FrameType = 0x07
+	FrameAudioConfig    FrameType = 0x08
+	FrameAudioPacket    FrameType = 0x09
 
 	// Downstream: Web -> Server -> Agent
 	FrameTouchEvent    FrameType = 0x10
@@ -80,6 +82,43 @@ func EncodeVideoFrame(frameType FrameType, flags uint16, ptsUs uint64, annexBNAL
 
 func EncodeJPEGFrame(ptsUs uint64, jpegBytes []byte) []byte {
 	return EncodeFrame(FrameVideoJPEG, 0, ptsUs, jpegBytes)
+}
+
+const (
+	AudioCodecPCMS16LE uint16 = 1
+	AudioCodecOpus     uint16 = 2
+)
+
+type AudioConfig struct {
+	SampleRate uint32
+	Channels   uint16
+	Codec      uint16
+}
+
+func EncodeAudioConfigFrame(tsUs uint64, cfg AudioConfig) []byte {
+	var pl [8]byte
+	binary.BigEndian.PutUint32(pl[0:4], cfg.SampleRate)
+	binary.BigEndian.PutUint16(pl[4:6], cfg.Channels)
+	binary.BigEndian.PutUint16(pl[6:8], cfg.Codec)
+	return EncodeFrame(FrameAudioConfig, 0, tsUs, pl[:])
+}
+
+func DecodeAudioConfig(hdr FrameHeader, payload []byte) (AudioConfig, error) {
+	if hdr.Type != FrameAudioConfig {
+		return AudioConfig{}, ErrUnexpectedFrame
+	}
+	if len(payload) != 8 {
+		return AudioConfig{}, ErrInvalidPayloadSize
+	}
+	return AudioConfig{
+		SampleRate: binary.BigEndian.Uint32(payload[0:4]),
+		Channels:   binary.BigEndian.Uint16(payload[4:6]),
+		Codec:      binary.BigEndian.Uint16(payload[6:8]),
+	}, nil
+}
+
+func EncodeAudioPacketFrame(ptsUs uint64, audioBytes []byte) []byte {
+	return EncodeFrame(FrameAudioPacket, 0, ptsUs, audioBytes)
 }
 
 type ScreenMeta struct {
@@ -308,6 +347,9 @@ const (
 	DeviceCmdScreenPowerOff      DeviceCommandType = 2
 	DeviceCmdScreenPowerOn       DeviceCommandType = 3
 	DeviceCmdExpandNotifications DeviceCommandType = 4
+	DeviceCmdVolumeUp            DeviceCommandType = 5
+	DeviceCmdVolumeDown          DeviceCommandType = 6
+	DeviceCmdVolumeMute          DeviceCommandType = 7
 )
 
 func EncodeDeviceCommandFrame(tsUs uint64, cmd DeviceCommandType) []byte {

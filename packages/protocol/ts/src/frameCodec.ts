@@ -1,4 +1,5 @@
 import {
+  AudioConfig,
   DeviceCommandType,
   FRAME_HEADER_SIZE,
   FrameHeader,
@@ -138,4 +139,29 @@ export function encodeDeviceCommandFrame(tsUs: number, cmd: DeviceCommandType): 
 
 export function encodeJpegFrame(tsUs: number, jpegBytes: Uint8Array): Uint8Array {
   return encodeFrame(FrameType.VideoJpeg, 0, tsUs, jpegBytes);
+}
+
+export function encodeAudioConfigFrame(tsUs: number, cfg: AudioConfig): Uint8Array {
+  const pl = new Uint8Array(8);
+  const view = new DataView(pl.buffer);
+  view.setUint32(0, cfg.sampleRate >>> 0, false);
+  view.setUint16(4, cfg.channels & 0xffff, false);
+  view.setUint16(6, cfg.codec & 0xffff, false);
+  return encodeFrame(FrameType.AudioConfig, 0, tsUs, pl);
+}
+
+export function decodeAudioConfig(header: FrameHeader, payload: Uint8Array): AudioConfig {
+  if (header.type !== FrameType.AudioConfig || payload.byteLength !== 8) {
+    throw new Error("invalid AUDIO_CONFIG frame");
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  return {
+    sampleRate: view.getUint32(0, false),
+    channels: view.getUint16(4, false),
+    codec: view.getUint16(6, false),
+  };
+}
+
+export function encodeAudioPacketFrame(ptsUs: number, audioBytes: Uint8Array): Uint8Array {
+  return encodeFrame(FrameType.AudioPacket, 0, ptsUs, audioBytes);
 }

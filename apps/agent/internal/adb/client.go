@@ -302,6 +302,13 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		return protocol.DeviceSnapshot{}, err
 	}
 
+	// Best-effort HarmonyOS 2.0–4.2 dual-framework fingerprint probe.
+	harmonyVer, _ := queryProp("getprop hw_sc.build.platform.version")
+	if harmonyVer == "" {
+		harmonyVer, _ = queryProp("getprop ro.build.version.harmony")
+	}
+	osVersion := formatADBOSVersion(release, harmonyVer)
+
 	connType := protocol.ConnectionUSB
 	if strings.Contains(serial, ":") {
 		connType = protocol.ConnectionWiFi
@@ -315,6 +322,7 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		Brand:          brand,
 		Model:          model,
 		AndroidVersion: release,
+		OSVersion:      osVersion,
 		SDKInt:         sdkInt,
 		ABI:            abi,
 		Width:          width,
@@ -323,6 +331,24 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		State:          protocol.DeviceStateIdle,
 		LastOnlineAt:   time.Now().UnixMilli(),
 	}, nil
+}
+
+func formatADBOSVersion(androidRelease, harmonyVer string) string {
+	hv := strings.TrimSpace(harmonyVer)
+	if hv != "" {
+		if strings.HasPrefix(strings.ToLower(hv), "harmonyos") {
+			return hv
+		}
+		return "HarmonyOS " + hv
+	}
+	ar := strings.TrimSpace(androidRelease)
+	if ar != "" {
+		if strings.HasPrefix(strings.ToLower(ar), "android") {
+			return ar
+		}
+		return "Android " + ar
+	}
+	return ""
 }
 
 // ReadBattery queries `dumpsys battery` on `serial` (bounded by 3s post-dial timeout) and parses `level: N`.

@@ -97,3 +97,43 @@ func TestDeviceSnapshotDefaultsAndJPEGFrame(t *testing.T) {
 		t.Fatalf("unexpected decoded JPEG frame: hdr=%+v len=%d", hdr, len(pl))
 	}
 }
+
+func TestDeviceSnapshotHarmonyOSPlatformAndDetection(t *testing.T) {
+	nextDev := protocol.DeviceSnapshot{
+		Serial:    "FMR0224912000888",
+		Platform:  "HarmonyOS",
+		Brand:     "HUAWEI",
+		Model:     "ALN-AL00",
+		OSVersion: "HarmonyOS NEXT 5.0.0",
+	}
+	if got := nextDev.EffectivePlatform(); got != protocol.PlatformHarmonyOS {
+		t.Fatalf("EffectivePlatform(HarmonyOS NEXT) = %q, want %q", got, protocol.PlatformHarmonyOS)
+	}
+	if !nextDev.IsHarmonyOS() {
+		t.Fatal("expected IsHarmonyOS() == true for HarmonyOS NEXT")
+	}
+
+	dualFrameworkDev := protocol.DeviceSnapshot{
+		Serial:         "HMA-AL00-123",
+		Platform:       protocol.PlatformAndroid,
+		Brand:          "HUAWEI",
+		AndroidVersion: "12",
+		OSVersion:      "HarmonyOS 4.2.0",
+		TouchFallback:  true,
+	}
+	if got := dualFrameworkDev.EffectivePlatform(); got != protocol.PlatformAndroid {
+		t.Fatalf("EffectivePlatform(HarmonyOS 4.2 dual-framework) = %q, want android", got)
+	}
+	if !dualFrameworkDev.IsHarmonyOS() {
+		t.Fatal("expected IsHarmonyOS() == true when OSVersion contains HarmonyOS")
+	}
+
+	plainAndroid := protocol.DeviceSnapshot{
+		Serial:    "Pixel7",
+		Platform:  protocol.PlatformAndroid,
+		OSVersion: "Android 14",
+	}
+	if plainAndroid.IsHarmonyOS() {
+		t.Fatal("expected IsHarmonyOS() == false for plain Android")
+	}
+}

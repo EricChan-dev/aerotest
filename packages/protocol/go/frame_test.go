@@ -261,6 +261,9 @@ func TestAllBinaryFrameTypesRoundTrip(t *testing.T) {
 		protocol.DeviceCmdScreenPowerOff,
 		protocol.DeviceCmdScreenPowerOn,
 		protocol.DeviceCmdExpandNotifications,
+		protocol.DeviceCmdVolumeUp,
+		protocol.DeviceCmdVolumeDown,
+		protocol.DeviceCmdVolumeMute,
 	} {
 		cmdFrame := protocol.EncodeDeviceCommandFrame(777, wantCmd)
 		hdr, pl, err = protocol.DecodeFrame(cmdFrame)
@@ -271,6 +274,29 @@ func TestAllBinaryFrameTypesRoundTrip(t *testing.T) {
 		if err != nil || gotCmd != wantCmd {
 			t.Fatalf("DecodeDeviceCommand mismatch: got=%v want=%v err=%v", gotCmd, wantCmd, err)
 		}
+	}
+
+	// 12. Upstream 0x08 AUDIO_CONFIG & 0x09 AUDIO_PACKET
+	for _, wantAudioCfg := range []protocol.AudioConfig{
+		{SampleRate: 48000, Channels: 2, Codec: protocol.AudioCodecPCMS16LE},
+		{SampleRate: 48000, Channels: 1, Codec: protocol.AudioCodecOpus},
+	} {
+		acFrame := protocol.EncodeAudioConfigFrame(111_222, wantAudioCfg)
+		hdr, pl, err = protocol.DecodeFrame(acFrame)
+		if err != nil || hdr.Type != protocol.FrameAudioConfig || hdr.TimestampUs != 111_222 || len(pl) != 8 {
+			t.Fatalf("DecodeFrame(audio_config) mismatch: hdr=%+v len=%d err=%v", hdr, len(pl), err)
+		}
+		gotAudioCfg, err := protocol.DecodeAudioConfig(hdr, pl)
+		if err != nil || gotAudioCfg != wantAudioCfg {
+			t.Fatalf("DecodeAudioConfig mismatch: got=%+v want=%+v err=%v", gotAudioCfg, wantAudioCfg, err)
+		}
+	}
+
+	pcmSamples := []byte{0x01, 0x02, 0xfe, 0xff, 0x10, 0x20}
+	apFrame := protocol.EncodeAudioPacketFrame(333_444, pcmSamples)
+	hdr, pl, err = protocol.DecodeFrame(apFrame)
+	if err != nil || hdr.Type != protocol.FrameAudioPacket || hdr.TimestampUs != 333_444 || !bytes.Equal(pl, pcmSamples) {
+		t.Fatalf("DecodeFrame(audio_packet) mismatch: hdr=%+v pl=%x err=%v", hdr, pl, err)
 	}
 }
 
@@ -328,9 +354,15 @@ func TestDecodeFrameValidationErrors(t *testing.T) {
 		if _, err := protocol.DecodeDeviceCommand(pongHdr, nil); !errors.Is(err, protocol.ErrUnexpectedFrame) {
 			t.Fatalf("DecodeDeviceCommand expected ErrUnexpectedFrame, got %v", err)
 		}
+		if _, err := protocol.DecodeAudioConfig(pingHdr, make([]byte, 8)); !errors.Is(err, protocol.ErrUnexpectedFrame) {
+			t.Fatalf("DecodeAudioConfig expected ErrUnexpectedFrame, got %v", err)
+		}
 	})
 
 	t.Run("ErrInvalidPayloadSize", func(t *testing.T) {
+		if _, err := protocol.DecodeAudioConfig(protocol.FrameHeader{Type: protocol.FrameAudioConfig}, make([]byte, 7)); !errors.Is(err, protocol.ErrInvalidPayloadSize) {
+			t.Fatalf("DecodeAudioConfig expected ErrInvalidPayloadSize, got %v", err)
+		}
 		if _, err := protocol.DecodeScreenMeta(protocol.FrameHeader{Type: protocol.FrameScreenMeta}, make([]byte, 7)); !errors.Is(err, protocol.ErrInvalidPayloadSize) {
 			t.Fatalf("DecodeScreenMeta expected ErrInvalidPayloadSize, got %v", err)
 		}

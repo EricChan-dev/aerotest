@@ -6,8 +6,9 @@ import "strings"
 const DefaultWorkspaceID = "default"
 
 const (
-	PlatformAndroid = "android"
-	PlatformIOS     = "ios"
+	PlatformAndroid   = "android"
+	PlatformIOS       = "ios"
+	PlatformHarmonyOS = "harmonyos"
 
 	ConnectionUSB  = "usb"
 	ConnectionWiFi = "wifi"
@@ -41,19 +42,25 @@ type DeviceSnapshot struct {
 	Brand          string      `json:"brand"`
 	Model          string      `json:"model"`
 	AndroidVersion string      `json:"androidVersion"`
+	OSVersion      string      `json:"osVersion,omitempty"`
 	SDKInt         int         `json:"sdkInt"`
 	ABI            string      `json:"abi"`
 	Width          int         `json:"width"`
 	Height         int         `json:"height"`
 	Battery        int         `json:"battery"`
+	TouchFallback  bool        `json:"touchFallback,omitempty"`
 	State          DeviceState `json:"state"`
 	Lease          *LeaseInfo  `json:"lease,omitempty"`
 	LastOnlineAt   int64       `json:"lastOnlineAt"`
 }
 
-// EffectivePlatform returns "ios" or "android" (defaulting backward-compatibly to "android", or "ios" when Brand is Apple).
+// EffectivePlatform returns "harmonyos", "ios", or "android" (defaulting backward-compatibly to "android", or "ios" when Brand is Apple).
 func (d DeviceSnapshot) EffectivePlatform() string {
-	switch strings.ToLower(strings.TrimSpace(d.Platform)) {
+	trimmed := strings.TrimSpace(d.Platform)
+	if strings.EqualFold(trimmed, PlatformHarmonyOS) {
+		return PlatformHarmonyOS
+	}
+	switch strings.ToLower(trimmed) {
 	case PlatformIOS:
 		return PlatformIOS
 	case PlatformAndroid:
@@ -63,6 +70,13 @@ func (d DeviceSnapshot) EffectivePlatform() string {
 		return PlatformIOS
 	}
 	return PlatformAndroid
+}
+
+// IsHarmonyOS returns true when the device is HarmonyOS NEXT (platform == "harmonyos")
+// or HarmonyOS 2.0–4.2 dual-framework (OSVersion contains "harmonyos").
+func (d DeviceSnapshot) IsHarmonyOS() bool {
+	return d.EffectivePlatform() == PlatformHarmonyOS ||
+		strings.Contains(strings.ToLower(d.OSVersion), "harmonyos")
 }
 
 // EffectiveConnectionType returns "wifi" or "usb" (defaulting backward-compatibly to "usb").

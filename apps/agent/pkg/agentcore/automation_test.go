@@ -8,9 +8,11 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,12 @@ import (
 
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 )
+
+type ioReadWriteCloser = io.ReadWriteCloser
+
+func readFileBytes(p string) ([]byte, error) {
+	return os.ReadFile(p)
+}
 
 type recordingAutomationADB struct {
 	*fakeADB
@@ -231,4 +239,436 @@ func TestRuntime_HandleAutomationAction_AndroidAndIOS(t *testing.T) {
 			t.Fatalf("expected WDA endpoint %q in:\n%s", expected, pathsJoined)
 		}
 	}
+}
+
+type fakeHarmonyProvider struct {
+	mu             sync.Mutex
+	devices        []protocol.DeviceSnapshot
+	apps           []protocol.AppPackageInfo
+	installedHAP   []byte
+	launchedApp    string
+	stoppedApp     string
+	uninstalledApp string
+	pushedPath     string
+	pushedBytes    []byte
+	uiResult       protocol.UIHierarchyResult
+	clearedHilog   bool
+	shellCmds      []string
+	screenshotJPEG []byte
+	hilogStreamFn  func(filter string) (net.Conn, error)
+	shellStreamFn  func() (net.Conn, error)
+}
+
+func (f *fakeHarmonyProvider) DiscoverDevices(_ context.Context) ([]protocol.DeviceSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make([]protocol.DeviceSnapshot, len(f.devices))
+	copy(cp, f.devices)
+	return cp, nil
+}
+
+func (f *fakeHarmonyProvider) ListApps(_ context.Context, _ string, includeSystem bool) ([]protocol.AppPackageInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []protocol.AppPackageInfo
+	for _, a := range f.apps {
+		if !includeSystem && a.IsSystem {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (f *fakeHarmonyProvider) InstallHAP(_ context.Context, _, localPath string) error {
+	b, err := readFileBytes(localPath)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.installedHAP = b
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) LaunchApp(_ context.Context, _, bundle string) error {
+	f.mu.Lock()
+	f.launchedApp = bundle
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) StopApp(_ context.Context, _, bundle string) error {
+	f.mu.Lock()
+	f.stoppedApp = bundle
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) UninstallApp(_ context.Context, _, bundle string) error {
+	f.mu.Lock()
+	f.uninstalledApp = bundle
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) PushFile(_ context.Context, _, localPath, remoteDir, fileName string) (protocol.FilePushResult, error) {
+	b, err := readFileBytes(localPath)
+	if err != nil {
+		return protocol.FilePushResult{}, err
+	}
+	dir := strings.TrimSpace(remoteDir)
+	if dir == "" {
+		dir = "/data/local/tmp/Download"
+	}
+	remote := dir + "/" + fileName
+	f.mu.Lock()
+	f.pushedPath = remote
+	f.pushedBytes = b
+	f.mu.Unlock()
+	return protocol.FilePushResult{RemotePath: remote, SizeBytes: int64(len(b))}, nil
+}
+
+func (f *fakeHarmonyProvider) DumpUIHierarchy(_ context.Context, udid string, w, h int) (protocol.UIHierarchyResult, error) {
+	f.mu.Lock()
+	res := f.uiResult
+	f.mu.Unlock()
+	res.Serial = udid
+	res.Width = w
+	res.Height = h
+	return res, nil
+}
+
+func (f *fakeHarmonyProvider) ClearHilog(_ context.Context, _ string) error {
+	f.mu.Lock()
+	f.clearedHilog = true
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) OpenHilogStream(_ context.Context, _, filter string) (ioReadWriteCloser, error) {
+	if f.hilogStreamFn != nil {
+		return f.hilogStreamFn(filter)
+	}
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+
+func (f *fakeHarmonyProvider) OpenShellStream(_ context.Context, _ string) (ioReadWriteCloser, error) {
+	if f.shellStreamFn != nil {
+		return f.shellStreamFn()
+	}
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+
+func (f *fakeHarmonyProvider) ExecShellAction(_ context.Context, _, cmd string) error {
+	f.mu.Lock()
+	f.shellCmds = append(f.shellCmds, cmd)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeHarmonyProvider) CaptureScreenJPEG(_ context.Context, _, _ string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Clone(f.screenshotJPEG), nil
+}
+
+func TestRuntime_HarmonyOSHotplugAppsFilePushHilogShellAndAutomation(t *testing.T) {
+	bridge := newM2FakeBridge()
+	bridge.transfers["tr_hap_01"] = []byte("FAKE_HARMONY_HAP_BINARY")
+
+	baseADB := newFakeADB()
+	baseADB.initial["Qin2Pro1911000823"] = "device"
+	baseADB.snapshots["Qin2Pro1911000823"] = protocol.DeviceSnapshot{
+		Serial:   "Qin2Pro1911000823",
+		Platform: protocol.PlatformAndroid,
+		Model:    "Qin 2 Pro",
+		Width:    576,
+		Height:   1440,
+		SDKInt:   28,
+	}
+	var androidPushedPath string
+	var androidPushedData []byte
+	adbWithPush := &filePushFakeADB{
+		m2FakeADB: &m2FakeADB{fakeADB: baseADB},
+		onPush: func(localPath, remotePath string) error {
+			b, err := os.ReadFile(localPath)
+			if err != nil {
+				return err
+			}
+			androidPushedPath = remotePath
+			androidPushedData = b
+			return nil
+		},
+	}
+
+	const hmUDID = "FMR0224912000888"
+	baseADB.inspectErrs[hmUDID] = io.ErrUnexpectedEOF
+
+	fakeJPEG := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9}
+	hmMock := &fakeHarmonyProvider{
+		devices: []protocol.DeviceSnapshot{
+			{
+				Serial:         hmUDID,
+				Platform:       protocol.PlatformHarmonyOS,
+				ConnectionType: protocol.ConnectionUSB,
+				Brand:          "HUAWEI",
+				Model:          "ALN-AL00",
+				OSVersion:      "HarmonyOS NEXT 5.0.0",
+				AndroidVersion: "HarmonyOS NEXT 5.0.0",
+				SDKInt:         13,
+				Width:          1260,
+				Height:         2720,
+				Battery:        88,
+			},
+		},
+		apps: []protocol.AppPackageInfo{
+			{PackageName: "com.example.hmapp", IsSystem: false},
+			{PackageName: "com.ohos.systemui", IsSystem: true},
+		},
+		uiResult: protocol.UIHierarchyResult{
+			DumpSource: protocol.UIDumpSourceHarmonyUITest,
+			Root:       protocol.UINode{ID: "0", ClassName: "root"},
+		},
+		screenshotJPEG: fakeJPEG,
+		hilogStreamFn: func(_ string) (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			go func() {
+				_, _ = c2.Write([]byte("12-11 08:00:00.000 1024 1024 I A00001/HMApp: hilog_ready\n"))
+				buf := make([]byte, 32)
+				_, _ = c2.Read(buf)
+			}()
+			return c1, nil
+		},
+		shellStreamFn: func() (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			go func() {
+				defer c2.Close()
+				buf := make([]byte, 128)
+				n, err := c2.Read(buf)
+				if err == nil && n > 0 {
+					_, _ = c2.Write([]byte("HDC_SH:" + string(buf[:n])))
+				}
+			}()
+			return c1, nil
+		},
+	}
+
+	rt, err := NewRuntime(Config{
+		AgentID:             "agent-tristack",
+		Bridge:              bridge,
+		ADB:                 adbWithPush,
+		Harmony:             hmMock,
+		HarmonyPollInterval: 40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = rt.Run(runCtx) }()
+
+	_ = bridge.waitForControl(t, protocol.CtrlAgentRegister, 2*time.Second)
+	hmUpsert := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, 2*time.Second)
+	hmSnap, err := protocol.DecodeControlPayload[protocol.DeviceSnapshot](hmUpsert)
+	if err != nil || hmSnap.Serial != hmUDID || hmSnap.Platform != protocol.PlatformHarmonyOS {
+		t.Fatalf("expected HarmonyOS device.upsert, got %+v err=%v", hmSnap, err)
+	}
+
+	// Verify ADB hotplug updates do NOT clobber online HarmonyOS device!
+	baseADB.trackCh <- map[string]string{"Qin2Pro1911000823": "device"}
+	time.Sleep(50 * time.Millisecond)
+	devs := rt.Devices()
+	if len(devs) != 2 {
+		t.Fatalf("expected both Android and HarmonyOS devices online (2), got %d: %+v", len(devs), devs)
+	}
+
+	ctx := context.Background()
+
+	// 1. CtrlAppsList on HarmonyOS
+	listEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAppsList, "hm_1", 1, protocol.AppsListPayload{Serial: hmUDID})
+	listAck, err := rt.HandleControl(ctx, listEnv)
+	if err != nil || !listAck.OK {
+		t.Fatalf("Harmony CtrlAppsList failed: ack=%+v err=%v", listAck, err)
+	}
+	hmApps, err := protocol.DecodeControlAckData[[]protocol.AppPackageInfo](listAck)
+	if err != nil || len(hmApps) != 1 || hmApps[0].PackageName != "com.example.hmapp" {
+		t.Fatalf("unexpected Harmony apps: %+v err=%v", hmApps, err)
+	}
+
+	// 2. CtrlAppInstall (.hap), Launch, Stop, Uninstall on HarmonyOS
+	instEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAppInstall, "hm_2", 1, protocol.AppInstallPayload{
+		Serial:     hmUDID,
+		FileName:   "entry-default.hap",
+		TransferID: "tr_hap_01",
+	})
+	if ack, err := rt.HandleControl(ctx, instEnv); err != nil || !ack.OK {
+		t.Fatalf("Harmony CtrlAppInstall failed: ack=%+v err=%v", ack, err)
+	}
+	if string(hmMock.installedHAP) != "FAKE_HARMONY_HAP_BINARY" {
+		t.Fatalf("installedHAP = %q", string(hmMock.installedHAP))
+	}
+	for _, ct := range []protocol.ControlType{protocol.CtrlAppLaunch, protocol.CtrlAppStop, protocol.CtrlAppUninstall} {
+		env, _ := protocol.NewControlEnvelope(ct, "hm_act", 1, protocol.AppPackagePayload{
+			Serial:      hmUDID,
+			PackageName: "com.example.hmapp",
+		})
+		if ack, err := rt.HandleControl(ctx, env); err != nil || !ack.OK {
+			t.Fatalf("Harmony %s failed: ack=%+v err=%v", ct, ack, err)
+		}
+	}
+	if hmMock.launchedApp != "com.example.hmapp" || hmMock.stoppedApp != "com.example.hmapp" || hmMock.uninstalledApp != "com.example.hmapp" {
+		t.Fatalf("Harmony lifecycle mismatch: launch=%q stop=%q uninst=%q", hmMock.launchedApp, hmMock.stoppedApp, hmMock.uninstalledApp)
+	}
+
+	// 3. CtrlFilePush on BOTH HarmonyOS and Android (with path traversal sanitization)
+	pushPayloadB64 := base64.StdEncoding.EncodeToString([]byte("HELLO_DIRECT_PUSH"))
+	hmPushEnv, _ := protocol.NewControlEnvelope(protocol.CtrlFilePush, "hm_push", 1, protocol.FilePushPayload{
+		Serial:     hmUDID,
+		FileName:   "../secret/config.json",
+		DataBase64: pushPayloadB64,
+	})
+	hmPushAck, err := rt.HandleControl(ctx, hmPushEnv)
+	if err != nil || !hmPushAck.OK {
+		t.Fatalf("Harmony CtrlFilePush failed: ack=%+v err=%v", hmPushAck, err)
+	}
+	hmPushRes, _ := protocol.DecodeControlAckData[protocol.FilePushResult](hmPushAck)
+	if hmPushRes.RemotePath != "/data/local/tmp/Download/config.json" || string(hmMock.pushedBytes) != "HELLO_DIRECT_PUSH" {
+		t.Fatalf("unexpected Harmony FilePushResult: %+v data=%q", hmPushRes, string(hmMock.pushedBytes))
+	}
+
+	andPushEnv, _ := protocol.NewControlEnvelope(protocol.CtrlFilePush, "and_push", 1, protocol.FilePushPayload{
+		Serial:     "Qin2Pro1911000823",
+		FileName:   "../../demo_video.mp4",
+		DataBase64: pushPayloadB64,
+	})
+	andPushAck, err := rt.HandleControl(ctx, andPushEnv)
+	if err != nil || !andPushAck.OK {
+		t.Fatalf("Android CtrlFilePush failed: ack=%+v err=%v", andPushAck, err)
+	}
+	andPushRes, _ := protocol.DecodeControlAckData[protocol.FilePushResult](andPushAck)
+	if andPushRes.RemotePath != "/sdcard/Download/demo_video.mp4" || androidPushedPath != "/sdcard/Download/demo_video.mp4" || string(androidPushedData) != "HELLO_DIRECT_PUSH" {
+		t.Fatalf("unexpected Android FilePushResult: %+v path=%q data=%q", andPushRes, androidPushedPath, string(androidPushedData))
+	}
+
+	// 4. CtrlUIDump on HarmonyOS
+	uiEnv, _ := protocol.NewControlEnvelope(protocol.CtrlUIDump, "hm_ui", 1, protocol.UIDumpPayload{Serial: hmUDID})
+	uiAck, err := rt.HandleControl(ctx, uiEnv)
+	if err != nil || !uiAck.OK {
+		t.Fatalf("Harmony CtrlUIDump failed: ack=%+v err=%v", uiAck, err)
+	}
+	uiTree, _ := protocol.DecodeControlAckData[protocol.UIHierarchyResult](uiAck)
+	if uiTree.DumpSource != protocol.UIDumpSourceHarmonyUITest || uiTree.Width != 1260 || uiTree.Height != 2720 {
+		t.Fatalf("unexpected Harmony UI dump: %+v", uiTree)
+	}
+
+	// 5. Hilog clear, Hilog stream, and interactive HDC Shell stream
+	clrEnv, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatClear, "hm_clr", 1, protocol.LogcatClearPayload{Serial: hmUDID})
+	if ack, err := rt.HandleControl(ctx, clrEnv); err != nil || !ack.OK || !hmMock.clearedHilog {
+		t.Fatalf("Harmony CtrlLogcatClear failed: ack=%+v err=%v", ack, err)
+	}
+
+	hilogEnv, _ := protocol.NewControlEnvelope(protocol.CtrlLogcatStart, "hm_hl", 1, protocol.LogcatStartPayload{
+		StreamID: "hm_hilog_1",
+		Serial:   hmUDID,
+	})
+	if ack, err := rt.HandleControl(ctx, hilogEnv); err != nil || !ack.OK {
+		t.Fatalf("Harmony CtrlLogcatStart failed: ack=%+v err=%v", ack, err)
+	}
+	bridge.mu.Lock()
+	hlPipe := bridge.realPipes["hm_hilog_1"]
+	bridge.mu.Unlock()
+	ioCtx, ioCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer ioCancel()
+	hlChunk, err := hlPipe.RecvBinaryFrame(ioCtx)
+	if err != nil || !strings.Contains(string(hlChunk), "hilog_ready") {
+		t.Fatalf("Harmony hilog recv = %q err=%v", string(hlChunk), err)
+	}
+
+	shEnv, _ := protocol.NewControlEnvelope(protocol.CtrlShellStart, "hm_sh", 1, protocol.ShellStartPayload{
+		StreamID: "hm_shell_1",
+		Serial:   hmUDID,
+	})
+	if ack, err := rt.HandleControl(ctx, shEnv); err != nil || !ack.OK {
+		t.Fatalf("Harmony CtrlShellStart failed: ack=%+v err=%v", ack, err)
+	}
+	bridge.mu.Lock()
+	shPipe := bridge.realPipes["hm_shell_1"]
+	bridge.mu.Unlock()
+	_ = shPipe.SendBinaryFrame(ioCtx, []byte("param get const.ohos.fullname\n"))
+	shReply, err := shPipe.RecvBinaryFrame(ioCtx)
+	if err != nil || string(shReply) != "HDC_SH:param get const.ohos.fullname\n" {
+		t.Fatalf("Harmony shell reply = %q err=%v", string(shReply), err)
+	}
+
+	// 6. CtrlAutomationAction on HarmonyOS
+	for _, pl := range []protocol.AutomationActionPayload{
+		{Serial: hmUDID, Action: protocol.AutomationActionTap, X: 300, Y: 500},
+		{Serial: hmUDID, Action: protocol.AutomationActionDoubleTap, X: 300, Y: 500},
+		{Serial: hmUDID, Action: protocol.AutomationActionLongPress, X: 400, Y: 600, DurationMs: 800},
+		{Serial: hmUDID, Action: protocol.AutomationActionSwipe, X: 500, Y: 1800, EndX: 500, EndY: 600, DurationMs: 400},
+		{Serial: hmUDID, Action: protocol.AutomationActionInputText, X: 300, Y: 500, Text: "鸿蒙NEXT'$(uname)"},
+		{Serial: hmUDID, Action: protocol.AutomationActionKeyEvent, KeyCode: 3},
+		{Serial: hmUDID, Action: protocol.AutomationActionScreenshot},
+	} {
+		env, _ := protocol.NewControlEnvelope(protocol.CtrlAutomationAction, "hm_auto", 1, pl)
+		ack, aErr := rt.HandleControl(ctx, env)
+		if aErr != nil || !ack.OK {
+			t.Fatalf("Harmony automation %s failed: ack=%+v err=%v", pl.Action, ack, aErr)
+		}
+		if pl.Action == protocol.AutomationActionScreenshot {
+			res, _ := protocol.DecodeControlAckData[protocol.AutomationActionResult](ack)
+			if res.ScreenshotBase64 != base64.StdEncoding.EncodeToString(fakeJPEG) {
+				t.Fatalf("Harmony screenshot mismatch: %q", res.ScreenshotBase64)
+			}
+		}
+	}
+
+	hmMock.mu.Lock()
+	gotCmds := strings.Join(hmMock.shellCmds, "\n")
+	hmMock.mu.Unlock()
+	for _, want := range []string{
+		"uitest uiInput click 300 500",
+		"uitest uiInput doubleClick 300 500",
+		"uitest uiInput longClick 400 600",
+		"uitest uiInput swipe 500 1800 500 600 3000",
+		`uitest uiInput inputText 300 500 '鸿蒙NEXT'\''$(uname)'`,
+		"uitest uiInput keyEvent Home",
+	} {
+		if !strings.Contains(gotCmds, want) {
+			t.Fatalf("missing Harmony automation shell cmd %q in:\n%s", want, gotCmds)
+		}
+	}
+
+	// 7. Unplug HarmonyOS device -> expect CtrlDeviceOffline while Android stays online!
+	hmMock.mu.Lock()
+	hmMock.devices = nil
+	hmMock.mu.Unlock()
+
+	offEnv := bridge.waitForControl(t, protocol.CtrlDeviceOffline, 2*time.Second)
+	offPl, _ := protocol.DecodeControlPayload[protocol.DeviceOfflinePayload](offEnv)
+	if offPl.Serial != hmUDID {
+		t.Fatalf("expected HarmonyOS device.offline for %s, got %+v", hmUDID, offPl)
+	}
+	remaining := rt.Devices()
+	if len(remaining) != 1 || remaining[0].Serial != "Qin2Pro1911000823" {
+		t.Fatalf("expected Android device to remain untouched after HarmonyOS unplug, got %+v", remaining)
+	}
+}
+
+type filePushFakeADB struct {
+	*m2FakeADB
+	onPush func(localPath, remotePath string) error
+}
+
+func (a *filePushFakeADB) PushFile(_ context.Context, _, localPath, remotePath string, _ uint32) error {
+	if a.onPush != nil {
+		return a.onPush(localPath, remotePath)
+	}
+	return nil
 }

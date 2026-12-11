@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	uiAutomatorDumpTimeout = 8 * time.Second
-	dumpsysTopTimeout      = 5 * time.Second
-	uiAutomatorDumpCmd     = "uiautomator dump --compressed /data/local/tmp/aerotest-uidump.xml && cat /data/local/tmp/aerotest-uidump.xml; rm -f /data/local/tmp/aerotest-uidump.xml"
+	uiAutomatorDumpTimeout        = 8 * time.Second
+	dumpsysTopTimeout             = 5 * time.Second
+	uiAutomatorDumpCmd            = "uiautomator dump --compressed /data/local/tmp/aerotest-uidump.xml && cat /data/local/tmp/aerotest-uidump.xml; rm -f /data/local/tmp/aerotest-uidump.xml"
+	uiAutomatorCompressedRetryCmd = "uiautomator dump --compressed /sdcard/window_dump.xml && cat /sdcard/window_dump.xml; rm -f /sdcard/window_dump.xml"
+	uiAutomatorLegacyRetryCmd     = "uiautomator dump /sdcard/window_dump.xml && cat /sdcard/window_dump.xml; rm -f /sdcard/window_dump.xml"
 )
 
 var (
@@ -49,6 +51,21 @@ func (c *Client) DumpUIHierarchy(ctx context.Context, serial string, fallbackWid
 		if ctx.Err() != nil {
 			return protocol.UIHierarchyResult{}, wrapCtxErr(ctx, err)
 		}
+	}
+
+	// Retry once via /sdcard/window_dump.xml (--compressed by default, or uncompressed if legacy Android 4.4 uiautomator rejected --compressed).
+	retryCmd := uiAutomatorCompressedRetryCmd
+	lowerFirstOut := strings.ToLower(xmlOut)
+	if strings.Contains(lowerFirstOut, "usage:") || strings.Contains(lowerFirstOut, "unknown option") || strings.Contains(lowerFirstOut, "invalid") {
+		retryCmd = uiAutomatorLegacyRetryCmd
+	}
+	retryOut, retryErr := c.ShellCommandWithTimeout(ctx, serial, retryCmd, uiAutomatorDumpTimeout)
+	if retryErr == nil {
+		if res, parseErr := ParseUIAutomatorXML(serial, retryOut, fallbackWidth, fallbackHeight); parseErr == nil {
+			return res, nil
+		}
+	} else if ctx.Err() != nil {
+		return protocol.UIHierarchyResult{}, wrapCtxErr(ctx, retryErr)
 	}
 
 	dumpsysOut, dsErr := c.ShellCommandWithTimeout(ctx, serial, "dumpsys activity top", dumpsysTopTimeout)

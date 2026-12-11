@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"sort"
@@ -13,18 +14,20 @@ import (
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/deps"
+	"github.com/EricChan-dev/aerotest/apps/agent/internal/harmony"
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/ios"
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/scrcpy"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
 )
 
 const (
-	DefaultVersion                = "0.1.0"
+	DefaultVersion                = "0.2.0"
 	DefaultBatteryRefreshInterval = 15 * time.Second
 	DefaultHeartbeatInterval      = 15 * time.Second
 	DefaultTrackRetryInterval     = 2 * time.Second
 	DefaultIOSPollInterval        = 5 * time.Second
 	DefaultIOSXctraceInterval     = 20 * time.Second
+	DefaultHarmonyPollInterval    = 5 * time.Second
 	controlSendTimeout            = 5 * time.Second
 	deviceInspectTimeout          = 20 * time.Second
 )
@@ -51,6 +54,31 @@ type ActiveSession interface {
 // IOSDiscoveryProvider abstracts dual-stack iOS physical device discovery (usbmuxd + macOS xctrace).
 type IOSDiscoveryProvider interface {
 	DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnapshot, error)
+}
+
+// HarmonyProvider abstracts pure-Go HarmonyOS NEXT (hdc) discovery, .hap management, file push, hilog, shell, and uitest UI dumps.
+// *harmony.Client satisfies this interface directly.
+type HarmonyProvider interface {
+	DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnapshot, error)
+	ListApps(ctx context.Context, udid string, includeSystem bool) ([]protocol.AppPackageInfo, error)
+	InstallHAP(ctx context.Context, udid, localPath string) error
+	LaunchApp(ctx context.Context, udid, bundleName string) error
+	StopApp(ctx context.Context, udid, bundleName string) error
+	UninstallApp(ctx context.Context, udid, bundleName string) error
+	PushFile(ctx context.Context, udid, localPath, remoteDir, fileName string) (protocol.FilePushResult, error)
+	DumpUIHierarchy(ctx context.Context, udid string, fallbackWidth, fallbackHeight int) (protocol.UIHierarchyResult, error)
+	ClearHilog(ctx context.Context, udid string) error
+	OpenHilogStream(ctx context.Context, udid string, filterSpec string) (io.ReadWriteCloser, error)
+	OpenShellStream(ctx context.Context, udid string) (io.ReadWriteCloser, error)
+	ExecShellAction(ctx context.Context, udid string, shellCmd string) error
+	CaptureScreenJPEG(ctx context.Context, udid string, slotID string) ([]byte, error)
+}
+
+var _ HarmonyProvider = (*harmony.Client)(nil)
+
+// HarmonySessionStarter may be implemented by custom test HarmonyProviders to intercept HarmonyOS session startup.
+type HarmonySessionStarter interface {
+	StartHarmonySession(ctx context.Context, params SessionStartParams) (ActiveSession, error)
 }
 
 // SessionStartParams describes parameters passed to SessionStarterFunc when starting a session.
@@ -93,6 +121,7 @@ type Config struct {
 	IOSUSBMux         *ios.USBMuxClient
 	IOSDDIManager     *ios.DDIManager
 	IOSWebKitProxyURL string
+	Harmony           HarmonyProvider
 	SessionStarter    SessionStarterFunc
 
 	BatteryRefreshInterval time.Duration
@@ -100,16 +129,19 @@ type Config struct {
 	TrackRetryInterval     time.Duration
 	IOSPollInterval        time.Duration
 	IOSXctraceInterval     time.Duration
+	HarmonyPollInterval    time.Duration
 }
 
-// Runtime orchestrates Android ADB + iOS dual-stack hotplug discovery, 15s low-frequency battery polling,
-// Scrcpy v2.7 & WDA MJPEG streaming sessions, WebView CDP bridges, and Server <-> Agent control signaling.
+// Runtime orchestrates Android ADB + iOS + HarmonyOS hotplug discovery, 15s low-frequency battery polling,
+// Scrcpy v2.7 / WDA MJPEG / HarmonyOS hdc streaming sessions, WebView CDP bridges, and Server <-> Agent control signaling.
 type Runtime struct {
 	info                   protocol.AgentInfo
 	bridge                 protocol.AgentBridge
 	deps                   *deps.Manager
 	adb                    ADBProvider
 	ios                    IOSDiscoveryProvider
+	harmony                HarmonyProvider
+	pollHarmony            bool
 	usbmux                 *ios.USBMuxClient
 	ddi                    *ios.DDIManager
 	wdaEndpoints           *ios.EndpointRegistry
@@ -119,6 +151,7 @@ type Runtime struct {
 	heartbeatInterval      time.Duration
 	trackRetryInterval     time.Duration
 	iosPollInterval        time.Duration
+	harmonyPollInterval    time.Duration
 
 	mu         sync.Mutex
 	syncMu     sync.Mutex
@@ -206,6 +239,12 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		})
 	}
 
+	harmonyProvider := cfg.Harmony
+	pollHarmony := cfg.Harmony != nil || usingDefaultRealProviders
+	if harmonyProvider == nil {
+		harmonyProvider = harmony.NewClient("")
+	}
+
 	ddiMgr := cfg.IOSDDIManager
 	if ddiMgr == nil {
 		ddiMgr = ios.NewDDIManager(ios.DDIConfig{HomeDir: cfg.HomeDir})
@@ -227,6 +266,10 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	if iosInterval <= 0 {
 		iosInterval = DefaultIOSPollInterval
 	}
+	harmonyInterval := cfg.HarmonyPollInterval
+	if harmonyInterval <= 0 {
+		harmonyInterval = DefaultHarmonyPollInterval
+	}
 
 	rt := &Runtime{
 		info: protocol.AgentInfo{
@@ -244,6 +287,8 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		deps:                   depsMgr,
 		adb:                    adbProvider,
 		ios:                    iosProvider,
+		harmony:                harmonyProvider,
+		pollHarmony:            pollHarmony,
 		usbmux:                 usbmuxClient,
 		ddi:                    ddiMgr,
 		wdaEndpoints:           ios.NewEndpointRegistry(),
@@ -252,6 +297,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		heartbeatInterval:      hbInterval,
 		trackRetryInterval:     retryInterval,
 		iosPollInterval:        iosInterval,
+		harmonyPollInterval:    harmonyInterval,
 		rawStates:              make(map[string]string),
 		inspecting:             make(map[string]bool),
 		devices:                make(map[string]protocol.DeviceSnapshot),
@@ -343,6 +389,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	if r.ios != nil {
 		r.wg.Add(1)
 		go r.trackIOSDevicesLoop(runCtx)
+	}
+	if r.harmony != nil && r.pollHarmony {
+		r.wg.Add(1)
+		go r.trackHarmonyDevicesLoop(runCtx)
 	}
 
 	var runErr error
@@ -639,7 +689,8 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	snap, ok := r.devices[serial]
 	if !ok {
 		for k, cand := range r.devices {
-			if strings.EqualFold(k, serial) && cand.EffectivePlatform() == protocol.PlatformIOS {
+			plat := cand.EffectivePlatform()
+			if strings.EqualFold(k, serial) && (plat == protocol.PlatformIOS || plat == protocol.PlatformHarmonyOS) {
 				snap = cand
 				ok = true
 				break
@@ -709,6 +760,40 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 		}
 	}
 
+	if r.harmony != nil && r.pollHarmony {
+		hmCtx, hmCancel := context.WithTimeout(ctx, 6*time.Second)
+		hmList, hmErr := r.harmony.DiscoverDevices(hmCtx)
+		hmCancel()
+		if hmErr == nil {
+			for _, cand := range hmList {
+				if strings.EqualFold(cand.Serial, serial) {
+					cand.Platform = protocol.PlatformHarmonyOS
+					cand = r.enrichDeviceSnapshot(cand)
+					r.syncMu.Lock()
+					var shouldUpsert bool
+					r.mu.Lock()
+					if !r.stopping {
+						prev, existed := r.devices[cand.Serial]
+						r.devices[cand.Serial] = cand
+						shouldUpsert = !existed ||
+							prev.Model != cand.Model ||
+							prev.OSVersion != cand.OSVersion ||
+							prev.ConnectionType != cand.ConnectionType ||
+							prev.Width != cand.Width ||
+							prev.Height != cand.Height ||
+							prev.Battery != cand.Battery
+					}
+					r.mu.Unlock()
+					if shouldUpsert {
+						_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, cand)
+					}
+					r.syncMu.Unlock()
+					return cand, nil
+				}
+			}
+		}
+	}
+
 	return protocol.DeviceSnapshot{}, fmt.Errorf("device %q is offline or unavailable: %w", serial, err)
 }
 
@@ -722,6 +807,25 @@ func (r *Runtime) defaultStartDeviceSession(ctx context.Context, params SessionS
 			PhysicalHeight: params.PhysicalHeight,
 			Quality:        params.Quality,
 			Client:         wdaClient,
+			Pipe:           params.Pipe,
+			OnExit:         params.OnExit,
+		})
+	}
+	if strings.EqualFold(params.Platform, protocol.PlatformHarmonyOS) {
+		if starter, ok := r.harmony.(HarmonySessionStarter); ok && starter != nil {
+			return starter.StartHarmonySession(ctx, params)
+		}
+		hc, ok := r.harmony.(*harmony.Client)
+		if !ok || hc == nil {
+			hc = harmony.NewClient("")
+		}
+		return harmony.StartSession(ctx, harmony.SessionConfig{
+			SessionID:      params.SessionID,
+			Serial:         params.Serial,
+			PhysicalWidth:  params.PhysicalWidth,
+			PhysicalHeight: params.PhysicalHeight,
+			Quality:        params.Quality,
+			Client:         hc,
 			Pipe:           params.Pipe,
 			OnExit:         params.OnExit,
 		})
@@ -822,7 +926,8 @@ func (r *Runtime) handleDeviceMapUpdate(ctx context.Context, raw map[string]stri
 	}
 
 	for serial, existing := range r.devices {
-		if existing.EffectivePlatform() == protocol.PlatformIOS {
+		plat := existing.EffectivePlatform()
+		if plat == protocol.PlatformIOS || plat == protocol.PlatformHarmonyOS {
 			continue
 		}
 		if raw[serial] != "device" {
@@ -935,7 +1040,8 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 	r.mu.Lock()
 	serials := make([]string, 0, len(r.devices))
 	for serial, snap := range r.devices {
-		if snap.EffectivePlatform() == protocol.PlatformIOS {
+		plat := snap.EffectivePlatform()
+		if plat == protocol.PlatformIOS || plat == protocol.PlatformHarmonyOS {
 			continue
 		}
 		serials = append(serials, serial)
@@ -1040,6 +1146,123 @@ func (r *Runtime) snapshotDevicesLocked() []protocol.DeviceSnapshot {
 		return list[i].Serial < list[j].Serial
 	})
 	return list
+}
+
+func (r *Runtime) trackHarmonyDevicesLoop(ctx context.Context) {
+	defer r.wg.Done()
+	if r.harmony == nil {
+		return
+	}
+
+	r.pollHarmonyDevicesOnce(ctx)
+
+	ticker := time.NewTicker(r.harmonyPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.pollHarmonyDevicesOnce(ctx)
+		}
+	}
+}
+
+func (r *Runtime) pollHarmonyDevicesOnce(ctx context.Context) {
+	if ctx.Err() != nil || r.harmony == nil {
+		return
+	}
+	dCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	discovered, err := r.harmony.DiscoverDevices(dCtx)
+	cancel()
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+
+	incoming := make(map[string]protocol.DeviceSnapshot, len(discovered))
+	for _, snap := range discovered {
+		snap.Platform = protocol.PlatformHarmonyOS
+		snap = r.enrichDeviceSnapshot(snap)
+		incoming[snap.Serial] = snap
+	}
+
+	var (
+		offlineSerials []string
+		sessionsToStop []ActiveSession
+		streamsToStop  []*activeRawStream
+		toUpsert       []protocol.DeviceSnapshot
+	)
+
+	r.syncMu.Lock()
+	r.mu.Lock()
+	if r.stopping {
+		r.mu.Unlock()
+		r.syncMu.Unlock()
+		return
+	}
+
+	for serial, prev := range r.devices {
+		if prev.EffectivePlatform() != protocol.PlatformHarmonyOS {
+			continue
+		}
+		if _, stillPresent := incoming[serial]; !stillPresent {
+			delete(r.devices, serial)
+			offlineSerials = append(offlineSerials, serial)
+			for id, sess := range r.sessions {
+				if sess.Serial() == serial {
+					sessionsToStop = append(sessionsToStop, sess)
+					delete(r.sessions, id)
+				}
+			}
+			for id, st := range r.streams {
+				if st.serial == serial {
+					streamsToStop = append(streamsToStop, st)
+					delete(r.streams, id)
+				}
+			}
+		}
+	}
+
+	for serial, snap := range incoming {
+		prev, existed := r.devices[serial]
+		changed := !existed ||
+			prev.Model != snap.Model ||
+			prev.OSVersion != snap.OSVersion ||
+			prev.AndroidVersion != snap.AndroidVersion ||
+			prev.ConnectionType != snap.ConnectionType ||
+			prev.Width != snap.Width ||
+			prev.Height != snap.Height ||
+			prev.Battery != snap.Battery
+		r.devices[serial] = snap
+		if changed {
+			toUpsert = append(toUpsert, snap)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, serial := range offlineSerials {
+		_ = r.emitControl(ctx, protocol.CtrlDeviceOffline, protocol.DeviceOfflinePayload{
+			AgentID: r.info.ID,
+			Serial:  serial,
+		})
+	}
+	for _, snap := range toUpsert {
+		_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, snap)
+	}
+	r.syncMu.Unlock()
+
+	for _, sess := range sessionsToStop {
+		_ = sess.Stop()
+		_ = r.emitControl(ctx, protocol.CtrlSessionStopped, protocol.SessionStoppedPayload{
+			SessionID: sess.ID(),
+			Serial:    sess.Serial(),
+			ErrMsg:    "HarmonyOS device disconnected",
+		})
+	}
+	for _, st := range streamsToStop {
+		st.stop()
+	}
 }
 
 func (r *Runtime) enrichDeviceSnapshot(snap protocol.DeviceSnapshot) protocol.DeviceSnapshot {

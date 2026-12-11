@@ -196,6 +196,25 @@ TASK com.example.shop id=701 userId=0
 	}
 }
 
+func TestClient_DumpUIHierarchy_CompressedSDCardRetryRecovery(t *testing.T) {
+	srv := newMockADBServer(t)
+	// First attempt fails with idle state / SELinux /data/local/tmp error; retry on /sdcard/window_dump.xml succeeds!
+	srv.SetShellOutput(uiAutomatorDumpCmd, "ERROR: could not get idle state.\n")
+	srv.SetShellOutput(uiAutomatorCompressedRetryCmd, `UI hierchary dumped to: /sdcard/window_dump.xml
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">`+
+		`<node index="0" text="重试成功" resource-id="com.demo:id/ok" class="android.widget.Button" package="com.demo" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" scrollable="false" selected="false" bounds="[10,20][210,100]" />`+
+		`</hierarchy>`)
+
+	client := NewClientWithConfig(Config{Addr: srv.Addr()})
+	res, err := client.DumpUIHierarchy(context.Background(), "VivoPhone01", 1080, 2400)
+	if err != nil {
+		t.Fatalf("DumpUIHierarchy(compressed retry) error: %v", err)
+	}
+	if res.DumpSource != protocol.UIDumpSourceUIAutomator || res.Root.Text != "重试成功" {
+		t.Fatalf("expected compressed retry to recover UIAutomator XML, got: %+v", res)
+	}
+}
+
 func TestUIDump_RealHardware_Qin2Pro(t *testing.T) {
 	probeConn, err := net.DialTimeout("tcp", DefaultServerAddr, 300*time.Millisecond)
 	if err != nil {

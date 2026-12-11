@@ -538,6 +538,23 @@ func TestClient_InspectDevice_Qin2ProAndOverrideSize(t *testing.T) {
 	if snapOverride.Width != 720 || snapOverride.Height != 1600 {
 		t.Fatalf("expected override size 720x1600, got %dx%d", snapOverride.Width, snapOverride.Height)
 	}
+	if snapOverride.OSVersion != "Android 9" || snapOverride.IsHarmonyOS() {
+		t.Fatalf("expected OSVersion='Android 9' and IsHarmonyOS=false, got OSVersion=%q", snapOverride.OSVersion)
+	}
+
+	// Verify HarmonyOS 2.0-4.2 dual-framework detection via hw_sc.build.platform.version / ro.build.version.harmony
+	srv.SetShellOutput("getprop ro.product.brand", "HUAWEI\n")
+	srv.SetShellOutput("getprop ro.product.model", "NOH-AN00\n")
+	srv.SetShellOutput("getprop ro.build.version.release", "12\n")
+	srv.SetShellOutput("getprop ro.build.version.sdk", "31\n")
+	srv.SetShellOutput("getprop hw_sc.build.platform.version", "4.2.0\n")
+	hmSnap, err := client.InspectDevice(context.Background(), "HUAWEI_MATE40_PRO")
+	if err != nil {
+		t.Fatalf("InspectDevice(HarmonyOS 4.2) error: %v", err)
+	}
+	if hmSnap.OSVersion != "HarmonyOS 4.2.0" || hmSnap.EffectivePlatform() != "android" || !hmSnap.IsHarmonyOS() {
+		t.Fatalf("unexpected HarmonyOS 4.2 dual-framework snapshot: %+v", hmSnap)
+	}
 }
 
 func TestClient_CommandHangTimeoutIsolation(t *testing.T) {
