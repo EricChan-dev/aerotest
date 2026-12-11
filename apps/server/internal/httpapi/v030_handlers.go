@@ -1070,8 +1070,9 @@ func (s *Server) handleReloadPlugins(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(r, principal, "plugin.reload", "workspace", principal.WorkspaceID, fmt.Sprintf("count=%d", len(list)))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"plugins": list,
+		"ok":                 true,
+		"plugins":            list,
+		"allowScriptPlugins": s.plugins.AllowScriptPlugins(),
 	})
 }
 

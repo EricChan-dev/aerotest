@@ -100,7 +100,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             <Search className="h-3 w-3" />
             <span className="hidden sm:inline">搜索设备、预设或命令...</span>
           </span>
-          <kbd className="rounded border border-subtle bg-surface px-1 py-0.2 font-mono text-[10px] text-[var(--text-secondary)]">
+          <kbd className="rounded border border-subtle bg-surface px-1 py-[1px] font-mono text-[10px] text-[var(--text-secondary)]">
             ⌘K
           </kbd>
         </button>
