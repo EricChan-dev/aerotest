@@ -255,11 +255,11 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
   it("supports theme persistence and non-HTTPS LAN clipboard execCommand fallback", async () => {
     useThemeStore.getState().setTheme("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(window.localStorage.getItem("aerotest_theme")).toBe("dark");
+    expect(window.localStorage.getItem("aerotest_theme_v3")).toBe("dark");
 
     useThemeStore.getState().toggleTheme();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
-    expect(window.localStorage.getItem("aerotest_theme")).toBe("light");
+    expect(window.localStorage.getItem("aerotest_theme_v3")).toBe("light");
 
     // Simulate non-HTTPS LAN http://192.168.1.50:8080 where window.isSecureContext is false
     Object.defineProperty(window, "isSecureContext", {

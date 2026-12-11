@@ -214,61 +214,61 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
       {/* Top KPI Summary Row */}
       <section
         aria-label="设备池核心指标"
-        className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
+        className="grid grid-cols-2 divide-x divide-y divide-[var(--border-subtle)] overflow-hidden rounded-lg border border-subtle bg-surface lg:grid-cols-4 lg:divide-y-0"
       >
-        <div className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex items-center justify-between px-4 py-3">
           <div>
             <div className="text-xs font-medium text-[var(--text-muted)]">
               总设备
             </div>
-            <div className="mt-1 font-mono text-2xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
+            <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
               {kpis.total}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-500/10 text-[var(--text-secondary)]">
-            <Layers className="h-5 w-5" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-[var(--text-secondary)]">
+            <Layers className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex items-center justify-between px-4 py-3">
           <div>
             <div className="text-xs font-medium text-[var(--text-muted)]">
               空闲可用
             </div>
-            <div className="mt-1 font-mono text-2xl font-semibold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+            <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight text-[var(--status-online)] tabular-nums">
               {kpis.idle}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-5 w-5" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-[var(--status-online)]">
+            <CheckCircle2 className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex items-center justify-between px-4 py-3">
           <div>
             <div className="text-xs font-medium text-[var(--text-muted)]">
               远控占用
             </div>
-            <div className="mt-1 font-mono text-2xl font-semibold tracking-tight text-amber-600 dark:text-amber-400 tabular-nums">
+            <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight text-[var(--status-warn)] tabular-nums">
               {kpis.busy}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
-            <MonitorPlay className="h-5 w-5" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-[var(--status-warn)]">
+            <MonitorPlay className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex items-center justify-between px-4 py-3">
           <div>
             <div className="text-xs font-medium text-[var(--text-muted)]">
               在线节点
             </div>
-            <div className="mt-1 font-mono text-2xl font-semibold tracking-tight text-blue-600 dark:text-blue-400 tabular-nums">
+            <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
               {kpis.onlineNodes}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
-            <Server className="h-5 w-5" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-[var(--text-secondary)]">
+            <Server className="h-4 w-4" />
           </div>
         </div>
       </section>
@@ -317,7 +317,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
       )}
 
       {/* Search & Filter Toolbar */}
-      <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface px-3.5 py-2.5 shadow-sm">
+      <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-subtle bg-surface px-3 py-2">
         <div className="relative min-w-[260px] flex-1 max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
@@ -354,9 +354,9 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
                   type="button"
                   data-testid={`platform-filter-${pill.value}`}
                   onClick={() => setPlatformFilter(pill.value)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                      ? "bg-surface text-[var(--text-primary)] shadow-sm"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -381,9 +381,9 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
                   key={pill.value}
                   type="button"
                   onClick={() => setStateFilter(pill.value)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                      ? "bg-surface text-[var(--text-primary)] shadow-sm"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -413,9 +413,9 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
 
       {/* Device Grid or Empty State */}
       {allDevices.length === 0 ? (
-        <section className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-subtle bg-surface/70 px-6 py-16 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-            <Cable className="h-7 w-7" />
+        <section className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-strong bg-surface px-6 py-16 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-subtle bg-elevated text-[var(--text-primary)]">
+            <Cable className="h-6 w-6" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-[var(--text-primary)]">
             暂未发现已接入的 Android 真机（同时支持 iOS / HarmonyOS 鸿蒙真机）
@@ -483,12 +483,12 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
           aria-modal="true"
           aria-label="申请借用真机审批"
           data-testid="borrow-approval-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl">
-            <div className="flex items-center justify-between border-b border-subtle bg-canvas/70 px-5 py-3.5">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle bg-canvas px-5 py-3.5">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400">
+                <div className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-elevated text-[var(--text-primary)]">
                   <ClipboardSignature className="h-4 w-4" />
                 </div>
                 <div>
@@ -583,7 +583,7 @@ export const DeviceHubPage: React.FC<DeviceHubPageProps> = ({
                   type="submit"
                   disabled={submittingBorrow}
                   data-testid="submit-borrow-approval-btn"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                  className="studio-ink-btn inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium disabled:opacity-50"
                 >
                   {submittingBorrow && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

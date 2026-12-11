@@ -17,6 +17,7 @@ const DEFAULT_FALLBACK_WORKSPACE: api.WorkspaceRecordView = {
   id: "default",
   name: "默认工作区",
   plan: "community",
+  defaultEntryMode: "workbench",
   maxConcurrentRuns: 4,
   monthlyAiCredits: 1000,
   usedAiCredits: 0,

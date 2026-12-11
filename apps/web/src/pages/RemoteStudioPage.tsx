@@ -1415,7 +1415,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
               const dropped = e.dataTransfer?.files?.[0];
               void handleStudioFileTransfer(dropped);
             }}
-            className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
+            className="studio-dot-stage relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
           >
             {/* Floating File Transfer / Package Install Progress Banner */}
             {fileTransferState && (
@@ -1492,7 +1492,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                     ? "border-cyan-500/80 ring-4 ring-cyan-500/20"
                     : stageFocused && directKeyboardEnabled
                       ? "border-blue-500/80 ring-4 ring-blue-500/20"
-                      : "border-slate-800 dark:border-slate-700"
+                      : "border-zinc-800 dark:border-zinc-700"
                 }`}
               >
                 <div

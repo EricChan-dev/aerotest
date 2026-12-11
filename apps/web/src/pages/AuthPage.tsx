@@ -138,14 +138,14 @@ export const AuthPage: React.FC = () => {
   const ssoConfigured = Boolean(ssoConfig?.enabled);
 
   return (
-    <main className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-subtle bg-surface p-7 shadow-xl">
+    <main className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-canvas px-4 py-12">
+      <div className="w-full max-w-md rounded-xl border border-subtle bg-surface p-7 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-subtle bg-elevated text-[var(--text-primary)]">
             {setupRequired ? (
-              <ShieldCheck className="h-6 w-6" />
+              <ShieldCheck className="h-5 w-5" />
             ) : (
-              <KeyRound className="h-6 w-6" />
+              <KeyRound className="h-5 w-5" />
             )}
           </div>
           <div>
@@ -252,7 +252,7 @@ export const AuthPage: React.FC = () => {
           <button
             type="submit"
             disabled={loading}
-            className="mt-2 flex h-10 w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-blue-500 disabled:cursor-wait disabled:opacity-65"
+            className="studio-ink-btn mt-2 flex h-10 w-full items-center justify-center rounded-lg px-4 text-sm font-medium transition-opacity disabled:cursor-wait disabled:opacity-65"
           >
             {loading
               ? "正在处理..."
@@ -302,7 +302,7 @@ export const AuthPage: React.FC = () => {
               disabled={loading}
               onClick={() => void handleQuickSSOLogin()}
               data-testid="sso-quick-login-btn"
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-600 hover:text-white dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white disabled:opacity-60"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-strong bg-elevated px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-canvas disabled:opacity-60"
             >
               <Building2 className="h-4 w-4" />
               <span>
@@ -320,7 +320,7 @@ export const AuthPage: React.FC = () => {
               type="button"
               onClick={() => setSsoExpanded(true)}
               data-testid="toggle-sso-login-link"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-indigo-600 dark:hover:text-indigo-400"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Building2 className="h-3.5 w-3.5" />
               <span>使用企业 SSO (OIDC / LDAP) 单点登录</span>

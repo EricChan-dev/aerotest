@@ -483,9 +483,9 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           <div
             role="status"
             data-testid={`mcp-takeover-alert-${device.serial}`}
-            className="mt-2.5 flex items-start gap-2 rounded-lg border border-violet-500/45 bg-gradient-to-r from-violet-500/15 via-indigo-500/15 to-cyan-500/15 px-2.5 py-2 text-xs font-medium text-violet-800 shadow-sm dark:text-cyan-200"
+            className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-200"
           >
-            <span className="mt-0.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-cyan-400 ring-2 ring-violet-500/50" />
+            <span className="mt-0.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
             <span className="leading-snug">
               🤖 AI 请求人工热接管：{takeoverReason}
             </span>
@@ -520,22 +520,16 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           ref={previewBoxRef}
           data-testid={`device-preview-box-${device.serial}`}
           onClick={handlePreviewViewportClick}
-          className={`relative mt-2.5 flex h-44 w-full items-center justify-center overflow-hidden rounded-xl border bg-slate-950 px-3 py-2.5 select-none ${
+          className={`studio-dot-stage relative mt-2.5 flex h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-subtle px-3 py-2.5 select-none ${
             isOffline
-              ? "border-slate-800/70 opacity-75"
+              ? "opacity-75"
               : isIdle && previewUrl
-                ? "cursor-pointer border-slate-800/90 hover:border-blue-500/60"
-                : "cursor-pointer border-slate-800/90 hover:border-slate-700"
+                ? "cursor-pointer hover:border-strong"
+                : "cursor-pointer hover:border-strong"
           }`}
         >
-          {/* Subtle Studio Ambient Backlight */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(37,99,235,0.14),transparent_72%)]"
-          />
-
           {/* Miniature Hardware Phone Bezel */}
-          <div className="relative flex h-full w-[96px] flex-col items-center overflow-hidden rounded-[14px] border-2 border-slate-800 bg-slate-900/95 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+          <div className="relative flex h-full w-[96px] flex-col items-center overflow-hidden rounded-[14px] border-2 border-zinc-800 bg-zinc-900 shadow-md">
             {/* Top Speaker / Dynamic Pill Notch */}
             <div
               aria-hidden="true"
@@ -666,7 +660,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
               type="button"
               disabled={connecting}
               onClick={() => onConnect(device, false)}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition-all hover:bg-blue-500 active:scale-[0.99] disabled:cursor-wait disabled:opacity-60"
+              className="studio-ink-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-opacity active:scale-[0.99] disabled:cursor-wait disabled:opacity-60"
             >
               <MonitorPlay className="h-3.5 w-3.5" />
               <span>{connecting ? "正在建立远控流..." : "立即远控"}</span>

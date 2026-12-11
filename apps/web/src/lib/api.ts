@@ -13,9 +13,16 @@ import type {
   DeviceApproval,
   DeviceApprovalStatus,
   DeviceSnapshot,
+  ExternalMCPConnector,
   FollowerSyncOutcome,
+  HarnessEvent,
+  HarnessPreset,
+  HarnessSession,
+  InstalledPluginRecord,
   IOSDDIStatus,
   IOSWDAStatus,
+  MCPOutboundProfile,
+  PluginManifest,
   PopupWatcherRule,
   Project,
   ProjectBundle,
@@ -40,6 +47,7 @@ import type {
   WebRTCOfferRequest,
   WebViewEvalResult,
   WebViewTarget,
+  WorkspaceEntryMode,
   WorkspaceInfo,
   WorkspaceMember,
   WorkspacePlan,
@@ -1319,6 +1327,7 @@ export async function diagnoseLogsAI(
 // --- Phase 3: Enterprise Multi-Tenant RBAC, SSO, Approvals, Audit, Watermark & Cloud Billing ---
 
 export interface WorkspaceRecordView extends WorkspaceInfo {
+  defaultEntryMode?: WorkspaceEntryMode | string;
   usedDeviceSeconds?: number;
   requireBorrowApproval?: boolean;
 }
@@ -1611,4 +1620,368 @@ export async function negotiateWebRTCOffer(
       body: JSON.stringify(offer),
     }
   );
+}
+
+// --- v0.3.0: Workspace Entry Preferences, Agentic Harness, Bidirectional MCP & Plugins ---
+
+export interface UpdateWorkspacePreferencesInput {
+  defaultEntryMode?: WorkspaceEntryMode;
+  requireBorrowApproval?: boolean;
+}
+
+export async function updateWorkspacePreferences(
+  workspaceId: string,
+  req: UpdateWorkspacePreferencesInput
+): Promise<WorkspaceRecordView> {
+  return requestJson<WorkspaceRecordView>(
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/preferences`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export interface StartHarnessSessionInput {
+  projectId?: string;
+  primarySerial: string;
+  secondarySerials?: string[];
+  presetId?: string;
+  goal: string;
+  maxSteps?: number;
+}
+
+export async function listHarnessPresets(): Promise<HarnessPreset[]> {
+  const resp = await requestJson<{ presets?: HarnessPreset[] }>(
+    "/api/v1/harness/presets",
+    { method: "GET" }
+  );
+  return Array.isArray(resp.presets) ? resp.presets : [];
+}
+
+export async function listHarnessSessions(
+  limit?: number
+): Promise<HarnessSession[]> {
+  const qs =
+    typeof limit === "number" && limit > 0
+      ? `?limit=${encodeURIComponent(String(limit))}`
+      : "";
+  const resp = await requestJson<{ sessions?: HarnessSession[] }>(
+    `/api/v1/harness/sessions${qs}`,
+    { method: "GET" }
+  );
+  return Array.isArray(resp.sessions) ? resp.sessions : [];
+}
+
+export async function startHarnessSession(
+  req: StartHarnessSessionInput
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>("/api/v1/harness/sessions", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function getHarnessSession(
+  sessionId: string
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "GET" }
+  );
+}
+
+export async function steerHarnessSession(
+  sessionId: string,
+  instruction: string,
+  autoResume = true
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/steer`,
+    {
+      method: "POST",
+      body: JSON.stringify({ instruction, autoResume }),
+    }
+  );
+}
+
+export async function pauseHarnessSession(
+  sessionId: string
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/pause`,
+    { method: "POST" }
+  );
+}
+
+export async function resumeHarnessSession(
+  sessionId: string
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/resume`,
+    { method: "POST" }
+  );
+}
+
+export async function cancelHarnessSession(
+  sessionId: string
+): Promise<HarnessSession> {
+  return requestJson<HarnessSession>(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    { method: "POST" }
+  );
+}
+
+export async function exportHarnessSessionToCase(
+  sessionId: string,
+  req?: { projectId?: string; caseName?: string }
+): Promise<{ testCase: TestCase; session: HarnessSession }> {
+  const resp = await requestJson<
+    TestCase | { testCase: TestCase; session?: HarnessSession }
+  >(
+    `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/export-case`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        projectId: req?.projectId,
+        name: req?.caseName,
+      }),
+    }
+  );
+  const testCase = "testCase" in resp ? resp.testCase : resp;
+  const session =
+    "session" in resp && resp.session
+      ? resp.session
+      : await getHarnessSession(sessionId);
+  return { testCase, session };
+}
+
+export function subscribeHarnessEvents(
+  sessionId: string,
+  handlers: {
+    onEvent: (ev: HarnessEvent) => void;
+    onError?: (err: unknown) => void;
+  }
+): () => void {
+  const controller = new AbortController();
+  const headers = new Headers();
+  headers.set("Accept", "text/event-stream");
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
+
+  const url = `/api/v1/harness/sessions/${encodeURIComponent(sessionId)}/events`;
+
+  void (async () => {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        credentials: "include",
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw createApiErrorFromBody(
+          res.status,
+          res.statusText,
+          parseJsonSafe(text)
+        );
+      }
+      if (!res.body) {
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      while (!controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith(":")) {
+            continue;
+          }
+          if (trimmed.startsWith("data:")) {
+            const payload = trimmed.slice(5).trim();
+            if (!payload) {
+              continue;
+            }
+            try {
+              const ev = JSON.parse(payload) as HarnessEvent;
+              handlers.onEvent(ev);
+            } catch {
+              // Ignore malformed SSE payload line
+            }
+          }
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        handlers.onError?.(err);
+      }
+    }
+  })();
+
+  return () => {
+    controller.abort();
+  };
+}
+
+// --- v0.3.0: Bidirectional MCP ---
+
+export async function getMCPOutboundProfile(): Promise<MCPOutboundProfile> {
+  return requestJson<MCPOutboundProfile>("/api/v1/mcp/profile", {
+    method: "GET",
+  });
+}
+
+export async function updateMCPOutboundProfile(
+  profile: Partial<MCPOutboundProfile>
+): Promise<MCPOutboundProfile> {
+  return requestJson<MCPOutboundProfile>("/api/v1/mcp/profile", {
+    method: "PUT",
+    body: JSON.stringify(profile),
+  });
+}
+
+export async function listExternalMCPConnectors(): Promise<{
+  connectors: ExternalMCPConnector[];
+  allowStdio: boolean;
+}> {
+  const resp = await requestJson<{
+    connectors?: ExternalMCPConnector[];
+    allowStdio?: boolean;
+  }>("/api/v1/mcp/connectors", { method: "GET" });
+  return {
+    connectors: Array.isArray(resp.connectors) ? resp.connectors : [],
+    allowStdio: Boolean(resp.allowStdio),
+  };
+}
+
+export async function createExternalMCPConnector(
+  input: Partial<ExternalMCPConnector>
+): Promise<ExternalMCPConnector> {
+  return requestJson<ExternalMCPConnector>("/api/v1/mcp/connectors", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateExternalMCPConnector(
+  id: string,
+  input: Partial<ExternalMCPConnector>
+): Promise<ExternalMCPConnector> {
+  return requestJson<ExternalMCPConnector>(
+    `/api/v1/mcp/connectors/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function deleteExternalMCPConnector(id: string): Promise<void> {
+  await requestJson<{ ok?: boolean }>(
+    `/api/v1/mcp/connectors/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function syncExternalMCPConnector(
+  id: string
+): Promise<ExternalMCPConnector> {
+  return requestJson<ExternalMCPConnector>(
+    `/api/v1/mcp/connectors/${encodeURIComponent(id)}/sync`,
+    { method: "POST" }
+  );
+}
+
+// --- v0.3.0: Zero-Compile Pluggable Plugins ---
+
+export async function listPlugins(): Promise<{
+  plugins: InstalledPluginRecord[];
+  allowScriptPlugins: boolean;
+}> {
+  const resp = await requestJson<{
+    plugins?: InstalledPluginRecord[];
+    allowScriptPlugins?: boolean;
+  }>("/api/v1/plugins", { method: "GET" });
+  return {
+    plugins: Array.isArray(resp.plugins) ? resp.plugins : [],
+    allowScriptPlugins: Boolean(resp.allowScriptPlugins),
+  };
+}
+
+export async function installPluginManifest(
+  manifestTextOrObj: string | PluginManifest
+): Promise<InstalledPluginRecord> {
+  const body =
+    typeof manifestTextOrObj === "string"
+      ? JSON.stringify({ manifest: manifestTextOrObj })
+      : JSON.stringify(manifestTextOrObj);
+  return requestJson<InstalledPluginRecord>("/api/v1/plugins", {
+    method: "POST",
+    body,
+  });
+}
+
+export async function setPluginEnabled(
+  pluginId: string,
+  enabled: boolean
+): Promise<InstalledPluginRecord> {
+  return requestJson<InstalledPluginRecord>(
+    `/api/v1/plugins/${encodeURIComponent(pluginId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    }
+  );
+}
+
+export async function uninstallPlugin(pluginId: string): Promise<void> {
+  await requestJson<{ ok?: boolean }>(
+    `/api/v1/plugins/${encodeURIComponent(pluginId)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function reloadDiskPlugins(): Promise<{
+  plugins: InstalledPluginRecord[];
+  allowScriptPlugins: boolean;
+}> {
+  const resp = await requestJson<{
+    plugins?: InstalledPluginRecord[];
+    allowScriptPlugins?: boolean;
+  }>("/api/v1/plugins/reload", { method: "POST" });
+  return {
+    plugins: Array.isArray(resp.plugins) ? resp.plugins : [],
+    allowScriptPlugins: Boolean(resp.allowScriptPlugins),
+  };
+}
+
+export async function testPluginTool(
+  pluginId: string,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{ output: string }> {
+  const resp = await requestJson<{ output?: string }>(
+    `/api/v1/plugins/${encodeURIComponent(pluginId)}/test-tool`,
+    {
+      method: "POST",
+      body: JSON.stringify({ toolName, arguments: args }),
+    }
+  );
+  return {
+    output: typeof resp.output === "string" ? resp.output : "",
+  };
 }

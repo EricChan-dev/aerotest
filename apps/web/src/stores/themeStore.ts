@@ -2,11 +2,11 @@ import { create } from "zustand";
 
 export type ThemeMode = "light" | "dark";
 
-const THEME_STORAGE_KEY = "aerotest_theme";
+export const THEME_STORAGE_KEY = "aerotest_theme_v3";
 
-function readInitialTheme(): ThemeMode {
+export function readInitialTheme(): ThemeMode {
   if (typeof window === "undefined") {
-    return "dark";
+    return "light";
   }
   try {
     const saved = window.localStorage?.getItem(THEME_STORAGE_KEY);
@@ -16,12 +16,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // Ignore storage read restrictions
   }
-  if (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  ) {
-    return "dark";
-  }
+  // Precision Studio v0.3.0 defaults to Paper Light out of the box
   return "light";
 }
 

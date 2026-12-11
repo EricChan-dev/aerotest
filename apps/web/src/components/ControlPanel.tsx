@@ -291,7 +291,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 isCurrent
-                  ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
+                  ? "bg-surface text-[var(--text-primary)] shadow-sm"
                   : tab.disabled
                     ? "cursor-not-allowed text-[var(--text-muted)] opacity-65"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -380,7 +380,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <button
                 type="submit"
                 disabled={!textInput}
-                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="studio-ink-btn flex h-8 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>发送至手机焦点处</span>

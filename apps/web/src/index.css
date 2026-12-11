@@ -3,28 +3,44 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #F3F6FB;
+  --bg-canvas: #FAFAFA;
   --bg-surface: #FFFFFF;
-  --bg-chrome: rgba(255, 255, 255, 0.88);
-  --border-subtle: #E2E8F0;
+  --bg-elevated: #F4F4F5;
+  --bg-stage: #F2F2F4;
+  --bg-chrome: rgba(255, 255, 255, 0.92);
+  --border-subtle: #E4E4E7;
+  --border-strong: #D4D4D8;
+  --text-primary: #18181B;
+  --text-secondary: #52525B;
+  --text-muted: #71717A;
+  --action-ink: #18181B;
+  --action-ink-text: #FFFFFF;
   --brand-primary: #2563EB;
-  --status-online: #10B981;
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
+  --status-online: #16A34A;
+  --status-warn: #D97706;
+  --status-danger: #DC2626;
+  --dot-grid-color: rgba(24, 24, 27, 0.11);
   color-scheme: light;
 }
 
 .dark {
-  --bg-canvas: #0B1120;
-  --bg-surface: #141E30;
-  --bg-chrome: rgba(17, 25, 40, 0.88);
-  --border-subtle: #26354D;
+  --bg-canvas: #0C0C0D;
+  --bg-surface: #111113;
+  --bg-elevated: #18181B;
+  --bg-stage: #080809;
+  --bg-chrome: rgba(17, 17, 19, 0.92);
+  --border-subtle: #222226;
+  --border-strong: #323238;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --action-ink: #F4F4F5;
+  --action-ink-text: #09090B;
   --brand-primary: #3B82F6;
-  --status-online: #10B981;
-  --text-primary: #F8FAFC;
-  --text-secondary: #CBD5E1;
-  --text-muted: #94A3B8;
+  --status-online: #22C55E;
+  --status-warn: #F59E0B;
+  --status-danger: #EF4444;
+  --dot-grid-color: rgba(255, 255, 255, 0.08);
   color-scheme: dark;
 }
 
@@ -39,11 +55,54 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
   code,
   pre,
   .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Precision Studio thin neutral scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--text-muted);
+  }
+}
+
+@layer utilities {
+  .studio-dot-stage {
+    background-color: var(--bg-stage);
+    background-image: radial-gradient(var(--dot-grid-color) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .studio-ink-btn {
+    background-color: var(--action-ink);
+    color: var(--action-ink-text);
+  }
+
+  .studio-ink-btn:hover:not(:disabled) {
+    opacity: 0.9;
   }
 }
