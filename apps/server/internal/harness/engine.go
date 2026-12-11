@@ -24,6 +24,7 @@ const (
 	maxSessionsPerWorkspace = 100
 	subscriberBufferSize    = 64
 	defaultExportProjectID  = "proj_default"
+	defaultWaitTimeout      = 30 * time.Minute
 )
 
 var (
@@ -54,6 +55,7 @@ type EngineConfig struct {
 	MCPConnectors *mcp.ConnectorManager
 	AIClient      *ai.Client
 	StepTimeout   time.Duration
+	WaitTimeout   time.Duration
 	StepDelay     time.Duration
 }
 
@@ -94,6 +96,7 @@ type Engine struct {
 	mcpConnectors *mcp.ConnectorManager
 	aiClient      *ai.Client
 	stepTimeout   time.Duration
+	waitTimeout   time.Duration
 	stepDelay     time.Duration
 
 	mu          sync.RWMutex
@@ -111,6 +114,10 @@ func NewEngine(cfg EngineConfig) *Engine {
 	if aiClient == nil {
 		aiClient = ai.NewClient(nil)
 	}
+	waitTimeout := cfg.WaitTimeout
+	if waitTimeout <= 0 {
+		waitTimeout = defaultWaitTimeout
+	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Engine{
 		store:         cfg.Store,
@@ -119,6 +126,7 @@ func NewEngine(cfg EngineConfig) *Engine {
 		mcpConnectors: cfg.MCPConnectors,
 		aiClient:      aiClient,
 		stepTimeout:   ClampStepTimeout(cfg.StepTimeout),
+		waitTimeout:   waitTimeout,
 		stepDelay:     cfg.StepDelay,
 		byWorkspace:   make(map[string][]*sessionRuntime),
 		byKey:         make(map[string]*sessionRuntime),
@@ -306,6 +314,12 @@ func (e *Engine) StartSession(ctx context.Context, req StartSessionRequest) (pro
 		evicted := list[evictIdx]
 		evicted.mu.Lock()
 		evID := evicted.session.ID
+		if !isTerminalStatus(evicted.session.Status) {
+			if evicted.cancel != nil {
+				evicted.cancel()
+			}
+			signalWakeup(evicted.wakeupCh)
+		}
 		evicted.mu.Unlock()
 		delete(e.byKey, sessionKey(wsID, evID))
 		list = append(list[:evictIdx], list[evictIdx+1:]...)
@@ -835,10 +849,16 @@ func (e *Engine) waitUntilRunnable(ctx context.Context, rt *sessionRuntime) bool
 		if st == protocol.HarnessStatusRunning {
 			return true
 		}
+		timer := time.NewTimer(e.waitTimeout)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return false
 		case <-rt.wakeupCh:
+			timer.Stop()
+		case <-timer.C:
+			e.finishWithStatus(rt, protocol.HarnessStatusCancelled, "等待人工接管或恢复超时，已自动释放会话与设备租约")
+			return false
 		}
 	}
 }
@@ -1147,7 +1167,7 @@ func (e *Engine) fireHookAsync(workspaceID string, event protocol.PluginHookEven
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		hCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		hCtx, cancel := context.WithTimeout(e.baseCtx, 10*time.Second)
 		defer cancel()
 		_ = e.plugins.DispatchHook(hCtx, workspaceID, event, payload)
 	}()

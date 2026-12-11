@@ -693,3 +693,70 @@ func TestEngineLLMPlannerAndPluginExternalTools(t *testing.T) {
 		t.Fatalf("unexpected summary: %q", done.Summary)
 	}
 }
+
+func TestEngineAbandonedWaitTimeoutReleasesLease(t *testing.T) {
+	st := newTestStore(t)
+	ops := newFakeDeviceOps()
+	ops.devices["dev-timeout"] = protocol.DeviceSnapshot{
+		Serial: "dev-timeout",
+		State:  protocol.DeviceStateIdle,
+		Width:  1080,
+		Height: 2400,
+	}
+	ops.uiBySerial["dev-timeout"] = protocol.UIHierarchyResult{
+		Serial: "dev-timeout",
+		Width:  1080,
+		Height: 2400,
+		Root: protocol.UINode{
+			ClassName: "android.widget.FrameLayout",
+			Bounds:    protocol.UIBounds{Left: 0, Top: 0, Right: 1080, Bottom: 2400},
+			Children: []protocol.UINode{
+				{
+					ClassName: "android.widget.TextView",
+					Text:      "请拖动滑块完成验证",
+					Bounds:    protocol.UIBounds{Left: 100, Top: 600, Right: 980, Bottom: 760},
+				},
+			},
+		},
+	}
+
+	eng := NewEngine(EngineConfig{
+		Store:       st,
+		DeviceOps:   ops,
+		WaitTimeout: 120 * time.Millisecond,
+	})
+	defer eng.Close()
+
+	sess, err := eng.StartSession(context.Background(), StartSessionRequest{
+		WorkspaceID:   protocol.DefaultWorkspaceID,
+		PrimarySerial: "dev-timeout",
+		Goal:          "登录并进入首页",
+		CallerUserID:  "user-timeout",
+	})
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+
+	// Wait for abandoned WAITING_HUMAN session to auto-cancel on WaitTimeout
+	cancelled := waitForSessionStatus(t, eng, protocol.DefaultWorkspaceID, sess.ID, 3*time.Second, protocol.HarnessStatusCancelled)
+	if !strings.Contains(cancelled.Summary, "超时") {
+		t.Fatalf("expected timeout summary, got %q", cancelled.Summary)
+	}
+
+	// Verify headless lease was released after auto-cancel
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ops.mu.Lock()
+		relCount := len(ops.releasedLeases)
+		state := ops.devices["dev-timeout"].State
+		ops.mu.Unlock()
+		if relCount == 1 && state == protocol.DeviceStateIdle {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	ops.mu.Lock()
+	t.Fatalf("expected headless lease to be released on wait timeout, released=%d state=%s",
+		len(ops.releasedLeases), ops.devices["dev-timeout"].State)
+	ops.mu.Unlock()
+}
