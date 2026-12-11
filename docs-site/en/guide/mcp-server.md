@@ -2,7 +2,7 @@
 
 AI Coding Agents can write an entire mobile feature in 60 seconds, yet until now they have lacked **hands and eyes in the physical world**—unable to install freshly compiled packages onto real Android, iPhone, or **HarmonyOS NEXT** hardware, inspect live accessibility trees, read crash logs, or verify multi-ROM rendering.
 
-**AeroTest v0.2.0+** ships a standards-compliant **Model Context Protocol (MCP) JSON-RPC 2.0 Server** (supporting both `2024-11-05` and `2025-03-26` Streamable HTTP) directly inside the `CGO_ENABLED=0` `aerotest-server` single binary—requiring zero Python or Node.js wrapper scripts to connect **Claude Code, Cursor, Trae, and Antigravity** to physical devices.
+**AeroTest v0.3.0** ships a **Bidirectional Flexible Model Context Protocol (MCP) JSON-RPC 2.0** runtime (supporting both `2024-11-05` and `2025-03-26` Streamable HTTP) directly inside the `CGO_ENABLED=0` `aerotest-server` single binary—operating both as an **Outbound MCP Server** (with tiered Tool Profiles and dynamic `plugin_*` exposure) for **Claude Code, Cursor, Trae, and Antigravity**, and as an **Inbound MCP Client** mounting external enterprise MCP servers into the built-in AI Agent Harness.
 
 ---
 
@@ -120,8 +120,55 @@ and export the verified flow via export_session_to_testcase as 'HarmonyOS Checko
 
 ---
 
+## 4. v0.3.0 Bidirectional Flexible MCP (Outbound Profiles & Inbound Connectors)
+
+### 1. Outbound MCP Tool Profiles (Tiered Exposure & Dynamic Plugins)
+Different AI workflows require different trust boundaries. AeroTest v0.3.0 introduces **4 Outbound Tool Profiles** per workspace with per-request narrowing:
+
+| Profile Mode | Built-In Tools Exposed | Dynamic `plugin_*` Tools | Recommended Use Case |
+| :--- | :--- | :--- | :--- |
+| **`readonly`** | `4` read-only perception tools (`list_devices`, `capture_screenshot`, `dump_ui_hierarchy`, `read_device_logs`) | Never exposed | Read-only triage agents & production incident observers |
+| **`standard`** *(Default)* | All `15` standard AeroTest MCP tools (excluding `run_device_shell`), 100% backward compatible with v0.2.0 clients | Exposed when `exposePluginTools: true` | Everyday AI coding verification & test crystallization |
+| **`full`** | All `15` standard tools + `run_device_shell` (`16` built-in tools) | Exposed when `exposePluginTools: true` | Deep ADB/HDC shell diagnostics & lab automation |
+| **`custom`** | Exact allowlist via `allowedTools` | Exposed via `exposePluginTools` or explicit `plugin_*` allowlist entries | Strict least-privilege compliance environments |
+
+#### Per-Request Profile Selection (`?profile=` & `X-AeroTest-MCP-Profile`)
+Clients can select or narrow their profile per connection via query parameter or HTTP header (requests may only narrow—never escalate above—the workspace policy):
+
+```json
+{
+  "mcpServers": {
+    "aerotest-readonly": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp?profile=readonly",
+      "headers": {
+        "X-AeroTest-Workspace": "default",
+        "X-AeroTest-MCP-Profile": "readonly"
+      }
+    }
+  }
+}
+```
+
+> [!TIP]
+> When a plugin manifest sets `"exposeToMcp": true` and the active workspace profile enables `exposePluginTools`, its tools are dynamically registered under `plugin_<pluginId>__<toolName>` in MCP `tools/list` and callable via `tools/call`.
+
+---
+
+### 2. Inbound External MCP Client Connectors (`ext_<slug>__<tool>`)
+AeroTest v0.3.0 also embeds an **Inbound MCP Client Connector Manager**, allowing your workspace to mount external MCP servers (Jira, GitHub, internal test-data APIs, knowledge bases) so the **AI Agent Workbench / Harness** can orchestrate device actions alongside external enterprise tools:
+
+- **Supported Transports**:
+  - **`http` (Streamable HTTP / SSE, recommended)**: Connects to remote or intranet HTTP MCP servers with the same SSRF guardrails and `AEROTEST_WEBHOOK_ALLOW_PRIVATE_CIDRS` allowlist used by webhook plugins;
+  - **`stdio` (Security-Gated Local Subprocess)**: Disabled by default (fail-closed); enable only on trusted hosts via `AEROTEST_ALLOW_STDIO_MCP_CONNECTORS=true`.
+- **Conflict-Free Namespacing**: Discovered external tools are automatically mounted as **`ext_<connectorSlug>__<toolName>`** (e.g., `ext_jira__create_issue`), cleanly separated from built-in tools and `plugin_*` tools.
+- **Live Discovery & Management**: Add connectors, probe connectivity, and refresh cached tool catalogs from the **MCP & Connectors** settings view or `/api/v1/mcp/connectors`.
+
+---
+
 ## Further Reading
 
+- [AI Agent Workbench & Precision Studio Guide](/en/guide/agent-workbench)
+- [Agentic Harness & Zero-Compile Plugin System](/en/guide/plugins-and-harness)
 - [Why AeroTest? (Architectural Generational Gap vs. OpenSTF, Sonic & Appium)](/en/guide/why-aerotest)
 - [AI Self-Healing & Enterprise Test Suites](/en/guide/automation-ai)
 - [REST API & 12-Byte Binary Wire Protocol Reference](/en/reference/api-protocol)

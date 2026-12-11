@@ -10,22 +10,22 @@ hero:
       text: Get Started in 30s →
       link: /en/guide/getting-started
     - theme: alt
-      text: Native MCP Server
+      text: AI Agent Workbench (v0.3.0)
+      link: /en/guide/agent-workbench
+    - theme: alt
+      text: Bidirectional MCP
       link: /en/guide/mcp-server
     - theme: alt
       text: Why AeroTest?
       link: /en/guide/why-aerotest
-    - theme: alt
-      text: Hardware Lab BOM Guide
-      link: /en/guide/hardware-lab-bom
 
 features:
   - icon: ⚡
     title: ~17–28MB Single Binary, 7.5MB Agent, Zero Dependencies
     details: 100% CGO_ENABLED=0 static Go executable embedding a React 19 studio, pure-Go SQLite, and an in-process zero-copy memory bridge. No Java, Node.js, MySQL, or RethinkDB—share physical devices in 1 second.
   - icon: 🤖
-    title: Native MCP Server & 60fps Human-in-the-Loop Takeover
-    details: Built-in aerotest-server mcp (stdio) and /api/v1/mcp (Streamable HTTP) exposing 15 tools for Claude Code, Cursor, Trae & Antigravity—with live 60fps human takeover on OTP/biometric gates and 1-click zero-token TestCase export.
+    title: AI Agent Workbench, Harness & Bidirectional MCP (v0.3.0)
+    details: Frameless Precision Studio (Paper Light / Matte Graphite, 44px Activity Rail & ⌘K) with Observe→Plan→Act→Verify Harness, zero-compile plugins, and Bidirectional MCP (Outbound Profiles + Inbound Connectors)—featuring mid-run Steer, 60fps Human Takeover, and zero-token TestCase export.
   - icon: 📱
     title: Android · iOS · HarmonyOS NEXT Unified
     details: Native protocol stacks for Android ADB + Scrcpy 2.7 (48kHz stereo audio), low-latency tuned pure-Go iOS usbmuxd + WDA, and HarmonyOS NEXT hdc (.hap install, uitest layout dump, Hilog).
@@ -71,9 +71,9 @@ AeroTest delivers an uncrippled **100% Apache-2.0 Open-Source Community Core** f
 
 ---
 
-## Competitor Comparison Matrix (AeroTest v0.2.0 vs. Alternatives)
+## Competitor Comparison Matrix (AeroTest v0.3.0 vs. Alternatives)
 
-| Evaluation Dimension | **AeroTest v0.2.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **Legacy Consumer Cloud Phones** |
+| Evaluation Dimension | **AeroTest v0.3.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **Legacy Consumer Cloud Phones** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Deployment Footprint & Runtime Stack** | **Single ~17–28MB static binary** (`CGO_ENABLED=0`, `7.5MB` Agent); built-in pure-Go SQLite, zero external runtimes | Heavy 4-runtime stack (pinned Node.js + RethinkDB + ZeroMQ + Protobuf + GraphicsMagick + `minicap.so`) | Multi-service stack (Java Spring Boot + MySQL + broker/registry + external driver dependencies) | Closed SaaS or locked proprietary ARM board appliances |
 | **Tri-Platform Physical Hardware**<br>*(Android + iOS + HarmonyOS)* | **Native Tri-Platform**: Android + pure-Go iOS (`usbmuxd` + `WDA`) + **HarmonyOS NEXT (`hdc` / `.hap` / `uitest` / `hilog`)** & HarmonyOS 2.0–4.2 | Android only (no unified native iOS or HarmonyOS NEXT architecture) | Android & iOS (lacks native HarmonyOS NEXT `hdc` + `uitest` unified UI hierarchy stack) | Virtualized cloud ARM Android containers only; **no iOS, no HarmonyOS, no local carrier SIMs** |
@@ -89,7 +89,9 @@ AeroTest delivers an uncrippled **100% Apache-2.0 Open-Source Community Core** f
 | Guide | Audience | Highlights |
 | :--- | :--- | :--- |
 | **[Why AeroTest? (Architectural Gap)](/en/guide/why-aerotest)** | VPs of Eng, Architects & QA Leads | Zero-VM static binary vs. 4-runtime Jenga stack, `context.Context` cascade cleanup vs. 6-hop zombies, constant-memory H.264 backpressure vs. MJPEG OOM, and the Explore -> Standardize -> Self-Heal loop. |
-| **[Native MCP Server Guide](/en/guide/mcp-server)** | DevEx & AI Mobile Engineers | Copy-paste `mcpServers` configs (`stdio` & Streamable HTTP) for Claude Code, Cursor, Trae & Antigravity, full 15-tool table, 60fps Human-in-the-Loop takeover, and zero-token CI crystallization. |
+| **[AI Agent Workbench & Precision Studio (v0.3.0)](/en/guide/agent-workbench)** | AI / Mobile QA Engineers | Frameless Paper Light / Matte Graphite UI, Dual-Mode 3-tier entry priority, live SSE timeline, mid-run Steer, `WAITING_HUMAN` 60fps takeover & 2×2 device wall. |
+| **[Agentic Harness & Zero-Compile Plugins (v0.3.0)](/en/guide/plugins-and-harness)** | Platform Architects / QA Leads | `Observe→Plan→Act→Verify` engine, 75%+ UI tree compression, payment/CAPTCHA/loop guardrails, offline heuristic fallback, and `preset-skill` / `webhook-tool` / `script-runner` plugins. |
+| **[Bidirectional Flexible MCP Guide](/en/guide/mcp-server)** | DevEx & AI Mobile Engineers | Copy-paste configs for Claude Code, Cursor, Trae & Antigravity, 4 Outbound Tool Profiles, dynamic `plugin_*` tools & Inbound external MCP connectors (`ext_<slug>__<tool>`). |
 | **[Device Lab Hardware BOM & Anti-Swelling](/en/guide/hardware-lab-bom)** | Lab Admins & Engineering Managers | 1–15 device desktop pod, 15–50 device industrial 12V USB hub rack BOM (~¥3k–5k saving ¥300k+ cabinets), multi-host `7.5MB` Agents avoiding xHCI endpoint limits, dummy batteries & thermal webhooks. |
 | **[Financial & High-Security App Testing](/en/guide/financial-security)** | Fintech / Banking QA & CISO Teams | SIT/UAT `FLAG_SECURE` disable + dynamic blind watermarks & immutable audit logs, 3-tier facial liveness/QR testing, 30-minute air-gapped delivery, and on-premise `vLLM`/`Ollama` self-healing. |
 | **[Getting Started (4 Run Modes)](/en/guide/getting-started)** | Developers & QA | Single binary, Desktop Client (`AeroTest.app` / `.exe` / `.AppImage`), Docker Compose, and distributed multi-site Agent nodes. |

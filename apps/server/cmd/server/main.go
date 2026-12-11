@@ -27,6 +27,9 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/webdist"
 )
 
+// version can be overridden at link time via -ldflags "-X main.version=0.3.0".
+var version = httpapi.DefaultVersion
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := runMCPStdioProxy(os.Args[2:]); err != nil {
@@ -158,7 +161,7 @@ func runWithContextAndLogs(
 	}
 
 	apiServer, err := httpapi.NewServer(httpapi.Config{
-		Version:           httpapi.DefaultVersion,
+		Version:           version,
 		StorageDriver:     storageDriver,
 		CoordinatorDriver: coordinatorDriver,
 		Auth:              authProv,
@@ -199,7 +202,7 @@ func runWithContextAndLogs(
 		embeddedRT, err = agentcore.NewRuntime(agentcore.Config{
 			Embedded: true,
 			ADBAddr:  cfg.ADBAddr,
-			Version:  httpapi.DefaultVersion,
+			Version:  version,
 			Bridge:   localBridge,
 		})
 		if err != nil {
@@ -239,7 +242,7 @@ func runWithContextAndLogs(
 		"storageDriver", storageDriver,
 		"coordinatorDriver", coordinatorDriver,
 		"dataDir", cfg.DataDir,
-		"version", httpapi.DefaultVersion,
+		"version", version,
 	}
 	if cfg.DatabaseURL != "" {
 		logFields = append(logFields, "database", cfg.RedactedDatabaseURL())

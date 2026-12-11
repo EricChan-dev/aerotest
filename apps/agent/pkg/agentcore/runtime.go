@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	DefaultVersion                = "0.2.0"
+	DefaultVersion                = "0.3.0"
 	DefaultBatteryRefreshInterval = 15 * time.Second
 	DefaultFlagSecurePollInterval = 5 * time.Second
 	DefaultHeartbeatInterval      = 15 * time.Second

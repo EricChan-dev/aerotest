@@ -39,7 +39,7 @@ import (
 )
 
 const (
-	DefaultVersion          = "0.2.0"
+	DefaultVersion          = "0.3.0"
 	DefaultWSPingInterval   = 20 * time.Second
 	DefaultAgentAckTimeout  = 8 * time.Second
 	DefaultAgentStopTimeout = 3 * time.Second

@@ -10,22 +10,22 @@ hero:
       text: 30 秒快速上手 →
       link: /guide/getting-started
     - theme: alt
-      text: 原生 MCP Server 接入
+      text: AI Agent 工作台 (v0.3.0)
+      link: /guide/agent-workbench
+    - theme: alt
+      text: 双向灵活 MCP 接入
       link: /guide/mcp-server
     - theme: alt
       text: 为什么选择 AeroTest？
       link: /guide/why-aerotest
-    - theme: alt
-      text: 千元级实验室 BOM 指南
-      link: /guide/hardware-lab-bom
 
 features:
   - icon: ⚡
     title: ~17–28MB 单文件零依赖（Agent 仅 7.5MB）
     details: 100% CGO_ENABLED=0 纯 Go 静态编译，内嵌 React 19 工作台、纯 Go SQLite 与同进程零拷贝采集桥，无需安装 Java、Node.js、MySQL 或 RethinkDB，1 秒开启局域网真机共享。
   - icon: 🤖
-    title: 原生 MCP Server 与 60fps 人机热接管
-    details: 内置 aerotest-server mcp (stdio) 与 /api/v1/mcp (Streamable HTTP) 15 个标准工具，让 Claude Code / Cursor / Trae / Antigravity 直接操控真机，遇到刷脸/验证码一键呼叫人类 60fps 热接管并沉淀为零 Token TestCase。
+    title: AI Agent Workbench、Harness 与双向灵活 MCP (v0.3.0)
+    details: Precision Studio 极简双模式工作台（Paper Light / Matte Graphite、44px 活动栏与 ⌘K），内置 Observe→Plan→Act→Verify Harness、零编译插件体系与双向 MCP（Outbound Profiles + Inbound 连接器），支持实时 Steer、60fps 人机热接管与零 Token 用例固化。
   - icon: 📱
     title: Android · iOS · 纯血鸿蒙三端统一
     details: 原生驱动 Android ADB + Scrcpy 2.7 (48kHz 实时音频)、纯 Go iOS usbmuxd + WDA 低延迟调优，以及 HarmonyOS NEXT hdc (.hap 安装 / uitest 控件树 / Hilog) 与鸿蒙 2.0–4.2 双栈识别。
@@ -71,9 +71,9 @@ AeroTest 坚持 **100% Apache-2.0 开源核心不阉割单机与三端开发体�
 
 ---
 
-## 竞品全方位对比矩阵 (AeroTest v0.2.0 vs 主流方案)
+## 竞品全方位对比矩阵 (AeroTest v0.3.0 vs 主流方案)
 
-| 核心评估维度 | **AeroTest v0.2.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **传统消费级云手机** |
+| 核心评估维度 | **AeroTest v0.3.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **传统消费级云手机** |
 | :--- | :--- | :--- | :--- | :--- |
 | **部署形态与外部依赖** | **单个 ~17–28MB 纯静态二进制** (`CGO_ENABLED=0`，Agent `7.5MB`)；内置 SQLite，零外部运行时依赖 | 极重（Node.js 特定版本 + RethinkDB + ZeroMQ + Protobuf + GraphicsMagick + `minicap.so`） | 较重（Java Spring Boot + MySQL + 消息中间件 + 多组件 Agent 配置） | 闭源 SaaS 或绑定专有 ARM 板卡盒子，无法轻量自主私有化 |
 | **三端物理真机支持**<br>*(Android + iOS + 鸿蒙)* | **原生三端大一统**：Android + 纯 Go iOS (`usbmuxd` + `WDA`) + **HarmonyOS NEXT (`hdc` / `.hap` / `uitest` / `hilog`)** & 鸿蒙 2.0–4.2 | 仅限 Android（无原生 iOS 与 HarmonyOS NEXT 统一架构） | 支持 Android 与 iOS（缺乏纯血鸿蒙 `hdc` + `uitest` 原生统一控件树栈） | 仅虚拟化云端 ARM Android 容器，**不支持 iOS、鸿蒙物理机与海外实体 SIM 卡** |
@@ -89,7 +89,9 @@ AeroTest 坚持 **100% Apache-2.0 开源核心不阉割单机与三端开发体�
 | 专题章节 | 适合读者 | 核心内容摘要 |
 | :--- | :--- | :--- |
 | **[为什么选择 AeroTest？（底层架构代差）](/guide/why-aerotest)** | 技术总监 / 架构师 / QA 负责人 | 零虚拟机静态编译 vs 四大运行时叠罗汉、`context.Context` 级联清理 vs 6 跳僵尸进程、H.264 常数内存背压 vs MJPEG OOM、「探索->固化->自愈」闭环。 |
-| **[原生 MCP Server 接入指南](/guide/mcp-server)** | AI 研发效能 (DevEx) / 移动开发 | 复制即用的 Claude Code / Cursor / Trae / Antigravity `stdio` 与 Streamable HTTP 配置、15 个标准 MCP 工具表、60fps 人机热接管与零 Token 用例固化。 |
+| **[AI Agent Workbench 与精密工作台 (v0.3.0)](/guide/agent-workbench)** | AI 研发 / 测试工程师 | Precision Studio 无框浅/暗双色、双模式三级入口优先级、SSE 思维时间线、中途 Steer、`WAITING_HUMAN` 60fps 接管与 2×2 多机墙。 |
+| **[Agentic Harness 与零编译插件体系 (v0.3.0)](/guide/plugins-and-harness)** | 平台架构师 / QA 负责人 | `Observe→Plan→Act→Verify` 引擎、75%+ 控件树压缩、支付/验证码/死循环护栏、离线启发式规划器与 `preset-skill` / `webhook-tool` / `script-runner` 插件。 |
+| **[双向灵活 MCP 接入指南](/guide/mcp-server)** | AI 研发效能 (DevEx) / 移动开发 | 复制即用的 Claude Code / Cursor / Trae / Antigravity 配置、4 档 Outbound Tool Profiles、动态 `plugin_*` 暴露与 Inbound 外部 MCP 连接器。 |
 | **[企业真机实验室硬件选型 BOM 与防鼓包指南](/guide/hardware-lab-bom)** | 实验室管理员 / 研发经理 | 1~15 台桌面方案、15~50 台千元级工业 12V USB Hub 机架清单（立省 30 万定制柜）、多主机 `7.5MB` Agent 规避 xHCI 端点上限、假电池与智能断电防鼓包。 |
 | **[金融与高安全 App 测试最佳实践](/guide/financial-security)** | 银行/券商/Fintech QA 与 CISO 安全团队 | SIT/UAT 关闭 `FLAG_SECURE` + 动态盲水印与审计日志合规替代、活体人脸/扫码三级测试策略、30 分钟全离线内网私有化交付与私有 vLLM/Ollama 闭环。 |
 | **[快速上手 (4 种运行模式)](/guide/getting-started)** | 全体开发者 / QA | 单二进制本机直连、跨平台桌面客户端 (`AeroTest.app`/`.exe`/`.AppImage`)、Docker Compose 与异地多机房 Agent 接入。 |

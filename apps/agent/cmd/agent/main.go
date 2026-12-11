@@ -13,6 +13,9 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/agent/pkg/agentcore"
 )
 
+// version can be overridden at link time via -ldflags "-X main.version=0.3.0".
+var version = agentcore.DefaultVersion
+
 func main() {
 	var (
 		serverURL = flag.String("server", envOrDefault("AEROTEST_SERVER_URL", "ws://127.0.0.1:8080/api/v1/agent/control"), "AeroTest Server URL or control WebSocket endpoint")
@@ -38,6 +41,7 @@ func main() {
 		AgentID:   *agentID,
 		AgentName: *agentName,
 		ADBAddr:   *adbAddr,
+		Version:   version,
 		Embedded:  false,
 		Bridge:    bridge,
 	})

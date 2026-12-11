@@ -2,7 +2,7 @@
 
 AI Coding Agents 可以在 1 分钟内编写出完整的移动端页面代码，但过去它们一直缺少物理世界的**「手」和「眼」**——写完代码后无法自己在真实的 Android、iPhone 或 **HarmonyOS NEXT** 手机上安装验证、抓取崩溃日志或排查多机型 UI 适配问题。
 
-**AeroTest v0.2.0+** 在同一个 `CGO_ENABLED=0` 单二进制中原生内置了符合 **Model Context Protocol (MCP) JSON-RPC 2.0** 规范（兼容 `2024-11-05` 与 `2025-03-26` Streamable HTTP）的物理真机运行时服务，无需任何 Python / Node.js 包装脚本即可让 **Claude Code、Cursor、Trae、Antigravity** 直接观测并操控企业真机池。
+**AeroTest v0.3.0** 在同一个 `CGO_ENABLED=0` 单二进制中原生内置了**双向灵活的 Model Context Protocol (MCP) JSON-RPC 2.0** 运行时（兼容 `2024-11-05` 与 `2025-03-26` Streamable HTTP）：既可作为 **Outbound MCP Server**（支持分级 Tool Profiles 与动态插件工具暴露）供 **Claude Code、Cursor、Trae、Antigravity** 操控企业真机池，也可作为 **Inbound MCP Client** 反向挂载外部企业 MCP Server 供内置 AI Agent Harness 统一编排调用。
 
 ---
 
@@ -120,8 +120,55 @@ Prompt 示例：
 
 ---
 
+## 四、v0.3.0 双向灵活 MCP（Outbound Profiles & Inbound Connectors）
+
+### 1. Outbound MCP Tool Profiles（按需分级暴露工具集）
+不同 AI 场景对设备操作权限的要求截然不同（例如排查线上日志只需只读权限，而深度实验室调试则需要 Shell 能力与自定义业务插件）。AeroTest v0.3.0 为每个工作区提供 **4 档 Outbound Tool Profile**，并支持按请求动态收窄权限：
+
+| Profile 模式 | 包含的内置工具 | 动态 `plugin_*` 工具暴露 | 典型使用场景 |
+| :--- | :--- | :--- | :--- |
+| **`readonly`** | 仅 `4` 个只读感知工具（`list_devices`、`capture_screenshot`、`dump_ui_hierarchy`、`read_device_logs`） | 永不暴露 | 生产/准生产巡检 Agent、只读故障排查助手 |
+| **`standard`** *(默认)* | 全部 `15` 个标准 AeroTest MCP 工具（不含 `run_device_shell`），100% 向后兼容 v0.2.0 客户端 | 当 `exposePluginTools: true` 时暴露已启用的 MCP 插件工具 | 日常 AI Coding 联调、自动化探索与用例沉淀 |
+| **`full`** | 全部 `15` 个标准工具 + `run_device_shell`（共 `16` 个内置工具） | 当 `exposePluginTools: true` 时暴露 | 深度系统调试、ADB/HDC Shell 诊断 |
+| **`custom`** | 严格按白名单 `allowedTools` 精确放行 | 按 `exposePluginTools` 或白名单中显式列出的 `plugin_*` 放行 | 最小权限原则（Least Privilege）安全合规场景 |
+
+#### 按请求指定或收窄 Profile（`?profile=` 与 `X-AeroTest-MCP-Profile`）
+外部客户端可在 Streamable HTTP 请求中通过查询参数或请求头按连接选择 Profile（注意：客户端只能**收窄**工作区配置的上限，无法越权提权）：
+
+```json
+{
+  "mcpServers": {
+    "aerotest-readonly": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp?profile=readonly",
+      "headers": {
+        "X-AeroTest-Workspace": "default",
+        "X-AeroTest-MCP-Profile": "readonly"
+      }
+    }
+  }
+}
+```
+
+> [!TIP]
+> 当插件清单配置了 `"exposeToMcp": true` 且工作区 Profile 启用了 `exposePluginTools` 时，插件内定义的工具会自动以 `plugin_<pluginId>__<toolName>` 命名空间动态出现在 MCP `tools/list` 中，并可被 `tools/call` 直接执行。
+
+---
+
+### 2. Inbound External MCP Client Connectors（挂载外部 MCP Server）
+除了向外提供真机能力，AeroTest v0.3.0 自身也内置了 **MCP Client Connector Manager**，可将企业现有的外部 MCP Server（例如 Jira、GitHub、内部造数平台、数据库查询、知识库检索）挂载到工作区，供 **AI Agent Workbench / Harness** 在真机测试过程中直接联动调用：
+
+- **支持的传输方式**：
+  - **`http`（Streamable HTTP / SSE，默认推荐）**：连接企业内网或云端 HTTP MCP 服务端，内置与 Webhook 一致的 SSRF 防护与 `AEROTEST_WEBHOOK_ALLOW_PRIVATE_CIDRS` 内网白名单机制；
+  - **`stdio`（受控本地子进程，安全门控）**：默认禁用（Fail-Closed），仅在受信任主机设置 `AEROTEST_ALLOW_STDIO_MCP_CONNECTORS=true` 后允许拉起本地 `stdio` MCP 服务。
+- **统一命名空间防冲突**：所有外部发现的工具会自动映射为 **`ext_<connectorSlug>__<toolName>`**（例如 `ext_jira__create_issue`），与 AeroTest 内置工具及 `plugin_*` 插件工具清晰隔离。
+- **在线管理与发现**：通过工作台 **MCP & Connectors** 视图或 `/api/v1/mcp/connectors` 接口即可新增连接器、一键测试连通性与刷新 `tools/list` 缓存。
+
+---
+
 ## 延伸阅读
 
+- [AI Agent Workbench 与精密极简工作台指南](/guide/agent-workbench)
+- [Agentic Harness 引擎与零编译插件体系](/guide/plugins-and-harness)
 - [为什么选择 AeroTest？（对比 OpenSTF / Sonic / Appium 底层架构代差）](/guide/why-aerotest)
 - [AI 自愈与企业测试套件编排指南](/guide/automation-ai)
 - [REST API 与 12 字节二进制协议参考手册](/reference/api-protocol)

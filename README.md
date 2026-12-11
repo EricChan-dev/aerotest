@@ -10,7 +10,7 @@
 
 > **官方双语文档站 (简体中文 & English)**：**[https://ericchan-dev.github.io/aerotest/](https://ericchan-dev.github.io/aerotest/)** · **[English Documentation](https://ericchan-dev.github.io/aerotest/en/)**
 >
-> **核心专题精读**：[为什么选择 AeroTest？（对比 OpenSTF / Sonic / Appium 底层架构代差）](https://ericchan-dev.github.io/aerotest/guide/why-aerotest) · [原生 MCP Server 接入指南（Claude Code / Cursor / Trae / Antigravity）](https://ericchan-dev.github.io/aerotest/guide/mcp-server) · [千元级企业真机实验室硬件 BOM 与防鼓包指南](https://ericchan-dev.github.io/aerotest/guide/hardware-lab-bom) · [金融与高安全 App 测试最佳实践（`FLAG_SECURE` 盲水印替代与内网合规）](https://ericchan-dev.github.io/aerotest/guide/financial-security)
+> **核心专题精读**：[AI Agent Workbench 与精密极简工作台 (v0.3.0)](https://ericchan-dev.github.io/aerotest/guide/agent-workbench) · [Agentic Harness 与零编译插件体系 (v0.3.0)](https://ericchan-dev.github.io/aerotest/guide/plugins-and-harness) · [双向灵活 MCP 接入指南（Claude Code / Cursor / Trae / Antigravity）](https://ericchan-dev.github.io/aerotest/guide/mcp-server) · [为什么选择 AeroTest？](https://ericchan-dev.github.io/aerotest/guide/why-aerotest) · [千元级真机实验室 BOM 指南](https://ericchan-dev.github.io/aerotest/guide/hardware-lab-bom) · [金融与高安全 App 测试最佳实践](https://ericchan-dev.github.io/aerotest/guide/financial-security)
 
 **AeroTest**（Open-Core 架构，核心 100% Apache-2.0 许可）是一套兼具**「单文件零依赖 1 秒启动」**与**「金融级私有化安全高可用扩展」**的物理真机基础设施：
 
@@ -54,22 +54,20 @@
 
 ---
 
-## 二、v0.2.0 核心能力亮点 (What's New in v0.2.0)
+## 二、v0.3.0 核心能力亮点 (What's New in v0.3.0)
 
-1. **原生 `AeroTest MCP Server` 与 60fps 人机热接管闭环**：
-   - 零外部依赖内置 `aerotest-server mcp`（`stdio`）与 `POST /api/v1/mcp`（Streamable HTTP），完整提供 `list_devices`、`acquire_device_lease`、`capture_screenshot`、`dump_ui_hierarchy`（LLM Token 剪枝优化）、`read_device_logs`、`install_app`、`tap`（支持语义定位器与坐标）、`request_human_takeover` 与 `export_session_to_testcase` 等 **15 个标准 MCP 工具**；
-   - 独创 **「AI 探索一次 -> `export_session_to_testcase` 沉淀标准脚本 -> CI 零 Token 确定性回归 -> UI 改版三级 AI 自愈」** 黄金闭环。
-2. **Android · iOS · HarmonyOS NEXT 三端真机大一统与极速体验**：
-   - 新增纯血鸿蒙 **HarmonyOS NEXT (`hdc`)** 原生驱动栈（`.hap` 安装、`uitest dumpLayout` 统一控件树、实时 **Hilog** 与 **HDC Shell**），并自动识别 **HarmonyOS 2.0–4.2** 双栈机型；
-   - **iOS WDA 延迟直降 40%~50%**：自动注入 `waitForIdleTimeout: 0` 消除动态动画页面点击阻塞，并针对 Retina 高分屏优化实时流缩放比，帧率稳定跑满 30~40fps；
-   - **工作台交互精雕**：设备大厅真机屏幕实时缩略预览视窗、远控右侧面板无级拖拽调宽、拟真手指触控光标与点击/滑动轨迹涟漪反馈、硬件按键坞 `<50ms` 零延迟毛玻璃悬浮提示气泡。
-3. **金融安全合规嗅探、电池防鼓包看门狗与 4+1 级老设备自愈**：
-   - **金融 `FLAG_SECURE` 自动嗅探**：实时检测焦点窗口防截屏标志并弹出内网盲水印替代合规引导横幅，彻底消除“误以为断流黑屏”困扰；
-   - **电池高温（`>= 42°C`）与 72h 满电防鼓包健康看门狗**：实时采集 `batteryTempC` 并在卡片高亮预警，支持配置 `AEROTEST_THERMAL_WEBHOOK_URL` 联动智能 PDU 插座自动断电降温放电；
-   - **4+1 级老安卓与国产 ROM 保底**：Android 4.4+ `screencap` JPEG 保底出画面；小米/vivo/OPPO `INJECT_EVENTS SecurityException` 毫秒级不断流热切换 `adb shell input`。
-4. **企业级 Test Suite 套件、GitOps 与纯 Go PostgreSQL + Redis 高可用**：
-   - 支持 `Setup -> Cases -> Teardown` 测试套件多机矩阵并发执行、`${var}` 与 `extractText` 正则提取、Popup Watcher 自动消弹窗、单文件 YAML 导入导出、CI Webhook 触发与离线独立 HTML 矩阵报告；
-   - 纯 Go `pgx/v5` + `go-redis/v9` Lua 原子分布式租约锁，随附 `docker-compose.ha.yml` 与 `deploy/helm/aerotest` 标准 Helm Chart。
+1. **AI Agent Workbench & Precision Studio 精密极简双模式工作台**：
+   - 全新 **Precision Studio** 无框视觉体系：默认 **Paper Light（`#FAFAFA` / `#FFFFFF`）** 浅纸白主题 + 一键切换 **Matte Graphite Dark** 哑光石墨暗色，配备 `44px` 图标活动栏、`24px` 底部状态栏与 `⌘K` 全局命令面板；
+   - **双模式架构与三级默认入口优先级**（个人偏好 > 工作区 `defaultEntryMode` > 全局默认 `workbench`），一键在 **AI Agent Workbench**（Presets、实时 SSE 步骤时间线、中途 `Steer`、`WAITING_HUMAN` 60fps 人机热接管、单机 `60fps` / `2×2` 多机协同墙、一键导出零 Token `TestCase`）与 **Classic Device Cloud** 间无缝热切换。
+2. **AeroTest Agentic Harness 与零编译插件体系（Zero-Compile Plugins）**：
+   - 内置 `Observe -> Plan -> Act -> Verify` 移动端 Agentic Harness：75%+ UI 控件树语义压缩、支付/系统破坏/验证码/死循环三重生产级护栏，以及 **LLM + 零配置离线启发式 Planner** 双引擎；
+   - 支持 `plugins/*/plugin.{json,yaml}` 目录扫描与 Web 在线热安装/启停/热重载，提供 **`preset-skill`**（官方内置 `qa-smoke-pack`）、**`webhook-tool`**（HMAC-SHA256 签名 + SSRF 防护与 `AEROTEST_WEBHOOK_ALLOW_PRIVATE_CIDRS` 白名单）以及安全门控的 **`script-runner`**（`AEROTEST_ALLOW_SCRIPT_PLUGINS`）。
+3. **双向灵活 MCP（Bidirectional Flexible MCP）**：
+   - **Outbound MCP Tool Profiles**：支持 `readonly` / `standard` / `full` / `custom` 四档分级策略与 `?profile=` / `X-AeroTest-MCP-Profile` 按请求收窄，并可动态暴露 `plugin_*` 插件工具；
+   - **Inbound External MCP Client Connectors**：内置外部 MCP 客户端连接器（`http` Streamable HTTP/SSE + 安全门控 `stdio`），将外部企业 MCP 工具以 `ext_<slug>__<tool>` 命名空间无缝接入 AI Agent Harness。
+4. **三端物理真机大一统、金融合规与纯 Go PG + Redis 高可用**：
+   - 完整继承并加固 Android（Scrcpy 2.7 48kHz 实时音频 + 4+1 级老安卓保底）、纯 Go iOS（`usbmuxd` + 低延迟 `WDA`）与 **HarmonyOS NEXT (`hdc` + `.hap` + `uitest` + `hilog`)** 三端栈；
+   - 内置金融 `FLAG_SECURE` 嗅探、动态防泄密盲水印、电池高温（`>= 42°C`）/72h 满电防鼓包看门狗、企业 `TestSuite` / YAML GitOps / CI Webhook，以及一行参数无缝升级的 **PostgreSQL + Redis 多副本无状态高可用集群**。
 
 ---
 

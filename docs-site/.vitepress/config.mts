@@ -50,7 +50,8 @@ export default defineConfig({
           { text: "首页", link: "/" },
           { text: "为什么选 AeroTest", link: "/guide/why-aerotest" },
           { text: "快速上手", link: "/guide/getting-started" },
-          { text: "原生 MCP Server", link: "/guide/mcp-server" },
+          { text: "AI 工作台", link: "/guide/agent-workbench" },
+          { text: "原生 MCP", link: "/guide/mcp-server" },
           {
             text: "企业实战方案",
             items: [
@@ -70,7 +71,7 @@ export default defineConfig({
           },
           { text: "API 与协议", link: "/reference/api-protocol" },
           {
-            text: "v0.2.0",
+            text: "v0.3.0",
             items: [
               {
                 text: "GitHub Releases",
@@ -100,7 +101,15 @@ export default defineConfig({
             text: "AI Agent 与测试工程",
             items: [
               {
-                text: "原生 MCP Server 接入指南 (Claude/Cursor)",
+                text: "AI Agent Workbench 与精密工作台",
+                link: "/guide/agent-workbench",
+              },
+              {
+                text: "Agentic Harness 与零编译插件体系",
+                link: "/guide/plugins-and-harness",
+              },
+              {
+                text: "双向灵活 MCP 接入指南 (Claude/Cursor)",
                 link: "/guide/mcp-server",
               },
               { text: "AI 自愈与企业测试套件", link: "/guide/automation-ai" },
@@ -156,7 +165,8 @@ export default defineConfig({
           { text: "Home", link: "/en/" },
           { text: "Why AeroTest", link: "/en/guide/why-aerotest" },
           { text: "Getting Started", link: "/en/guide/getting-started" },
-          { text: "Native MCP Server", link: "/en/guide/mcp-server" },
+          { text: "AI Workbench", link: "/en/guide/agent-workbench" },
+          { text: "MCP", link: "/en/guide/mcp-server" },
           {
             text: "Enterprise Playbooks",
             items: [
@@ -176,7 +186,7 @@ export default defineConfig({
           },
           { text: "API & Protocol", link: "/en/reference/api-protocol" },
           {
-            text: "v0.2.0",
+            text: "v0.3.0",
             items: [
               {
                 text: "GitHub Releases",
@@ -206,7 +216,15 @@ export default defineConfig({
             text: "AI Agents & Test Engineering",
             items: [
               {
-                text: "Native MCP Server (Claude/Cursor/Trae)",
+                text: "AI Agent Workbench & Precision Studio",
+                link: "/en/guide/agent-workbench",
+              },
+              {
+                text: "Agentic Harness & Zero-Compile Plugins",
+                link: "/en/guide/plugins-and-harness",
+              },
+              {
+                text: "Bidirectional MCP Guide (Claude/Cursor/Trae)",
                 link: "/en/guide/mcp-server",
               },
               { text: "AI Self-Healing & Test Suites", link: "/en/guide/automation-ai" },

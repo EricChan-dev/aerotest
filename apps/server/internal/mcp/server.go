@@ -23,7 +23,7 @@ import (
 
 const (
 	ServerName                  = "aerotest-mcp"
-	DefaultServerVersion        = "0.2.0"
+	DefaultServerVersion        = "0.3.0"
 	ProtocolVersion20241105     = "2024-11-05"
 	ProtocolVersion20250326     = "2025-03-26"
 	MaxTraceStepsPerDevice      = 200

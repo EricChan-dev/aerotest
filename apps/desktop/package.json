@@ -1,6 +1,6 @@
 {
   "name": "@aerotest/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "AeroTest Electron Desktop Client (Dual-Role Sidecar Host)",
   "homepage": "https://github.com/EricChan-dev/aerotest",
