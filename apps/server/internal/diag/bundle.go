@@ -18,20 +18,20 @@ import (
 const RedactedPlaceholder = "***REDACTED***"
 
 var (
-	// sensitiveKeywordPattern matches any key or log line containing credentials, tokens, cookies, or secrets.
-	sensitiveKeywordPattern = regexp.MustCompile(`(?i)(token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)`)
+	// sensitiveKeywordPattern matches any key or log line containing credentials, tokens, cookies, DB/Redis DSNs, or secrets.
+	sensitiveKeywordPattern = regexp.MustCompile(`(?i)(token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)`)
 
 	// embeddedJSONDoubleQuotedSecretPattern scrubs `"password": "secret"`, `"agentToken": "..."`, `"Cookie": "a=1; b=2"`.
-	embeddedJSONDoubleQuotedSecretPattern = regexp.MustCompile(`(?i)("((?:[^"\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)(?:[^"\\]|\\.)*)"\s*:\s*)"((?:[^"\\]|\\.)*)"`)
+	embeddedJSONDoubleQuotedSecretPattern = regexp.MustCompile(`(?i)("((?:[^"\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)(?:[^"\\]|\\.)*)"\s*:\s*)"((?:[^"\\]|\\.)*)"`)
 
 	// embeddedJSONSingleQuotedSecretPattern scrubs `'password': 'secret'`, `'api_key': 'sk-123'`.
-	embeddedJSONSingleQuotedSecretPattern = regexp.MustCompile(`(?i)('((?:[^'\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)(?:[^'\\]|\\.)*)'\s*:\s*)'((?:[^'\\]|\\.)*)'`)
+	embeddedJSONSingleQuotedSecretPattern = regexp.MustCompile(`(?i)('((?:[^'\\]|\\.)*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)(?:[^'\\]|\\.)*)'\s*:\s*)'((?:[^'\\]|\\.)*)'`)
 
 	// quotedDoubleKeyValueSecretPattern scrubs slog.TextHandler & logfmt double-quoted values (`password="My Secret Pass"`).
-	quotedDoubleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)"(?:[^"\\]|\\.)*"`)
+	quotedDoubleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)[a-z0-9_.-]*\s*[:=]\s*)"(?:[^"\\]|\\.)*"`)
 
 	// quotedSingleKeyValueSecretPattern scrubs single-quoted key=value secrets (`api_key='sk-123'`).
-	quotedSingleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)'(?:[^'\\]|\\.)*'`)
+	quotedSingleKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)[a-z0-9_.-]*\s*[:=]\s*)'(?:[^'\\]|\\.)*'`)
 
 	// httpSensitiveHeaderLinePattern scrubs entire Cookie:, Set-Cookie:, and Authorization: header values (including multi-segment cookies).
 	httpSensitiveHeaderLinePattern = regexp.MustCompile(`(?im)(^|[\s,;\[({])((?:set-cookie|cookie|authorization)\s*:\s*)([^\r\n]+)`)
@@ -40,7 +40,7 @@ var (
 	urlAuthorityPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s"'<>?#)]+)`)
 
 	// inlineKeyValueSecretPattern scrubs unquoted key=value, key: value, and URL query param secrets inside strings.
-	inlineKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd)[a-z0-9_.-]*\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?([^\s"&',;]+)`)
+	inlineKeyValueSecretPattern = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|secret|password|api[_-]?key|authorization|cookie|jwt|credential|passwd|pwd|database[_-]?url|redis[_-]?url|db[_-]?dsn)[a-z0-9_.-]*\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?([^\s"&',;]+)`)
 
 	// bearerValuePattern scrubs standalone `Bearer <token>` sequences even when the field name is non-standard.
 	bearerValuePattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*`)

@@ -65,7 +65,10 @@ func runWithContextAndLogs(
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 
-	st, err := store.OpenSQLite(cfg.SQLitePath())
+	st, storageDriver, err := store.Open(runCtx, store.OpenConfig{
+		DatabaseURL: cfg.DatabaseURL,
+		SQLitePath:  cfg.SQLitePath(),
+	})
 	if err != nil {
 		return err
 	}
@@ -75,6 +78,7 @@ func runWithContextAndLogs(
 	authProv, err := auth.NewDefaultProvider(runCtx, auth.Config{
 		Store:          st,
 		Mode:           effMode,
+		JWTSecret:      cfg.JWTSecret,
 		AgentToken:     cfg.AgentToken,
 		TrustedProxies: cfg.TrustedProxies,
 	})
@@ -82,12 +86,32 @@ func runWithContextAndLogs(
 		return err
 	}
 
+	var (
+		coord             hub.Coordinator
+		redisCoord        *hub.RedisCoordinator
+		coordinatorDriver = hub.CoordinatorDriverMemory
+	)
+	if cfg.RedisURL != "" {
+		rc, rcErr := hub.NewRedisCoordinator(runCtx, hub.RedisCoordinatorConfig{
+			RedisURL: cfg.RedisURL,
+		})
+		if rcErr != nil {
+			return rcErr
+		}
+		redisCoord = rc
+		coord = rc
+		coordinatorDriver = rc.DriverName()
+		defer func() { _ = redisCoord.Close() }()
+	}
+
 	h, err := hub.NewHub(runCtx, hub.Config{
-		Store: st,
+		Store:       st,
+		Coordinator: coord,
 	})
 	if err != nil {
 		return err
 	}
+	defer func() { _ = h.Close() }()
 
 	relayMgr := relay.NewManager(relay.ManagerConfig{
 		OnActivity: h.TouchLease,
@@ -108,15 +132,17 @@ func runWithContextAndLogs(
 	}
 
 	apiServer, err := httpapi.NewServer(httpapi.Config{
-		Version:        httpapi.DefaultVersion,
-		Auth:           authProv,
-		Hub:            h,
-		Relay:          relayMgr,
-		Store:          st,
-		HomeDir:        homeDir,
-		TrustedProxies: cfg.TrustedProxies,
-		LogProvider:    logProvider,
-		Logger:         logger,
+		Version:           httpapi.DefaultVersion,
+		StorageDriver:     storageDriver,
+		CoordinatorDriver: coordinatorDriver,
+		Auth:              authProv,
+		Hub:               h,
+		Relay:             relayMgr,
+		Store:             st,
+		HomeDir:           homeDir,
+		TrustedProxies:    cfg.TrustedProxies,
+		LogProvider:       logProvider,
+		Logger:            logger,
 	})
 	if err != nil {
 		return err
@@ -183,8 +209,16 @@ func runWithContextAndLogs(
 		"addr", ln.Addr().String(),
 		"mode", string(effMode),
 		"embedAgent", cfg.EmbedAgent,
+		"storageDriver", storageDriver,
+		"coordinatorDriver", coordinatorDriver,
 		"dataDir", cfg.DataDir,
 		"version", httpapi.DefaultVersion,
+	}
+	if cfg.DatabaseURL != "" {
+		logFields = append(logFields, "database", cfg.RedactedDatabaseURL())
+	}
+	if cfg.RedisURL != "" {
+		logFields = append(logFields, "redis", cfg.RedactedRedisURL())
 	}
 	if cfg.AgentToken == "" && (!cfg.EmbedAgent || effMode == auth.ModeServer) {
 		logFields = append(logFields, "agentToken", authProv.AgentToken())
@@ -218,6 +252,10 @@ func runWithContextAndLogs(
 	_ = apiServer.Close()
 
 	bgWG.Wait()
+	_ = h.Close()
+	if redisCoord != nil {
+		_ = redisCoord.Close()
+	}
 	logger.Info("aerotest-server shut down cleanly")
 	return runErr
 }

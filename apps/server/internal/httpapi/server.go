@@ -44,30 +44,34 @@ const (
 
 // Config configures the HTTP REST, WebSocket, and optional static SPA Server.
 type Config struct {
-	Version         string
-	Auth            auth.AuthProvider
-	Hub             *hub.Hub
-	Relay           *relay.Manager
-	Store           store.Store
-	HomeDir         string
-	TrustedProxies  []string
-	Runner          *automation.Runner
-	SyncGroups      *automation.SyncGroupManager
-	Updater         *updater.Manager
-	AI              *ai.Service
-	EE              *ee.Manager
-	WebRTC          *webrtcbridge.WebRTCBridge
-	LogProvider     func() string
-	WebFS           fs.FS
-	WSPingInterval  time.Duration
-	AgentAckTimeout time.Duration
-	Logger          *slog.Logger
+	Version           string
+	StorageDriver     string
+	CoordinatorDriver string
+	Auth              auth.AuthProvider
+	Hub               *hub.Hub
+	Relay             *relay.Manager
+	Store             store.Store
+	HomeDir           string
+	TrustedProxies    []string
+	Runner            *automation.Runner
+	SyncGroups        *automation.SyncGroupManager
+	Updater           *updater.Manager
+	AI                *ai.Service
+	EE                *ee.Manager
+	WebRTC            *webrtcbridge.WebRTCBridge
+	LogProvider       func() string
+	WebFS             fs.FS
+	WSPingInterval    time.Duration
+	AgentAckTimeout   time.Duration
+	Logger            *slog.Logger
 }
 
 // Server implements http.Handler for AeroTest's REST/WebSocket endpoints and optional embedded SPA assets.
 type Server struct {
-	version         string
-	auth            auth.AuthProvider
+	version           string
+	storageDriver     string
+	coordinatorDriver string
+	auth              auth.AuthProvider
 	hub             *hub.Hub
 	relay           *relay.Manager
 	store           store.Store
@@ -135,9 +139,29 @@ func NewServer(cfg Config) (*Server, error) {
 		st = cfg.Hub.Store()
 	}
 
+	storageDriver := strings.TrimSpace(cfg.StorageDriver)
+	if storageDriver == "" {
+		if _, isPG := st.(*store.PostgresStore); isPG {
+			storageDriver = store.DriverPostgres
+		} else {
+			storageDriver = store.DriverSQLite
+		}
+	}
+
+	coordinatorDriver := strings.TrimSpace(cfg.CoordinatorDriver)
+	if coordinatorDriver == "" {
+		if cfg.Hub != nil && cfg.Hub.Coordinator() != nil && strings.TrimSpace(cfg.Hub.Coordinator().DriverName()) != "" {
+			coordinatorDriver = strings.TrimSpace(cfg.Hub.Coordinator().DriverName())
+		} else {
+			coordinatorDriver = hub.CoordinatorDriverMemory
+		}
+	}
+
 	s := &Server{
-		version:         ver,
-		auth:            cfg.Auth,
+		version:           ver,
+		storageDriver:     storageDriver,
+		coordinatorDriver: coordinatorDriver,
+		auth:              cfg.Auth,
 		hub:             cfg.Hub,
 		relay:           cfg.Relay,
 		store:           st,
@@ -386,9 +410,11 @@ func (s *Server) stopAgentSession(sendCtrl hub.ControlSender, sessionID, reason 
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"version": s.version,
-		"mode":    string(s.auth.Mode()),
+		"ok":                true,
+		"version":           s.version,
+		"mode":              string(s.auth.Mode()),
+		"storageDriver":     s.storageDriver,
+		"coordinatorDriver": s.coordinatorDriver,
 	})
 }
 

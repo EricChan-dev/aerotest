@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,6 +28,9 @@ type Config struct {
 	Mode           string
 	EmbedAgent     bool
 	DataDir        string
+	DatabaseURL    string
+	RedisURL       string
+	JWTSecret      string
 	AgentToken     string
 	TrustedProxies []string
 	ADBAddr        string
@@ -86,6 +90,9 @@ func parseWithDeps(
 		}
 	}
 
+	defDatabaseURL := strings.TrimSpace(getenv("AEROTEST_DATABASE_URL"))
+	defRedisURL := strings.TrimSpace(getenv("AEROTEST_REDIS_URL"))
+	defJWTSecret := strings.TrimSpace(getenv("AEROTEST_JWT_SECRET"))
 	defAgentToken := strings.TrimSpace(getenv("AEROTEST_AGENT_TOKEN"))
 	defTrustedProxies := strings.TrimSpace(getenv("AEROTEST_TRUSTED_PROXIES"))
 	defADBAddr := strings.TrimSpace(getenv("AEROTEST_ADB_SERVER_ADDR"))
@@ -97,6 +104,9 @@ func parseWithDeps(
 	modeFlag := fs.String("mode", defMode, "Authentication mode: auto | local | server (AEROTEST_MODE)")
 	embedFlag := fs.Bool("embed-agent", defEmbed, "Run embedded local Android Agent in-process (AEROTEST_EMBED_AGENT)")
 	dataDirFlag := fs.String("data-dir", defDataDir, "Persistent data directory (AEROTEST_DATA_DIR)")
+	databaseURLFlag := fs.String("database-url", defDatabaseURL, "PostgreSQL or SQLite connection URL (AEROTEST_DATABASE_URL)")
+	redisURLFlag := fs.String("redis-url", defRedisURL, "Redis connection URL for HA multi-replica coordination (AEROTEST_REDIS_URL)")
+	jwtSecretFlag := fs.String("jwt-secret", defJWTSecret, "Shared JWT signing secret for HA server replicas (AEROTEST_JWT_SECRET)")
 	agentTokenFlag := fs.String("agent-token", defAgentToken, "Shared bearer token for remote Agents (AEROTEST_AGENT_TOKEN)")
 	trustedProxiesFlag := fs.String("trusted-proxies", defTrustedProxies, "Comma-separated trusted reverse proxy IPs/CIDRs (AEROTEST_TRUSTED_PROXIES)")
 	adbAddrFlag := fs.String("adb-addr", defADBAddr, "ADB Smart Socket server address for embedded Agent (AEROTEST_ADB_SERVER_ADDR)")
@@ -129,6 +139,9 @@ func parseWithDeps(
 		Mode:           rawMode,
 		EmbedAgent:     *embedFlag,
 		DataDir:        dataDir,
+		DatabaseURL:    strings.TrimSpace(*databaseURLFlag),
+		RedisURL:       strings.TrimSpace(*redisURLFlag),
+		JWTSecret:      strings.TrimSpace(*jwtSecretFlag),
 		AgentToken:     strings.TrimSpace(*agentTokenFlag),
 		TrustedProxies: splitCSV(*trustedProxiesFlag),
 		ADBAddr:        strings.TrimSpace(*adbAddrFlag),
@@ -151,6 +164,50 @@ func (c Config) EffectiveAuthMode() auth.Mode {
 // SQLitePath returns the SQLite database file path inside DataDir.
 func (c Config) SQLitePath() string {
 	return filepath.Join(c.DataDir, DefaultDBFile)
+}
+
+// RedactedDatabaseURL returns DatabaseURL with any embedded credentials masked for safe logging.
+func (c Config) RedactedDatabaseURL() string {
+	return RedactEndpointURL(c.DatabaseURL)
+}
+
+// RedactedRedisURL returns RedisURL with any embedded credentials masked for safe logging.
+func (c Config) RedactedRedisURL() string {
+	return RedactEndpointURL(c.RedisURL)
+}
+
+// RedactEndpointURL scrubs passwords, tokens, and sensitive query parameters from database/Redis URLs.
+func RedactEndpointURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		lower := strings.ToLower(trimmed)
+		if strings.Contains(lower, "password=") || strings.Contains(lower, "passwd=") || strings.Contains(lower, "secret=") || strings.Contains(lower, "token=") {
+			return "***REDACTED***"
+		}
+		return trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "***REDACTED***"
+	}
+	if u.User != nil {
+		username := u.User.Username()
+		if _, hasPass := u.User.Password(); hasPass {
+			u.User = url.UserPassword(username, "***REDACTED***")
+		}
+	}
+	q := u.Query()
+	for k := range q {
+		lk := strings.ToLower(k)
+		if strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "key") {
+			q.Set(k, "***REDACTED***")
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // ResolveAuthMode resolves `auto`/`local`/`server` against listenAddr:

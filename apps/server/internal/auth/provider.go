@@ -182,7 +182,11 @@ func NewDefaultProvider(ctx context.Context, cfg Config) (*DefaultProvider, erro
 		nowFn = time.Now
 	}
 
-	jwtSecret, err := resolveOrPersistSecret(ctx, cfg.Store, settingJWTSecret, strings.TrimSpace(cfg.JWTSecret), "", 32)
+	explicitJWTSecret := strings.TrimSpace(cfg.JWTSecret)
+	if explicitJWTSecret == "" {
+		explicitJWTSecret = strings.TrimSpace(os.Getenv("AEROTEST_JWT_SECRET"))
+	}
+	jwtSecret, err := resolveOrPersistSecret(ctx, cfg.Store, settingJWTSecret, explicitJWTSecret, "", 32)
 	if err != nil {
 		return nil, fmt.Errorf("auth: resolve jwt secret: %w", err)
 	}

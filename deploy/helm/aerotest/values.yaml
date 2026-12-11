@@ -1,0 +1,78 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/ericchan-dev/aerotest
+  pullPolicy: IfNotPresent
+  tag: "v0.2.0"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+auth:
+  # Optional pre-existing Kubernetes Secret containing AEROTEST_JWT_SECRET, AEROTEST_AGENT_TOKEN,
+  # AEROTEST_DATABASE_URL, and AEROTEST_REDIS_URL keys.
+  existingSecret: ""
+  jwtSecret: "replace-with-32-byte-production-jwt-secret"
+  agentToken: "agt_replace_with_shared_cluster_agent_token"
+  adminUser: ""
+  adminPassword: ""
+
+database:
+  url: "postgres://aerotest:aerotest@aerotest-postgresql:5432/aerotest?sslmode=disable"
+
+redis:
+  url: "redis://aerotest-redis-master:6379/0"
+
+trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+podAnnotations: {}
+podLabels: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+  sessionAffinity: ClientIP
+
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "550m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "aerotest_route"
+  hosts:
+    - host: aerotest.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+probes:
+  liveness:
+    path: /api/v1/health
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /api/v1/health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

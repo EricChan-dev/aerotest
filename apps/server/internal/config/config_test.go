@@ -151,3 +151,63 @@ func TestParse_CLIFlagsOverrideEnvAndModeResolution(t *testing.T) {
 }
 
 func osUserHomeDirFallback() (string, error) { return "/tmp", nil }
+
+func TestParse_HAClusterDatabaseRedisJWTFlagsAndURLRedaction(t *testing.T) {
+	env := map[string]string{
+		"AEROTEST_DATABASE_URL": "postgres://aerotest:pg_env_secret_123@pg.internal:5432/aerotest?sslmode=disable",
+		"AEROTEST_REDIS_URL":    "redis://:redis_env_secret_456@redis.internal:6379/0",
+		"AEROTEST_JWT_SECRET":   "jwt_shared_cluster_secret",
+	}
+
+	cfgFromEnv, err := parseWithDeps(nil, func(k string) string { return env[k] }, osUserHomeDirFallback, func(string) bool { return false })
+	if err != nil {
+		t.Fatalf("parseWithDeps(env) error: %v", err)
+	}
+	if cfgFromEnv.DatabaseURL != env["AEROTEST_DATABASE_URL"] {
+		t.Fatalf("DatabaseURL = %q, want %q", cfgFromEnv.DatabaseURL, env["AEROTEST_DATABASE_URL"])
+	}
+	if cfgFromEnv.RedisURL != env["AEROTEST_REDIS_URL"] {
+		t.Fatalf("RedisURL = %q, want %q", cfgFromEnv.RedisURL, env["AEROTEST_REDIS_URL"])
+	}
+	if cfgFromEnv.JWTSecret != "jwt_shared_cluster_secret" {
+		t.Fatalf("JWTSecret = %q, want jwt_shared_cluster_secret", cfgFromEnv.JWTSecret)
+	}
+
+	redactedPG := cfgFromEnv.RedactedDatabaseURL()
+	if redactedPG == "" || containsAny(redactedPG, "pg_env_secret_123") {
+		t.Fatalf("RedactedDatabaseURL() leaked secret: %q", redactedPG)
+	}
+	redactedRedis := cfgFromEnv.RedactedRedisURL()
+	if redactedRedis == "" || containsAny(redactedRedis, "redis_env_secret_456") {
+		t.Fatalf("RedactedRedisURL() leaked secret: %q", redactedRedis)
+	}
+
+	// CLI flags override env
+	cfgCLI, err := parseWithDeps([]string{
+		"--database-url=postgresql://dbadmin:cli_pg_pass@10.0.0.5:5432/ha_db",
+		"--redis-url=rediss://default:cli_redis_pass@10.0.0.6:6380/1",
+		"--jwt-secret=cli_jwt_secret",
+	}, func(k string) string { return env[k] }, osUserHomeDirFallback, func(string) bool { return false })
+	if err != nil {
+		t.Fatalf("parseWithDeps(cli) error: %v", err)
+	}
+	if cfgCLI.JWTSecret != "cli_jwt_secret" {
+		t.Fatalf("CLI JWTSecret = %q, want cli_jwt_secret", cfgCLI.JWTSecret)
+	}
+	if containsAny(cfgCLI.RedactedDatabaseURL(), "cli_pg_pass") || containsAny(cfgCLI.RedactedRedisURL(), "cli_redis_pass") {
+		t.Fatalf("CLI redacted URLs leaked secret: db=%q redis=%q", cfgCLI.RedactedDatabaseURL(), cfgCLI.RedactedRedisURL())
+	}
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		if len(n) > 0 && len(s) >= len(n) {
+			for i := 0; i+len(n) <= len(s); i++ {
+				if s[i:i+len(n)] == n {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

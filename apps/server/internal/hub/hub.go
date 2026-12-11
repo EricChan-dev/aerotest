@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	DefaultWatchdogInterval = 3 * time.Second
-	DefaultWatchdogMaxIdle  = 12 * time.Second
-	eventSubscriberBufSize  = 64
+	DefaultWatchdogInterval  = 3 * time.Second
+	DefaultWatchdogMaxIdle   = 12 * time.Second
+	eventSubscriberBufSize   = 64
+	defaultRemoteCtrlTimeout = 8 * time.Second
 )
 
 var (
@@ -97,6 +98,8 @@ type SessionRecord struct {
 	ViewerAttached   bool                       `json:"viewerAttached"`
 	HadViewer        bool                       `json:"hadViewer"`
 	ViewerDetachedAt int64                      `json:"viewerDetachedAt,omitempty"`
+
+	lastCoordRenewAt int64
 }
 
 // EvictedLease carries context when an active session lease is evicted due to takeover,
@@ -110,6 +113,9 @@ type EvictedLease struct {
 // Config configures Hub.
 type Config struct {
 	Store          store.Store
+	Coordinator    Coordinator
+	InstanceID     string
+	LeaseTTL       time.Duration
 	OnLeaseEvicted func(ev EvictedLease)
 	Now            func() time.Time
 }
@@ -121,42 +127,107 @@ type agentEntry struct {
 	sendCtrl ControlSender
 }
 
-// Hub maintains the authoritative in-memory registry of connected Agents, device states,
-// CAS session leases, watchdog expiration, and frontend event subscriptions.
-type Hub struct {
-	store store.Store
-	nowFn func() time.Time
-
-	persistMu      sync.Mutex
-	mu             sync.RWMutex
-	agents         map[string]*agentEntry
-	devices        map[string]protocol.DeviceSnapshot
-	sessions       map[string]*SessionRecord
-	subscribers    map[uint64]chan HubEvent
-	nextSubID      uint64
-	onLeaseEvicted func(ev EvictedLease)
+type leaseReleaseTarget struct {
+	workspaceID string
+	serial      string
+	leaseID     string
 }
 
-// NewHub initializes Hub and hydrates historical persisted devices from Store in OFFLINE state (never stale BUSY/IDLE).
+type remoteCtrlReply struct {
+	ack protocol.ControlAckPayload
+	err error
+}
+
+// Hub maintains the authoritative in-memory registry of connected Agents, device states,
+// CAS session leases, distributed multi-replica coordination, watchdog expiration, and frontend event subscriptions.
+type Hub struct {
+	store      store.Store
+	coord      Coordinator
+	ownsCoord  bool
+	instanceID string
+	leaseTTL   time.Duration
+	nowFn      func() time.Time
+
+	bgCtx     context.Context
+	bgCancel  context.CancelFunc
+	closeOnce sync.Once
+
+	persistMu sync.Mutex
+	leaseMu   sync.Mutex
+
+	mu                 sync.RWMutex
+	agents             map[string]*agentEntry
+	devices            map[string]protocol.DeviceSnapshot
+	deviceOwners       map[string]string
+	agentOwners        map[string]string
+	remoteLeaseSerials map[string]string
+	sessions           map[string]*SessionRecord
+	subscribers        map[uint64]chan HubEvent
+	nextSubID          uint64
+	onLeaseEvicted     func(ev EvictedLease)
+
+	rpcMu             sync.Mutex
+	pendingRemoteCtrl map[string]chan remoteCtrlReply
+}
+
+// NewHub initializes Hub, connects to Coordinator (defaulting to MemoryCoordinator),
+// and hydrates historical persisted devices from Store in OFFLINE state (never stale BUSY/IDLE).
 func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 
+	instID := strings.TrimSpace(cfg.InstanceID)
+	if instID == "" {
+		generated, err := randomHubID("hub_", 8)
+		if err != nil {
+			return nil, err
+		}
+		instID = generated
+	}
+
+	leaseTTL := cfg.LeaseTTL
+	if leaseTTL <= 0 {
+		leaseTTL = DefaultLeaseLockTTL
+	}
+
+	coord := cfg.Coordinator
+	ownsCoord := false
+	if coord == nil {
+		coord = NewMemoryCoordinatorWithClock(nowFn)
+		ownsCoord = true
+	}
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+
 	h := &Hub{
-		store:          cfg.Store,
-		nowFn:          nowFn,
-		agents:         make(map[string]*agentEntry),
-		devices:        make(map[string]protocol.DeviceSnapshot),
-		sessions:       make(map[string]*SessionRecord),
-		subscribers:    make(map[uint64]chan HubEvent),
-		onLeaseEvicted: cfg.OnLeaseEvicted,
+		store:              cfg.Store,
+		coord:              coord,
+		ownsCoord:          ownsCoord,
+		instanceID:         instID,
+		leaseTTL:           leaseTTL,
+		nowFn:              nowFn,
+		bgCtx:              bgCtx,
+		bgCancel:           bgCancel,
+		agents:             make(map[string]*agentEntry),
+		devices:            make(map[string]protocol.DeviceSnapshot),
+		deviceOwners:       make(map[string]string),
+		agentOwners:        make(map[string]string),
+		remoteLeaseSerials: make(map[string]string),
+		sessions:           make(map[string]*SessionRecord),
+		subscribers:        make(map[uint64]chan HubEvent),
+		onLeaseEvicted:     cfg.OnLeaseEvicted,
+		pendingRemoteCtrl:  make(map[string]chan remoteCtrlReply),
 	}
 
 	if cfg.Store != nil {
 		persisted, err := cfg.Store.ListDevices(ctx, "")
 		if err != nil {
+			bgCancel()
+			if ownsCoord {
+				_ = coord.Close()
+			}
 			return nil, fmt.Errorf("hub: hydrate persisted devices: %w", err)
 		}
 		for _, d := range persisted {
@@ -171,12 +242,53 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 		}
 	}
 
+	if err := h.coord.SubscribeClusterEvents(bgCtx, h.handleClusterEvent); err != nil {
+		bgCancel()
+		if ownsCoord {
+			_ = coord.Close()
+		}
+		return nil, fmt.Errorf("hub: subscribe cluster events: %w", err)
+	}
+
 	return h, nil
 }
 
 // Store returns the underlying persistence Store configured for this Hub (may be nil in pure in-memory tests).
 func (h *Hub) Store() store.Store {
 	return h.store
+}
+
+// Coordinator returns the active Coordinator ("memory" or "redis") backing this Hub.
+func (h *Hub) Coordinator() Coordinator {
+	return h.coord
+}
+
+// InstanceID returns the unique cluster instance identifier of this Hub replica.
+func (h *Hub) InstanceID() string {
+	return h.instanceID
+}
+
+// Close tears down cluster subscriptions and closes the owned Coordinator if created internally.
+func (h *Hub) Close() error {
+	var closeErr error
+	h.closeOnce.Do(func() {
+		h.bgCancel()
+
+		h.rpcMu.Lock()
+		for id, ch := range h.pendingRemoteCtrl {
+			delete(h.pendingRemoteCtrl, id)
+			select {
+			case ch <- remoteCtrlReply{err: errors.New("hub: closed")}:
+			default:
+			}
+		}
+		h.rpcMu.Unlock()
+
+		if h.ownsCoord && h.coord != nil {
+			closeErr = h.coord.Close()
+		}
+	})
+	return closeErr
 }
 
 // SetOnLeaseEvicted registers or updates the lease eviction callback.
@@ -210,11 +322,14 @@ func (h *Hub) RegisterAgent(
 	info.LastSeenAt = nowMillis
 
 	var (
-		connGen        uint64
-		toPersistDevs  []protocol.DeviceSnapshot
-		evictions      []EvictedLease
-		evictCallback  func(EvictedLease)
-		snapshotToSend HubEvent
+		connGen         uint64
+		toPersistDevs   []protocol.DeviceSnapshot
+		clusterOnline   []protocol.DeviceSnapshot
+		offlineSerials  []string
+		releasesToCoord []leaseReleaseTarget
+		evictions       []EvictedLease
+		evictCallback   func(EvictedLease)
+		snapshotToSend  HubEvent
 	)
 
 	incomingSet := make(map[string]struct{}, len(devices))
@@ -238,6 +353,7 @@ func (h *Hub) RegisterAgent(
 	ag.info = info
 	ag.online = true
 	ag.sendCtrl = sendCtrlFn
+	h.agentOwners[agentID] = h.instanceID
 
 	// Mark any previously online device belonging to this agent that is missing from the new register payload as OFFLINE.
 	for ser, prev := range h.devices {
@@ -248,6 +364,12 @@ func (h *Hub) RegisterAgent(
 			continue
 		}
 		if prev.Lease != nil {
+			releasesToCoord = append(releasesToCoord, leaseReleaseTarget{
+				workspaceID: prev.WorkspaceID,
+				serial:      ser,
+				leaseID:     prev.Lease.LeaseID,
+			})
+			delete(h.remoteLeaseSerials, ser)
 			if sess, ok := h.sessions[prev.Lease.SessionID]; ok {
 				delete(h.sessions, prev.Lease.SessionID)
 				evictions = append(evictions, EvictedLease{
@@ -258,8 +380,10 @@ func (h *Hub) RegisterAgent(
 			}
 			prev.Lease = nil
 		}
+		delete(h.deviceOwners, ser)
 		prev.State = protocol.DeviceStateOffline
 		h.devices[ser] = prev
+		offlineSerials = append(offlineSerials, ser)
 	}
 
 	// Merge incoming online devices, preserving persisted aliases and active valid leases on clean control-channel reconnects.
@@ -281,13 +405,23 @@ func (h *Hub) RegisterAgent(
 				d.Alias = prev.Alias
 			}
 			if prev.State == protocol.DeviceStateBusy && prev.Lease != nil {
-				if sess, activeOK := h.sessions[prev.Lease.SessionID]; activeOK && prev.AgentID == agentID {
+				sess, localActive := h.sessions[prev.Lease.SessionID]
+				remoteActive := h.remoteLeaseSerials[d.Serial] == prev.Lease.LeaseID
+				if (localActive || remoteActive) && prev.AgentID == agentID {
 					d.State = protocol.DeviceStateBusy
 					cpLease := *prev.Lease
 					d.Lease = &cpLease
-					sess.AgentID = agentID
+					if localActive {
+						sess.AgentID = agentID
+					}
 				} else {
-					if activeOK {
+					releasesToCoord = append(releasesToCoord, leaseReleaseTarget{
+						workspaceID: prev.WorkspaceID,
+						serial:      d.Serial,
+						leaseID:     prev.Lease.LeaseID,
+					})
+					delete(h.remoteLeaseSerials, d.Serial)
+					if localActive {
 						delete(h.sessions, prev.Lease.SessionID)
 						evictions = append(evictions, EvictedLease{
 							Session:     *sess,
@@ -308,7 +442,10 @@ func (h *Hub) RegisterAgent(
 		}
 
 		h.devices[d.Serial] = d
-		toPersistDevs = append(toPersistDevs, cloneDeviceSnapshot(d))
+		h.deviceOwners[d.Serial] = h.instanceID
+		cp := cloneDeviceSnapshot(d)
+		toPersistDevs = append(toPersistDevs, cp)
+		clusterOnline = append(clusterOnline, cloneDeviceSnapshot(d))
 	}
 
 	snapshotToSend = HubEvent{
@@ -318,6 +455,21 @@ func (h *Hub) RegisterAgent(
 	}
 	h.broadcastLocked(snapshotToSend)
 	h.mu.Unlock()
+
+	for _, rel := range releasesToCoord {
+		_, _ = h.coord.ReleaseLeaseLock(ctx, rel.workspaceID, rel.serial, rel.leaseID)
+	}
+
+	_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+		Type:                ClusterEventDevicesBatch,
+		InstanceID:          h.instanceID,
+		AgentHostInstanceID: h.instanceID,
+		Timestamp:           nowMillis,
+		WorkspaceID:         info.WorkspaceID,
+		AgentID:             agentID,
+		Devices:             clusterOnline,
+		OfflineSerials:      offlineSerials,
+	})
 
 	if h.store != nil {
 		h.persistMu.Lock()
@@ -344,16 +496,21 @@ func (h *Hub) RegisterAgent(
 
 // UnregisterAgent disconnects agentID ONLY if connGen matches the agent's current generation.
 // Stale disconnects from older superseded connections are guaranteed no-ops.
-func (h *Hub) UnregisterAgent(_ context.Context, agentID string, connGen uint64) {
+func (h *Hub) UnregisterAgent(ctx context.Context, agentID string, connGen uint64) {
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" || connGen == 0 {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	nowMillis := h.nowFn().UnixMilli()
 	var (
-		evictions     []EvictedLease
-		evictCallback func(EvictedLease)
+		evictions       []EvictedLease
+		evictCallback   func(EvictedLease)
+		releasesToCoord []leaseReleaseTarget
+		offlineSnaps    []protocol.DeviceSnapshot
 	)
 
 	h.mu.Lock()
@@ -364,6 +521,9 @@ func (h *Hub) UnregisterAgent(_ context.Context, agentID string, connGen uint64)
 	}
 	ag.online = false
 	ag.sendCtrl = nil
+	if h.agentOwners[agentID] == h.instanceID {
+		delete(h.agentOwners, agentID)
+	}
 	evictCallback = h.onLeaseEvicted
 
 	// Collect serials deterministically
@@ -378,6 +538,12 @@ func (h *Hub) UnregisterAgent(_ context.Context, agentID string, connGen uint64)
 	for _, ser := range serials {
 		dev := h.devices[ser]
 		if dev.Lease != nil {
+			releasesToCoord = append(releasesToCoord, leaseReleaseTarget{
+				workspaceID: dev.WorkspaceID,
+				serial:      ser,
+				leaseID:     dev.Lease.LeaseID,
+			})
+			delete(h.remoteLeaseSerials, ser)
 			if sess, ok := h.sessions[dev.Lease.SessionID]; ok {
 				delete(h.sessions, dev.Lease.SessionID)
 				evictions = append(evictions, EvictedLease{
@@ -388,10 +554,14 @@ func (h *Hub) UnregisterAgent(_ context.Context, agentID string, connGen uint64)
 			}
 			dev.Lease = nil
 		}
+		if h.deviceOwners[ser] == h.instanceID {
+			delete(h.deviceOwners, ser)
+		}
 		dev.State = protocol.DeviceStateOffline
 		h.devices[ser] = dev
 
 		cp := cloneDeviceSnapshot(dev)
+		offlineSnaps = append(offlineSnaps, cloneDeviceSnapshot(dev))
 		h.broadcastLocked(HubEvent{
 			Type:      EventDeviceOffline,
 			Timestamp: nowMillis,
@@ -400,6 +570,23 @@ func (h *Hub) UnregisterAgent(_ context.Context, agentID string, connGen uint64)
 		})
 	}
 	h.mu.Unlock()
+
+	for _, rel := range releasesToCoord {
+		_, _ = h.coord.ReleaseLeaseLock(ctx, rel.workspaceID, rel.serial, rel.leaseID)
+	}
+	for i := range offlineSnaps {
+		snap := offlineSnaps[i]
+		_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+			Type:        ClusterEventDeviceOffline,
+			InstanceID:  h.instanceID,
+			Timestamp:   nowMillis,
+			WorkspaceID: snap.WorkspaceID,
+			AgentID:     agentID,
+			Serial:      snap.Serial,
+			Device:      &snap,
+			Reason:      "agent_disconnected",
+		})
+	}
 
 	if evictCallback != nil {
 		for _, ev := range evictions {
@@ -448,8 +635,11 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	nowMillis := h.nowFn().UnixMilli()
 	dev.LastOnlineAt = nowMillis
 
-	var evictions []EvictedLease
-	var evictCallback func(EvictedLease)
+	var (
+		evictions       []EvictedLease
+		evictCallback   func(EvictedLease)
+		releasesToCoord []leaseReleaseTarget
+	)
 
 	h.mu.Lock()
 	evictCallback = h.onLeaseEvicted
@@ -466,6 +656,12 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 				cpLease := *prev.Lease
 				dev.Lease = &cpLease
 			} else {
+				releasesToCoord = append(releasesToCoord, leaseReleaseTarget{
+					workspaceID: prev.WorkspaceID,
+					serial:      dev.Serial,
+					leaseID:     prev.Lease.LeaseID,
+				})
+				delete(h.remoteLeaseSerials, dev.Serial)
 				if sess, exists := h.sessions[prev.Lease.SessionID]; exists {
 					delete(h.sessions, prev.Lease.SessionID)
 					evictions = append(evictions, EvictedLease{
@@ -486,6 +682,10 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 	}
 
 	h.devices[dev.Serial] = dev
+	h.deviceOwners[dev.Serial] = h.instanceID
+	if dev.AgentID != "" {
+		h.agentOwners[dev.AgentID] = h.instanceID
+	}
 	out := cloneDeviceSnapshot(dev)
 	evCopy := cloneDeviceSnapshot(dev)
 	h.broadcastLocked(HubEvent{
@@ -495,6 +695,22 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 		Serial:    dev.Serial,
 	})
 	h.mu.Unlock()
+
+	for _, rel := range releasesToCoord {
+		_, _ = h.coord.ReleaseLeaseLock(ctx, rel.workspaceID, rel.serial, rel.leaseID)
+	}
+
+	clusterSnap := cloneDeviceSnapshot(out)
+	_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+		Type:                ClusterEventDeviceUpdated,
+		InstanceID:          h.instanceID,
+		AgentHostInstanceID: h.instanceID,
+		Timestamp:           nowMillis,
+		WorkspaceID:         out.WorkspaceID,
+		AgentID:             out.AgentID,
+		Serial:              out.Serial,
+		Device:              &clusterSnap,
+	})
 
 	if h.store != nil {
 		h.persistMu.Lock()
@@ -519,17 +735,21 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 }
 
 // MarkDeviceOffline marks serial as OFFLINE, evicts any active lease on that device, and broadcasts device.offline.
-func (h *Hub) MarkDeviceOffline(_ context.Context, agentID, serial string) {
+func (h *Hub) MarkDeviceOffline(ctx context.Context, agentID, serial string) {
 	serial = strings.TrimSpace(serial)
 	agentID = strings.TrimSpace(agentID)
 	if serial == "" {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	nowMillis := h.nowFn().UnixMilli()
 	var (
 		evicted       *EvictedLease
 		evictCallback func(EvictedLease)
+		releaseTarget *leaseReleaseTarget
 	)
 
 	h.mu.Lock()
@@ -550,6 +770,13 @@ func (h *Hub) MarkDeviceOffline(_ context.Context, agentID, serial string) {
 	}
 
 	if dev.Lease != nil {
+		rt := leaseReleaseTarget{
+			workspaceID: dev.WorkspaceID,
+			serial:      serial,
+			leaseID:     dev.Lease.LeaseID,
+		}
+		releaseTarget = &rt
+		delete(h.remoteLeaseSerials, serial)
 		if sess, exists := h.sessions[dev.Lease.SessionID]; exists {
 			delete(h.sessions, dev.Lease.SessionID)
 			ev := EvictedLease{
@@ -561,10 +788,14 @@ func (h *Hub) MarkDeviceOffline(_ context.Context, agentID, serial string) {
 		}
 		dev.Lease = nil
 	}
+	if h.deviceOwners[serial] == h.instanceID {
+		delete(h.deviceOwners, serial)
+	}
 	dev.State = protocol.DeviceStateOffline
 	h.devices[serial] = dev
 
 	cp := cloneDeviceSnapshot(dev)
+	clusterCopy := cloneDeviceSnapshot(dev)
 	h.broadcastLocked(HubEvent{
 		Type:      EventDeviceOffline,
 		Timestamp: nowMillis,
@@ -572,6 +803,20 @@ func (h *Hub) MarkDeviceOffline(_ context.Context, agentID, serial string) {
 		Device:    &cp,
 	})
 	h.mu.Unlock()
+
+	if releaseTarget != nil {
+		_, _ = h.coord.ReleaseLeaseLock(ctx, releaseTarget.workspaceID, releaseTarget.serial, releaseTarget.leaseID)
+	}
+	_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+		Type:        ClusterEventDeviceOffline,
+		InstanceID:  h.instanceID,
+		Timestamp:   nowMillis,
+		WorkspaceID: clusterCopy.WorkspaceID,
+		AgentID:     clusterCopy.AgentID,
+		Serial:      serial,
+		Device:      &clusterCopy,
+		Reason:      "device_offline",
+	})
 
 	if evicted != nil && evictCallback != nil {
 		evictCallback(*evicted)
@@ -638,6 +883,7 @@ func (h *Hub) UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias 
 	}
 	dev.Alias = alias
 	h.devices[serial] = dev
+	ownerHost := h.deviceOwners[serial]
 	out := cloneDeviceSnapshot(dev)
 	evCopy := cloneDeviceSnapshot(dev)
 	h.broadcastLocked(HubEvent{
@@ -647,6 +893,18 @@ func (h *Hub) UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias 
 		Serial:    serial,
 	})
 	h.mu.Unlock()
+
+	clusterCopy := cloneDeviceSnapshot(out)
+	_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+		Type:                ClusterEventDeviceUpdated,
+		InstanceID:          h.instanceID,
+		AgentHostInstanceID: ownerHost,
+		Timestamp:           nowMillis,
+		WorkspaceID:         out.WorkspaceID,
+		AgentID:             out.AgentID,
+		Serial:              serial,
+		Device:              &clusterCopy,
+	})
 
 	return out, nil
 }
@@ -695,15 +953,22 @@ func (h *Hub) OnlineAgentCount(workspaceID string) int {
 	return count
 }
 
-// AgentControlSender returns the active ControlSender for agentID if connected.
+// AgentControlSender returns the active ControlSender for agentID (local or remote cluster-proxied) if connected.
 func (h *Hub) AgentControlSender(agentID string) (ControlSender, bool) {
+	trimmed := strings.TrimSpace(agentID)
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	ag, ok := h.agents[strings.TrimSpace(agentID)]
-	if !ok || !ag.online || ag.sendCtrl == nil {
-		return nil, false
+	if ag, ok := h.agents[trimmed]; ok && ag.online && ag.sendCtrl != nil {
+		sender := ag.sendCtrl
+		h.mu.RUnlock()
+		return sender, true
 	}
-	return ag.sendCtrl, true
+	ownerInst := h.agentOwners[trimmed]
+	h.mu.RUnlock()
+
+	if ownerInst != "" && ownerInst != h.instanceID {
+		return h.makeRemoteControlSender(ownerInst, trimmed), true
+	}
+	return nil, false
 }
 
 // AgentInfo returns metadata for an online registered agentID.
@@ -717,9 +982,26 @@ func (h *Hub) AgentInfo(agentID string) (protocol.AgentInfo, bool) {
 	return ag.info, true
 }
 
+func (h *Hub) resolveDeviceControlSenderLocked(dev protocol.DeviceSnapshot) (ControlSender, bool) {
+	if ag, agOK := h.agents[dev.AgentID]; agOK && ag.online && ag.sendCtrl != nil {
+		return ag.sendCtrl, true
+	}
+	if ownerInst := h.deviceOwners[dev.Serial]; ownerInst != "" && ownerInst != h.instanceID {
+		return h.makeRemoteControlSender(ownerInst, dev.AgentID), true
+	}
+	if ownerInst := h.agentOwners[dev.AgentID]; ownerInst != "" && ownerInst != h.instanceID {
+		return h.makeRemoteControlSender(ownerInst, dev.AgentID), true
+	}
+	return nil, false
+}
+
 // AcquireLease atomically transitions an IDLE device to BUSY (or performs authorized same-owner/admin takeover),
-// minting unique SessionID + LeaseID tokens and broadcasting device.updated.
+// coordinating distributed mutual exclusion via Coordinator, minting unique SessionID + LeaseID tokens,
+// and broadcasting device.updated locally and across cluster replicas.
 func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRecord, ControlSender, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if p, ok := auth.PrincipalFromContext(ctx); ok {
 		if strings.TrimSpace(req.WorkspaceID) == "" {
 			req.WorkspaceID = p.WorkspaceID
@@ -758,46 +1040,100 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 		return SessionRecord{}, nil, err
 	}
 
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+
+	h.mu.RLock()
+	dev, exists := h.devices[req.Serial]
+	if !exists || (dev.WorkspaceID != "" && dev.WorkspaceID != req.WorkspaceID) {
+		h.mu.RUnlock()
+		return SessionRecord{}, nil, ErrDeviceNotFound
+	}
+	if dev.State == protocol.DeviceStateOffline {
+		h.mu.RUnlock()
+		return SessionRecord{}, nil, ErrDeviceOffline
+	}
+	ctrlSender, senderOK := h.resolveDeviceControlSenderLocked(dev)
+	if !senderOK {
+		h.mu.RUnlock()
+		return SessionRecord{}, nil, ErrDeviceOffline
+	}
+	wsID := strings.TrimSpace(dev.WorkspaceID)
+	if wsID == "" {
+		wsID = req.WorkspaceID
+	}
+	h.mu.RUnlock()
+
 	nowMillis := h.nowFn().UnixMilli()
+	leaseInfo := protocol.LeaseInfo{
+		SessionID:    sessionID,
+		LeaseID:      leaseID,
+		OwnerUserID:  req.OwnerUserID,
+		OwnerName:    req.OwnerName,
+		AcquiredAt:   nowMillis,
+		LastActiveAt: nowMillis,
+	}
+
+	isAdmin := isHubAdminRole(req.OwnerRole)
+	forceFirst := req.Takeover && isAdmin
+
+	acquired, existing, lockErr := h.coord.AcquireLeaseLock(ctx, wsID, req.Serial, leaseInfo, h.leaseTTL, forceFirst)
+	if lockErr != nil {
+		return SessionRecord{}, nil, lockErr
+	}
+	if !acquired {
+		sameOwner := existing != nil && req.OwnerUserID != "" && req.OwnerUserID == existing.OwnerUserID
+		if req.Takeover && sameOwner {
+			acquired, existing, lockErr = h.coord.AcquireLeaseLock(ctx, wsID, req.Serial, leaseInfo, h.leaseTTL, true)
+			if lockErr != nil {
+				return SessionRecord{}, nil, lockErr
+			}
+		}
+		if !acquired {
+			busyErr := &DeviceBusyError{Serial: req.Serial}
+			if existing != nil {
+				busyErr.OwnerUserID = existing.OwnerUserID
+				busyErr.OwnerName = existing.OwnerName
+			}
+			return SessionRecord{}, nil, busyErr
+		}
+	}
+
 	var (
 		evicted       *EvictedLease
 		evictCallback func(EvictedLease)
 	)
 
 	h.mu.Lock()
-	dev, exists := h.devices[req.Serial]
+	dev, exists = h.devices[req.Serial]
 	if !exists || (dev.WorkspaceID != "" && dev.WorkspaceID != req.WorkspaceID) {
 		h.mu.Unlock()
+		_, _ = h.coord.ReleaseLeaseLock(ctx, wsID, req.Serial, leaseID)
 		return SessionRecord{}, nil, ErrDeviceNotFound
 	}
 	if dev.State == protocol.DeviceStateOffline {
 		h.mu.Unlock()
+		_, _ = h.coord.ReleaseLeaseLock(ctx, wsID, req.Serial, leaseID)
 		return SessionRecord{}, nil, ErrDeviceOffline
 	}
-	ag, agOK := h.agents[dev.AgentID]
-	if !agOK || !ag.online || ag.sendCtrl == nil {
+	ctrlSender, senderOK = h.resolveDeviceControlSenderLocked(dev)
+	if !senderOK {
 		h.mu.Unlock()
+		_, _ = h.coord.ReleaseLeaseLock(ctx, wsID, req.Serial, leaseID)
 		return SessionRecord{}, nil, ErrDeviceOffline
 	}
-	ctrlSender := ag.sendCtrl
 	evictCallback = h.onLeaseEvicted
 
-	if dev.State == protocol.DeviceStateBusy && dev.Lease != nil {
-		sameOwner := req.OwnerUserID != "" && req.OwnerUserID == dev.Lease.OwnerUserID
-		isAdmin := isHubAdminRole(req.OwnerRole)
-		if !req.Takeover || (!sameOwner && !isAdmin) {
-			busyErr := &DeviceBusyError{
-				Serial:      dev.Serial,
-				OwnerUserID: dev.Lease.OwnerUserID,
-				OwnerName:   dev.Lease.OwnerName,
-			}
-			h.mu.Unlock()
-			return SessionRecord{}, nil, busyErr
-		}
-
-		// Authorized takeover: evict previous session and issue fresh SessionID + LeaseID.
-		if oldSess, ok := h.sessions[dev.Lease.SessionID]; ok {
-			delete(h.sessions, dev.Lease.SessionID)
+	// Evict any superseded local session on this replica (same-replica takeover).
+	prevSessionID := ""
+	if dev.Lease != nil && dev.Lease.SessionID != "" {
+		prevSessionID = dev.Lease.SessionID
+	} else if existing != nil && existing.SessionID != "" {
+		prevSessionID = existing.SessionID
+	}
+	if prevSessionID != "" {
+		if oldSess, ok := h.sessions[prevSessionID]; ok {
+			delete(h.sessions, prevSessionID)
 			ev := EvictedLease{
 				Session:     *oldSess,
 				SendControl: ctrlSender,
@@ -806,35 +1142,31 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 			evicted = &ev
 		}
 	}
+	delete(h.remoteLeaseSerials, dev.Serial)
 
-	lease := &protocol.LeaseInfo{
-		SessionID:    sessionID,
-		LeaseID:      leaseID,
-		OwnerUserID:  req.OwnerUserID,
-		OwnerName:    req.OwnerName,
-		AcquiredAt:   nowMillis,
-		LastActiveAt: nowMillis,
-	}
+	leasePtr := leaseInfo
 	sessRec := &SessionRecord{
-		SessionID:     sessionID,
-		LeaseID:       leaseID,
-		Serial:        dev.Serial,
-		WorkspaceID:   dev.WorkspaceID,
-		AgentID:       dev.AgentID,
-		OwnerUserID:   req.OwnerUserID,
-		OwnerName:     req.OwnerName,
-		QualityPreset: req.QualityPreset,
-		Quality:       protocol.ResolveQualityPreset(req.QualityPreset),
-		AcquiredAt:    nowMillis,
-		LastActiveAt:  nowMillis,
+		SessionID:        sessionID,
+		LeaseID:          leaseID,
+		Serial:           dev.Serial,
+		WorkspaceID:      wsID,
+		AgentID:          dev.AgentID,
+		OwnerUserID:      req.OwnerUserID,
+		OwnerName:        req.OwnerName,
+		QualityPreset:    req.QualityPreset,
+		Quality:          protocol.ResolveQualityPreset(req.QualityPreset),
+		AcquiredAt:       nowMillis,
+		LastActiveAt:     nowMillis,
+		lastCoordRenewAt: nowMillis,
 	}
 
 	dev.State = protocol.DeviceStateBusy
-	dev.Lease = lease
+	dev.Lease = &leasePtr
 	h.devices[dev.Serial] = dev
 	h.sessions[sessionID] = sessRec
 
 	evCopy := cloneDeviceSnapshot(dev)
+	clusterCopy := cloneDeviceSnapshot(dev)
 	h.broadcastLocked(HubEvent{
 		Type:      EventDeviceUpdated,
 		Timestamp: nowMillis,
@@ -844,6 +1176,22 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 	outSess := *sessRec
 	h.mu.Unlock()
 
+	reason := ""
+	if existing != nil {
+		reason = "takeover"
+	}
+	_ = h.coord.PublishClusterEvent(ctx, ClusterEvent{
+		Type:        ClusterEventLeaseAcquired,
+		InstanceID:  h.instanceID,
+		Timestamp:   nowMillis,
+		WorkspaceID: wsID,
+		AgentID:     clusterCopy.AgentID,
+		Serial:      clusterCopy.Serial,
+		LeaseID:     leaseID,
+		Device:      &clusterCopy,
+		Reason:      reason,
+	})
+
 	if evicted != nil && evictCallback != nil {
 		evictCallback(*evicted)
 	}
@@ -851,13 +1199,16 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 	return outSess, ctrlSender, nil
 }
 
-// TouchLease refreshes LastActiveAt on an active session lease.
+// TouchLease refreshes LastActiveAt on an active session lease and renews its distributed Coordinator TTL.
 func (h *Hub) TouchLease(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return
 	}
 	nowMillis := h.nowFn().UnixMilli()
+	renewIntervalMs := min(h.leaseTTL/4, time.Second).Milliseconds()
+
+	var renewTarget *leaseReleaseTarget
 
 	h.mu.Lock()
 	if sess, ok := h.sessions[sessionID]; ok {
@@ -868,8 +1219,21 @@ func (h *Hub) TouchLease(sessionID string) {
 			dev.Lease = &cpLease
 			h.devices[sess.Serial] = dev
 		}
+		if nowMillis-sess.lastCoordRenewAt >= renewIntervalMs {
+			sess.lastCoordRenewAt = nowMillis
+			rt := leaseReleaseTarget{
+				workspaceID: sess.WorkspaceID,
+				serial:      sess.Serial,
+				leaseID:     sess.LeaseID,
+			}
+			renewTarget = &rt
+		}
 	}
 	h.mu.Unlock()
+
+	if renewTarget != nil {
+		_, _ = h.coord.RenewLeaseLock(context.Background(), renewTarget.workspaceID, renewTarget.serial, renewTarget.leaseID, h.leaseTTL)
+	}
 }
 
 // SetViewerAttached records whether a frontend Stream WebSocket viewer is currently attached to sessionID.
@@ -880,6 +1244,8 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 	}
 	nowMillis := h.nowFn().UnixMilli()
 
+	var renewTarget *leaseReleaseTarget
+
 	h.mu.Lock()
 	if sess, ok := h.sessions[sessionID]; ok {
 		if attached {
@@ -887,12 +1253,19 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 			sess.ViewerAttached = true
 			sess.ViewerDetachedAt = 0
 			sess.LastActiveAt = nowMillis
+			sess.lastCoordRenewAt = nowMillis
 			if dev, devOK := h.devices[sess.Serial]; devOK && dev.Lease != nil && dev.Lease.LeaseID == sess.LeaseID {
 				cpLease := *dev.Lease
 				cpLease.LastActiveAt = nowMillis
 				dev.Lease = &cpLease
 				h.devices[sess.Serial] = dev
 			}
+			rt := leaseReleaseTarget{
+				workspaceID: sess.WorkspaceID,
+				serial:      sess.Serial,
+				leaseID:     sess.LeaseID,
+			}
+			renewTarget = &rt
 		} else {
 			sess.ViewerAttached = false
 			if sess.ViewerDetachedAt == 0 {
@@ -901,6 +1274,10 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 		}
 	}
 	h.mu.Unlock()
+
+	if renewTarget != nil {
+		_, _ = h.coord.RenewLeaseLock(context.Background(), renewTarget.workspaceID, renewTarget.serial, renewTarget.leaseID, h.leaseTTL)
+	}
 }
 
 // GetSession returns a copy of SessionRecord for sessionID if active.
@@ -914,9 +1291,9 @@ func (h *Hub) GetSession(sessionID string) (SessionRecord, bool) {
 	return *sess, true
 }
 
-// ReleaseLease performs a strict Compare-And-Swap release:
-// ONLY transitions BUSY -> IDLE if dev.Lease != nil && dev.Lease.LeaseID == leaseID.
-// Any non-matching or stale leaseID is a guaranteed safe no-op.
+// ReleaseLease performs a strict Compare-And-Swap release across local state and distributed Coordinator:
+// ONLY transitions BUSY -> IDLE if the active leaseID matches leaseID.
+// Any non-matching or stale leaseID is a guaranteed safe no-op that never deletes a new takeover owner's lock.
 func (h *Hub) ReleaseLease(serial string, leaseID string) (bool, SessionRecord) {
 	serial = strings.TrimSpace(serial)
 	leaseID = strings.TrimSpace(leaseID)
@@ -924,44 +1301,75 @@ func (h *Hub) ReleaseLease(serial string, leaseID string) (bool, SessionRecord) 
 		return false, SessionRecord{}
 	}
 
-	nowMillis := h.nowFn().UnixMilli()
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
 
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
+	h.mu.RLock()
 	dev, ok := h.devices[serial]
-	if !ok || dev.State != protocol.DeviceStateBusy || dev.Lease == nil || dev.Lease.LeaseID != leaseID {
+	wsID := protocol.DefaultWorkspaceID
+	if ok && strings.TrimSpace(dev.WorkspaceID) != "" {
+		wsID = dev.WorkspaceID
+	}
+	h.mu.RUnlock()
+
+	releasedInCoord, coordErr := h.coord.ReleaseLeaseLock(context.Background(), wsID, serial, leaseID)
+	if coordErr != nil || !releasedInCoord {
 		return false, SessionRecord{}
 	}
 
-	var outSess SessionRecord
-	if sess, exists := h.sessions[dev.Lease.SessionID]; exists {
-		outSess = *sess
-		delete(h.sessions, dev.Lease.SessionID)
-	} else {
-		outSess = SessionRecord{
-			SessionID:   dev.Lease.SessionID,
-			LeaseID:     dev.Lease.LeaseID,
-			Serial:      serial,
-			WorkspaceID: dev.WorkspaceID,
-			AgentID:     dev.AgentID,
-			OwnerUserID: dev.Lease.OwnerUserID,
-			OwnerName:   dev.Lease.OwnerName,
-			AcquiredAt:  dev.Lease.AcquiredAt,
+	nowMillis := h.nowFn().UnixMilli()
+	var (
+		outSess     SessionRecord
+		clusterCopy *protocol.DeviceSnapshot
+	)
+
+	h.mu.Lock()
+	dev, ok = h.devices[serial]
+	if ok && dev.State == protocol.DeviceStateBusy && dev.Lease != nil && dev.Lease.LeaseID == leaseID {
+		if sess, exists := h.sessions[dev.Lease.SessionID]; exists {
+			outSess = *sess
+			delete(h.sessions, dev.Lease.SessionID)
+		} else {
+			outSess = SessionRecord{
+				SessionID:   dev.Lease.SessionID,
+				LeaseID:     dev.Lease.LeaseID,
+				Serial:      serial,
+				WorkspaceID: dev.WorkspaceID,
+				AgentID:     dev.AgentID,
+				OwnerUserID: dev.Lease.OwnerUserID,
+				OwnerName:   dev.Lease.OwnerName,
+				AcquiredAt:  dev.Lease.AcquiredAt,
+			}
 		}
+		delete(h.remoteLeaseSerials, serial)
+		dev.State = protocol.DeviceStateIdle
+		dev.Lease = nil
+		h.devices[serial] = dev
+
+		evCopy := cloneDeviceSnapshot(dev)
+		cpCluster := cloneDeviceSnapshot(dev)
+		clusterCopy = &cpCluster
+		h.broadcastLocked(HubEvent{
+			Type:      EventDeviceUpdated,
+			Timestamp: nowMillis,
+			Device:    &evCopy,
+			Serial:    serial,
+		})
 	}
+	h.mu.Unlock()
 
-	dev.State = protocol.DeviceStateIdle
-	dev.Lease = nil
-	h.devices[serial] = dev
-
-	evCopy := cloneDeviceSnapshot(dev)
-	h.broadcastLocked(HubEvent{
-		Type:      EventDeviceUpdated,
-		Timestamp: nowMillis,
-		Device:    &evCopy,
-		Serial:    serial,
-	})
+	if clusterCopy != nil {
+		_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+			Type:        ClusterEventLeaseReleased,
+			InstanceID:  h.instanceID,
+			Timestamp:   nowMillis,
+			WorkspaceID: wsID,
+			AgentID:     clusterCopy.AgentID,
+			Serial:      serial,
+			LeaseID:     leaseID,
+			Device:      clusterCopy,
+		})
+	}
 
 	return true, outSess
 }
@@ -981,7 +1389,9 @@ func (h *Hub) ReleaseSessionByUser(sessionID string, caller auth.Principal) (boo
 	}
 	sessCopy := *sess
 	var ctrlSender ControlSender
-	if ag, exists := h.agents[sess.AgentID]; exists && ag.online {
+	if dev, devOK := h.devices[sess.Serial]; devOK {
+		ctrlSender, _ = h.resolveDeviceControlSenderLocked(dev)
+	} else if ag, exists := h.agents[sess.AgentID]; exists && ag.online {
 		ctrlSender = ag.sendCtrl
 	}
 	h.mu.RUnlock()
@@ -1012,6 +1422,8 @@ func (h *Hub) HandleAgentSessionStopped(sessionID, serial, reason string) {
 	var (
 		evicted       *EvictedLease
 		evictCallback func(EvictedLease)
+		releaseTarget *leaseReleaseTarget
+		clusterCopy   *protocol.DeviceSnapshot
 	)
 	nowMillis := h.nowFn().UnixMilli()
 
@@ -1024,13 +1436,23 @@ func (h *Hub) HandleAgentSessionStopped(sessionID, serial, reason string) {
 	}
 	delete(h.sessions, sessionID)
 
+	rt := leaseReleaseTarget{
+		workspaceID: sess.WorkspaceID,
+		serial:      sess.Serial,
+		leaseID:     sess.LeaseID,
+	}
+	releaseTarget = &rt
+
 	if dev, devOK := h.devices[sess.Serial]; devOK && dev.Lease != nil && dev.Lease.SessionID == sessionID {
+		delete(h.remoteLeaseSerials, sess.Serial)
 		dev.Lease = nil
 		if dev.State == protocol.DeviceStateBusy {
 			dev.State = protocol.DeviceStateIdle
 		}
 		h.devices[sess.Serial] = dev
 		evCopy := cloneDeviceSnapshot(dev)
+		cpCluster := cloneDeviceSnapshot(dev)
+		clusterCopy = &cpCluster
 		h.broadcastLocked(HubEvent{
 			Type:      EventDeviceUpdated,
 			Timestamp: nowMillis,
@@ -1045,6 +1467,23 @@ func (h *Hub) HandleAgentSessionStopped(sessionID, serial, reason string) {
 	}
 	evicted = &ev
 	h.mu.Unlock()
+
+	if releaseTarget != nil {
+		released, _ := h.coord.ReleaseLeaseLock(context.Background(), releaseTarget.workspaceID, releaseTarget.serial, releaseTarget.leaseID)
+		if released && clusterCopy != nil {
+			_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+				Type:        ClusterEventLeaseReleased,
+				InstanceID:  h.instanceID,
+				Timestamp:   nowMillis,
+				WorkspaceID: releaseTarget.workspaceID,
+				AgentID:     clusterCopy.AgentID,
+				Serial:      releaseTarget.serial,
+				LeaseID:     releaseTarget.leaseID,
+				Device:      clusterCopy,
+				Reason:      reason,
+			})
+		}
+	}
 
 	if evicted != nil && evictCallback != nil {
 		evictCallback(*evicted)
@@ -1074,6 +1513,12 @@ func (h *Hub) RunWatchdog(ctx context.Context, checkInterval, maxIdle time.Durat
 	}
 }
 
+type expiredLeasePublish struct {
+	target leaseReleaseTarget
+	device *protocol.DeviceSnapshot
+	reason string
+}
+
 func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 	nowMillis := h.nowFn().UnixMilli()
 	maxIdleMillis := maxIdle.Milliseconds()
@@ -1086,6 +1531,7 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 	var (
 		evictions     []EvictedLease
 		evictCallback func(EvictedLease)
+		expiredPubs   []expiredLeasePublish
 	)
 
 	h.mu.Lock()
@@ -1104,15 +1550,29 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 
 		delete(h.sessions, sessionID)
 		var ctrlSender ControlSender
-		if ag, ok := h.agents[sess.AgentID]; ok && ag.online {
+		if dev, devOK := h.devices[sess.Serial]; devOK {
+			ctrlSender, _ = h.resolveDeviceControlSenderLocked(dev)
+		} else if ag, ok := h.agents[sess.AgentID]; ok && ag.online {
 			ctrlSender = ag.sendCtrl
 		}
 
+		pub := expiredLeasePublish{
+			target: leaseReleaseTarget{
+				workspaceID: sess.WorkspaceID,
+				serial:      sess.Serial,
+				leaseID:     sess.LeaseID,
+			},
+			reason: reason,
+		}
+
 		if dev, ok := h.devices[sess.Serial]; ok && dev.Lease != nil && dev.Lease.LeaseID == sess.LeaseID {
+			delete(h.remoteLeaseSerials, sess.Serial)
 			dev.State = protocol.DeviceStateIdle
 			dev.Lease = nil
 			h.devices[sess.Serial] = dev
 			evCopy := cloneDeviceSnapshot(dev)
+			cpCluster := cloneDeviceSnapshot(dev)
+			pub.device = &cpCluster
 			h.broadcastLocked(HubEvent{
 				Type:      EventDeviceUpdated,
 				Timestamp: nowMillis,
@@ -1120,6 +1580,7 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 				Serial:    sess.Serial,
 			})
 		}
+		expiredPubs = append(expiredPubs, pub)
 
 		evictions = append(evictions, EvictedLease{
 			Session:     *sess,
@@ -1129,10 +1590,467 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 	}
 	h.mu.Unlock()
 
+	for _, pub := range expiredPubs {
+		released, _ := h.coord.ReleaseLeaseLock(context.Background(), pub.target.workspaceID, pub.target.serial, pub.target.leaseID)
+		if released && pub.device != nil {
+			_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+				Type:        ClusterEventLeaseReleased,
+				InstanceID:  h.instanceID,
+				Timestamp:   nowMillis,
+				WorkspaceID: pub.target.workspaceID,
+				AgentID:     pub.device.AgentID,
+				Serial:      pub.target.serial,
+				LeaseID:     pub.target.leaseID,
+				Device:      pub.device,
+				Reason:      pub.reason,
+			})
+		}
+	}
+
 	if evictCallback != nil {
 		for _, ev := range evictions {
 			evictCallback(ev)
 		}
+	}
+}
+
+// --- Multi-Replica Cluster Event Synchronization & Remote Agent Control ---
+
+func (h *Hub) handleClusterEvent(ev ClusterEvent) {
+	if ev.InstanceID == "" || ev.InstanceID == h.instanceID {
+		return
+	}
+	if ev.TargetInstance != "" && ev.TargetInstance != h.instanceID {
+		return
+	}
+
+	switch ev.Type {
+	case ClusterEventDevicesBatch:
+		h.applyRemoteDevicesBatch(ev)
+	case ClusterEventDeviceUpdated:
+		h.applyRemoteDeviceUpdated(ev)
+	case ClusterEventDeviceOffline:
+		h.applyRemoteDeviceOffline(ev)
+	case ClusterEventLeaseAcquired:
+		h.applyRemoteLeaseAcquired(ev)
+	case ClusterEventLeaseReleased:
+		h.applyRemoteLeaseReleased(ev)
+	case ClusterEventControlRequest:
+		go h.handleRemoteControlRequest(ev)
+	case ClusterEventControlReply:
+		h.handleRemoteControlReply(ev)
+	}
+}
+
+func (h *Hub) isLocalAgentOnlineLocked(agentID string) bool {
+	if agentID == "" {
+		return false
+	}
+	ag, ok := h.agents[agentID]
+	return ok && ag.online
+}
+
+func (h *Hub) applyRemoteDevicesBatch(ev ClusterEvent) {
+	nowMillis := ev.Timestamp
+	if nowMillis <= 0 {
+		nowMillis = h.nowFn().UnixMilli()
+	}
+	hostInst := ev.AgentHostInstanceID
+	if hostInst == "" {
+		hostInst = ev.InstanceID
+	}
+
+	var (
+		evictions     []EvictedLease
+		evictCallback func(EvictedLease)
+	)
+
+	h.mu.Lock()
+	evictCallback = h.onLeaseEvicted
+	if ev.AgentID != "" && !h.isLocalAgentOnlineLocked(ev.AgentID) {
+		h.agentOwners[ev.AgentID] = hostInst
+	}
+
+	for _, ser := range ev.OfflineSerials {
+		prev, ok := h.devices[ser]
+		if !ok || h.isLocalAgentOnlineLocked(prev.AgentID) {
+			continue
+		}
+		if prev.Lease != nil {
+			delete(h.remoteLeaseSerials, ser)
+			if sess, localOK := h.sessions[prev.Lease.SessionID]; localOK {
+				delete(h.sessions, prev.Lease.SessionID)
+				evictions = append(evictions, EvictedLease{
+					Session: *sess,
+					Reason:  "device_missing_on_agent_register",
+				})
+			}
+			prev.Lease = nil
+		}
+		delete(h.deviceOwners, ser)
+		prev.State = protocol.DeviceStateOffline
+		h.devices[ser] = prev
+	}
+
+	for _, incoming := range ev.Devices {
+		d := cloneDeviceSnapshot(incoming)
+		if d.Serial == "" {
+			continue
+		}
+		if prev, ok := h.devices[d.Serial]; ok {
+			if d.Alias == "" && prev.Alias != "" {
+				d.Alias = prev.Alias
+			}
+		}
+		if !h.isLocalAgentOnlineLocked(d.AgentID) {
+			h.deviceOwners[d.Serial] = hostInst
+			if d.AgentID != "" {
+				h.agentOwners[d.AgentID] = hostInst
+			}
+		}
+		if d.State == protocol.DeviceStateBusy && d.Lease != nil {
+			if _, localOK := h.sessions[d.Lease.SessionID]; !localOK {
+				h.remoteLeaseSerials[d.Serial] = d.Lease.LeaseID
+			}
+		} else {
+			delete(h.remoteLeaseSerials, d.Serial)
+		}
+		h.devices[d.Serial] = d
+	}
+
+	h.broadcastLocked(HubEvent{
+		Type:      EventDevicesSnapshot,
+		Timestamp: nowMillis,
+		Devices:   h.listDevicesLocked(""),
+	})
+	h.mu.Unlock()
+
+	if evictCallback != nil {
+		for _, item := range evictions {
+			evictCallback(item)
+		}
+	}
+}
+
+func (h *Hub) applyRemoteDeviceUpdated(ev ClusterEvent) {
+	if ev.Device == nil {
+		return
+	}
+	nowMillis := ev.Timestamp
+	if nowMillis <= 0 {
+		nowMillis = h.nowFn().UnixMilli()
+	}
+
+	h.mu.Lock()
+	d := cloneDeviceSnapshot(*ev.Device)
+	if d.Serial == "" {
+		h.mu.Unlock()
+		return
+	}
+	if prev, ok := h.devices[d.Serial]; ok {
+		// Preserve locally known active lease if the remote metadata update had nil lease while device is still BUSY.
+		if d.State == protocol.DeviceStateIdle && prev.State == protocol.DeviceStateBusy && prev.Lease != nil && ev.AgentHostInstanceID != "" {
+			// Only keep local BUSY state if this replica owns the active session.
+			if _, localOK := h.sessions[prev.Lease.SessionID]; localOK {
+				d.State = protocol.DeviceStateBusy
+				cpLease := *prev.Lease
+				d.Lease = &cpLease
+			}
+		}
+	}
+	if ev.AgentHostInstanceID != "" && !h.isLocalAgentOnlineLocked(d.AgentID) {
+		h.deviceOwners[d.Serial] = ev.AgentHostInstanceID
+		if d.AgentID != "" {
+			h.agentOwners[d.AgentID] = ev.AgentHostInstanceID
+		}
+	}
+	h.devices[d.Serial] = d
+	evCopy := cloneDeviceSnapshot(d)
+	h.broadcastLocked(HubEvent{
+		Type:      EventDeviceUpdated,
+		Timestamp: nowMillis,
+		Device:    &evCopy,
+		Serial:    d.Serial,
+	})
+	h.mu.Unlock()
+}
+
+func (h *Hub) applyRemoteDeviceOffline(ev ClusterEvent) {
+	ser := strings.TrimSpace(ev.Serial)
+	if ser == "" && ev.Device != nil {
+		ser = strings.TrimSpace(ev.Device.Serial)
+	}
+	if ser == "" {
+		return
+	}
+	nowMillis := ev.Timestamp
+	if nowMillis <= 0 {
+		nowMillis = h.nowFn().UnixMilli()
+	}
+
+	var (
+		evicted       *EvictedLease
+		evictCallback func(EvictedLease)
+	)
+
+	h.mu.Lock()
+	dev, ok := h.devices[ser]
+	if !ok {
+		if ev.Device == nil {
+			h.mu.Unlock()
+			return
+		}
+		dev = cloneDeviceSnapshot(*ev.Device)
+	}
+	if h.isLocalAgentOnlineLocked(dev.AgentID) {
+		h.mu.Unlock()
+		return
+	}
+	evictCallback = h.onLeaseEvicted
+
+	if dev.Lease != nil {
+		delete(h.remoteLeaseSerials, ser)
+		if sess, localOK := h.sessions[dev.Lease.SessionID]; localOK {
+			delete(h.sessions, dev.Lease.SessionID)
+			item := EvictedLease{
+				Session: *sess,
+				Reason:  "device_offline",
+			}
+			evicted = &item
+		}
+		dev.Lease = nil
+	}
+	delete(h.deviceOwners, ser)
+	dev.State = protocol.DeviceStateOffline
+	h.devices[ser] = dev
+
+	evCopy := cloneDeviceSnapshot(dev)
+	h.broadcastLocked(HubEvent{
+		Type:      EventDeviceOffline,
+		Timestamp: nowMillis,
+		Serial:    ser,
+		Device:    &evCopy,
+	})
+	h.mu.Unlock()
+
+	if evicted != nil && evictCallback != nil {
+		evictCallback(*evicted)
+	}
+}
+
+func (h *Hub) applyRemoteLeaseAcquired(ev ClusterEvent) {
+	if ev.Device == nil || ev.Device.Lease == nil {
+		return
+	}
+	ser := strings.TrimSpace(ev.Serial)
+	if ser == "" {
+		ser = strings.TrimSpace(ev.Device.Serial)
+	}
+	if ser == "" {
+		return
+	}
+	nowMillis := ev.Timestamp
+	if nowMillis <= 0 {
+		nowMillis = h.nowFn().UnixMilli()
+	}
+
+	var (
+		evicted       *EvictedLease
+		evictCallback func(EvictedLease)
+	)
+
+	h.mu.Lock()
+	evictCallback = h.onLeaseEvicted
+	dev, ok := h.devices[ser]
+	if !ok {
+		dev = cloneDeviceSnapshot(*ev.Device)
+	}
+
+	// If this replica held a superseded local session on the same device, evict it cleanly!
+	if dev.Lease != nil && dev.Lease.LeaseID != ev.Device.Lease.LeaseID {
+		if oldSess, localOK := h.sessions[dev.Lease.SessionID]; localOK {
+			delete(h.sessions, dev.Lease.SessionID)
+			ctrlSender, _ := h.resolveDeviceControlSenderLocked(dev)
+			reason := ev.Reason
+			if reason == "" {
+				reason = "takeover"
+			}
+			item := EvictedLease{
+				Session:     *oldSess,
+				SendControl: ctrlSender,
+				Reason:      reason,
+			}
+			evicted = &item
+		}
+	}
+
+	cpLease := *ev.Device.Lease
+	dev.State = protocol.DeviceStateBusy
+	dev.Lease = &cpLease
+	h.devices[ser] = dev
+	h.remoteLeaseSerials[ser] = cpLease.LeaseID
+
+	evCopy := cloneDeviceSnapshot(dev)
+	h.broadcastLocked(HubEvent{
+		Type:      EventDeviceUpdated,
+		Timestamp: nowMillis,
+		Device:    &evCopy,
+		Serial:    ser,
+	})
+	h.mu.Unlock()
+
+	if evicted != nil && evictCallback != nil {
+		evictCallback(*evicted)
+	}
+}
+
+func (h *Hub) applyRemoteLeaseReleased(ev ClusterEvent) {
+	ser := strings.TrimSpace(ev.Serial)
+	if ser == "" && ev.Device != nil {
+		ser = strings.TrimSpace(ev.Device.Serial)
+	}
+	if ser == "" {
+		return
+	}
+	nowMillis := ev.Timestamp
+	if nowMillis <= 0 {
+		nowMillis = h.nowFn().UnixMilli()
+	}
+
+	h.mu.Lock()
+	dev, ok := h.devices[ser]
+	if !ok || dev.State == protocol.DeviceStateOffline {
+		h.mu.Unlock()
+		return
+	}
+	// CAS guard against out-of-order release arriving after a newer takeover lease!
+	if ev.LeaseID != "" && dev.Lease != nil && dev.Lease.LeaseID != ev.LeaseID {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.remoteLeaseSerials, ser)
+	dev.State = protocol.DeviceStateIdle
+	dev.Lease = nil
+	h.devices[ser] = dev
+
+	evCopy := cloneDeviceSnapshot(dev)
+	h.broadcastLocked(HubEvent{
+		Type:      EventDeviceUpdated,
+		Timestamp: nowMillis,
+		Device:    &evCopy,
+		Serial:    ser,
+	})
+	h.mu.Unlock()
+}
+
+func (h *Hub) makeRemoteControlSender(targetInstanceID, agentID string) ControlSender {
+	return func(ctx context.Context, env protocol.ControlEnvelope) (protocol.ControlAckPayload, error) {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		corrID, err := randomHubID("rpc_", 8)
+		if err != nil {
+			return protocol.ControlAckPayload{}, err
+		}
+
+		replyCh := make(chan remoteCtrlReply, 1)
+		h.rpcMu.Lock()
+		h.pendingRemoteCtrl[corrID] = replyCh
+		h.rpcMu.Unlock()
+
+		defer func() {
+			h.rpcMu.Lock()
+			delete(h.pendingRemoteCtrl, corrID)
+			h.rpcMu.Unlock()
+		}()
+
+		envCopy := env
+		if pubErr := h.coord.PublishClusterEvent(ctx, ClusterEvent{
+			Type:           ClusterEventControlRequest,
+			InstanceID:     h.instanceID,
+			TargetInstance: targetInstanceID,
+			Timestamp:      h.nowFn().UnixMilli(),
+			AgentID:        agentID,
+			CorrelationID:  corrID,
+			ControlEnv:     &envCopy,
+		}); pubErr != nil {
+			return protocol.ControlAckPayload{}, pubErr
+		}
+
+		select {
+		case <-ctx.Done():
+			return protocol.ControlAckPayload{}, ctx.Err()
+		case <-h.bgCtx.Done():
+			return protocol.ControlAckPayload{}, errors.New("hub: shutting down")
+		case rep := <-replyCh:
+			return rep.ack, rep.err
+		}
+	}
+}
+
+func (h *Hub) handleRemoteControlRequest(ev ClusterEvent) {
+	if ev.CorrelationID == "" || ev.ControlEnv == nil {
+		return
+	}
+	h.mu.RLock()
+	ag, ok := h.agents[ev.AgentID]
+	var sender ControlSender
+	if ok && ag.online {
+		sender = ag.sendCtrl
+	}
+	h.mu.RUnlock()
+
+	var (
+		ack protocol.ControlAckPayload
+		err error
+	)
+	if sender == nil {
+		err = ErrDeviceOffline
+	} else {
+		rpcCtx, cancel := context.WithTimeout(h.bgCtx, defaultRemoteCtrlTimeout)
+		ack, err = sender(rpcCtx, *ev.ControlEnv)
+		cancel()
+	}
+
+	reply := ClusterEvent{
+		Type:           ClusterEventControlReply,
+		InstanceID:     h.instanceID,
+		TargetInstance: ev.InstanceID,
+		Timestamp:      h.nowFn().UnixMilli(),
+		AgentID:        ev.AgentID,
+		CorrelationID:  ev.CorrelationID,
+		ControlAck:     &ack,
+	}
+	if err != nil {
+		reply.ControlErr = err.Error()
+	}
+	_ = h.coord.PublishClusterEvent(h.bgCtx, reply)
+}
+
+func (h *Hub) handleRemoteControlReply(ev ClusterEvent) {
+	if ev.CorrelationID == "" {
+		return
+	}
+	h.rpcMu.Lock()
+	ch, ok := h.pendingRemoteCtrl[ev.CorrelationID]
+	if ok {
+		delete(h.pendingRemoteCtrl, ev.CorrelationID)
+	}
+	h.rpcMu.Unlock()
+	if !ok {
+		return
+	}
+
+	var rep remoteCtrlReply
+	if ev.ControlAck != nil {
+		rep.ack = *ev.ControlAck
+	}
+	if ev.ControlErr != "" {
+		rep.err = errors.New(ev.ControlErr)
+	}
+	select {
+	case ch <- rep:
+	default:
 	}
 }
 
