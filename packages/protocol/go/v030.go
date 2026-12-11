@@ -189,6 +189,9 @@ func validateRelativeScriptPath(raw string) error {
 	if raw == "" {
 		return nil
 	}
+	if strings.ContainsRune(raw, '\x00') {
+		return errors.New("scriptPath must not contain NUL bytes")
+	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return errors.New("scriptPath must not be whitespace-only")
@@ -209,6 +212,9 @@ func validateRelativeScriptPath(raw string) error {
 	}
 	normalized := strings.ReplaceAll(trimmed, `\`, "/")
 	cleaned := path.Clean(normalized)
+	if cleaned == "." {
+		return fmt.Errorf("scriptPath %q must point to a script file, not '.'", raw)
+	}
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
 		return fmt.Errorf("scriptPath %q resolves outside plugin directory", raw)
 	}

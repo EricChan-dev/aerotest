@@ -227,6 +227,24 @@ func TestPluginManifest_Validate(t *testing.T) {
 				m.Hooks = []PluginHookSpec{{Event: HookOnStepError, ScriptPath: `hooks\..\escape.py`}}
 			},
 		},
+		{
+			name: "tool ScriptPath dot current directory rejected",
+			mutate: func(m *PluginManifest) {
+				m.Tools = []PluginToolSpec{{Name: "t1", Description: "d", ScriptPath: "."}}
+			},
+		},
+		{
+			name: "tool ScriptPath dot-slash current directory rejected",
+			mutate: func(m *PluginManifest) {
+				m.Tools = []PluginToolSpec{{Name: "t1", Description: "d", ScriptPath: "./"}}
+			},
+		},
+		{
+			name: "tool ScriptPath containing NUL byte rejected",
+			mutate: func(m *PluginManifest) {
+				m.Tools = []PluginToolSpec{{Name: "t1", Description: "d", ScriptPath: "run\x00.py"}}
+			},
+		},
 	}
 
 	for _, tc := range invalidCases {

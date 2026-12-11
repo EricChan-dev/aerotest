@@ -386,6 +386,32 @@ tools:
   - name: ping_webhook
     description: Ping webhook
     endpointUrl: https://hooks.internal/ping
+    compositeSteps:
+      - id: step_launch_tap
+        order: 1
+        name: Launch and Tap Login
+        type: launchApp
+        packageName: com.aerotest.demo
+        durationMs: 1200
+        timeoutMs: 5000
+        keyCode: 66
+        elementId: el_login
+        onError: continue
+        saveAs: LOGIN_TOKEN
+        extractPattern: "token=([a-z0-9]+)"
+        refCaseId: tc_ref_1
+        endNormX: 0.75
+        endNormY: 0.25
+        target:
+          packageName: com.aerotest.demo
+          resourceId: com.aerotest.demo:id/btn_login
+          resourceIdTail: btn_login
+          text: 登录
+          contentDesc: 登录按钮
+          className: android.widget.Button
+          semanticFingerprint: fp_login_btn
+          normX: 0.5
+          normY: 0.8
 hooks:
   - event: afterTaskComplete
     endpointUrl: https://hooks.internal/done
@@ -399,6 +425,32 @@ hooks:
 	}
 	if !yamlManifest.ExposeToMCP || yamlManifest.SystemPromptSnippet == "" || len(yamlManifest.Presets) != 1 || yamlManifest.Presets[0].SuggestedMaxSteps != 8 {
 		t.Fatalf("unexpected yamlManifest fields: %+v", yamlManifest)
+	}
+	if len(yamlManifest.Tools) != 1 || len(yamlManifest.Tools[0].CompositeSteps) != 1 {
+		t.Fatalf("expected 1 compositeStep in yamlManifest, got %+v", yamlManifest.Tools)
+	}
+	cs := yamlManifest.Tools[0].CompositeSteps[0]
+	if cs.PackageName != "com.aerotest.demo" ||
+		cs.DurationMs != 1200 ||
+		cs.TimeoutMs != 5000 ||
+		cs.KeyCode != 66 ||
+		cs.ElementID != "el_login" ||
+		cs.OnError != protocol.StepErrorContinue ||
+		cs.SaveAs != "LOGIN_TOKEN" ||
+		cs.ExtractPattern != "token=([a-z0-9]+)" ||
+		cs.RefCaseID != "tc_ref_1" ||
+		cs.EndNormX != 0.75 ||
+		cs.EndNormY != 0.25 ||
+		cs.Target == nil ||
+		cs.Target.PackageName != "com.aerotest.demo" ||
+		cs.Target.ResourceID != "com.aerotest.demo:id/btn_login" ||
+		cs.Target.ResourceIDTail != "btn_login" ||
+		cs.Target.ContentDesc != "登录按钮" ||
+		cs.Target.ClassName != "android.widget.Button" ||
+		cs.Target.SemanticFingerprint != "fp_login_btn" ||
+		cs.Target.NormX != 0.5 ||
+		cs.Target.NormY != 0.8 {
+		t.Fatalf("camelCase YAML fields dropped in CompositeSteps[0]: step=%+v target=%+v", cs, cs.Target)
 	}
 
 	p2 := protocol.InstalledPluginRecord{

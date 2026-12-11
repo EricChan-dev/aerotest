@@ -26,15 +26,15 @@ const (
 // SemanticTarget captures multi-attribute semantic identity + normalized [0..1] canvas coordinates
 // for cross-ROM, cross-resolution element matching and 1-to-N multi-device sync.
 type SemanticTarget struct {
-	PackageName         string  `json:"packageName,omitempty"`
-	ResourceID          string  `json:"resourceId,omitempty"`
-	ResourceIDTail      string  `json:"resourceIdTail,omitempty"`
-	Text                string  `json:"text,omitempty"`
-	ContentDesc         string  `json:"contentDesc,omitempty"`
-	ClassName           string  `json:"className,omitempty"`
-	SemanticFingerprint string  `json:"semanticFingerprint,omitempty"`
-	NormX               float64 `json:"normX,omitempty"`
-	NormY               float64 `json:"normY,omitempty"`
+	PackageName         string  `json:"packageName,omitempty" yaml:"packageName,omitempty"`
+	ResourceID          string  `json:"resourceId,omitempty" yaml:"resourceId,omitempty"`
+	ResourceIDTail      string  `json:"resourceIdTail,omitempty" yaml:"resourceIdTail,omitempty"`
+	Text                string  `json:"text,omitempty" yaml:"text,omitempty"`
+	ContentDesc         string  `json:"contentDesc,omitempty" yaml:"contentDesc,omitempty"`
+	ClassName           string  `json:"className,omitempty" yaml:"className,omitempty"`
+	SemanticFingerprint string  `json:"semanticFingerprint,omitempty" yaml:"semanticFingerprint,omitempty"`
+	NormX               float64 `json:"normX,omitempty" yaml:"normX,omitempty"`
+	NormY               float64 `json:"normY,omitempty" yaml:"normY,omitempty"`
 }
 
 // ExtractResourceIDTail extracts the suffix after ":id/" from an Android resource-id
@@ -93,25 +93,25 @@ const (
 
 // TestStep describes a single ordered step inside an automation TestCase.
 type TestStep struct {
-	ID             string          `json:"id"`
-	Order          int             `json:"order"`
-	Name           string          `json:"name"`
-	Type           StepType        `json:"type"`
-	Strategy       LocatorStrategy `json:"strategy,omitempty"`
-	Selector       string          `json:"selector,omitempty"`
-	ElementID      string          `json:"elementId,omitempty"`
-	Target         *SemanticTarget `json:"target,omitempty"`
-	Text           string          `json:"text,omitempty"`
-	KeyCode        int             `json:"keyCode,omitempty"`
-	PackageName    string          `json:"packageName,omitempty"`
-	DurationMs     int             `json:"durationMs,omitempty"`
-	EndNormX       float64         `json:"endNormX,omitempty"`
-	EndNormY       float64         `json:"endNormY,omitempty"`
-	TimeoutMs      int             `json:"timeoutMs,omitempty"`
-	OnError        StepErrorPolicy `json:"onError,omitempty"`
-	SaveAs         string          `json:"saveAs,omitempty"`
-	ExtractPattern string          `json:"extractPattern,omitempty"`
-	RefCaseID      string          `json:"refCaseId,omitempty"`
+	ID             string          `json:"id" yaml:"id"`
+	Order          int             `json:"order" yaml:"order"`
+	Name           string          `json:"name" yaml:"name"`
+	Type           StepType        `json:"type" yaml:"type"`
+	Strategy       LocatorStrategy `json:"strategy,omitempty" yaml:"strategy,omitempty"`
+	Selector       string          `json:"selector,omitempty" yaml:"selector,omitempty"`
+	ElementID      string          `json:"elementId,omitempty" yaml:"elementId,omitempty"`
+	Target         *SemanticTarget `json:"target,omitempty" yaml:"target,omitempty"`
+	Text           string          `json:"text,omitempty" yaml:"text,omitempty"`
+	KeyCode        int             `json:"keyCode,omitempty" yaml:"keyCode,omitempty"`
+	PackageName    string          `json:"packageName,omitempty" yaml:"packageName,omitempty"`
+	DurationMs     int             `json:"durationMs,omitempty" yaml:"durationMs,omitempty"`
+	EndNormX       float64         `json:"endNormX,omitempty" yaml:"endNormX,omitempty"`
+	EndNormY       float64         `json:"endNormY,omitempty" yaml:"endNormY,omitempty"`
+	TimeoutMs      int             `json:"timeoutMs,omitempty" yaml:"timeoutMs,omitempty"`
+	OnError        StepErrorPolicy `json:"onError,omitempty" yaml:"onError,omitempty"`
+	SaveAs         string          `json:"saveAs,omitempty" yaml:"saveAs,omitempty"`
+	ExtractPattern string          `json:"extractPattern,omitempty" yaml:"extractPattern,omitempty"`
+	RefCaseID      string          `json:"refCaseId,omitempty" yaml:"refCaseId,omitempty"`
 }
 
 // TestCase describes an ordered automation test case scoped to a Workspace and Project.
