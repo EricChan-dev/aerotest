@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -523,9 +522,21 @@ func parseHTTPOrSSERPCResponse(contentType string, raw []byte) (RPCResponse, err
 		if joined == "" {
 			return
 		}
+		var rawObj map[string]json.RawMessage
+		if json.Unmarshal([]byte(joined), &rawObj) != nil {
+			return
+		}
+		// Ignore server-to-client JSON-RPC notifications or requests carrying a "method" field.
+		if rawMethod, hasMethod := rawObj["method"]; hasMethod {
+			var methodStr string
+			if json.Unmarshal(rawMethod, &methodStr) == nil && strings.TrimSpace(methodStr) != "" {
+				return
+			}
+		}
+		_, hasResult := rawObj["result"]
 		var candidate RPCResponse
 		if json.Unmarshal([]byte(joined), &candidate) == nil {
-			if candidate.Error != nil || candidate.Result != nil || len(bytes.TrimSpace(candidate.ID)) > 0 {
+			if hasResult || candidate.Error != nil {
 				cp := candidate
 				lastValid = &cp
 			}
@@ -608,19 +619,14 @@ func (m *ConnectorManager) runStdioSession(
 		return RPCResponse{}, errors.New("mcp connector: stdio command must not be empty")
 	}
 
+	cleanEnv, envErr := plugins.SanitizedSubprocessEnv(conn.Env)
+	if envErr != nil {
+		return RPCResponse{}, envErr
+	}
+
 	cmd := exec.CommandContext(ctx, command, conn.Args...)
 	cmd.WaitDelay = 200 * time.Millisecond
-	if len(conn.Env) > 0 {
-		envList := os.Environ()
-		for k, v := range conn.Env {
-			cleanK := strings.TrimSpace(k)
-			if cleanK == "" || strings.ContainsAny(cleanK, "=\x00") || strings.ContainsRune(v, '\x00') {
-				continue
-			}
-			envList = append(envList, cleanK+"="+v)
-		}
-		cmd.Env = envList
-	}
+	cmd.Env = cleanEnv
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {

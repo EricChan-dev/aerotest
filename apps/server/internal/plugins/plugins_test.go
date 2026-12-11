@@ -239,6 +239,10 @@ func TestWebhookToolAndHookHMACAndSSRFGuard(t *testing.T) {
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"code":"849201"}`))
+		case "/redir-aws":
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+		case "/redir-aliyun":
+			http.Redirect(w, r, "http://100.100.100.200/latest/meta-data/", http.StatusFound)
 		case "/hook/crash":
 			mu.Lock()
 			gotHookSig = r.Header.Get("X-AeroTest-Signature")
@@ -261,6 +265,23 @@ func TestWebhookToolAndHookHMACAndSSRFGuard(t *testing.T) {
 		t.Fatalf("NewRegistry with nonexistent PluginsDir: %v", err)
 	}
 
+	// Upfront InstallManifest must reject literal cloud metadata IPs immediately
+	for _, blockedURL := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.100.100.200/latest/meta-data/",
+	} {
+		badManifest, _ := json.Marshal(protocol.PluginManifest{
+			ID:      "bad-meta-ssrf",
+			Name:    "Bad Metadata SSRF",
+			Version: "0.3.0",
+			Kind:    protocol.PluginKindWebhookTool,
+			Tools:   []protocol.PluginToolSpec{{Name: "meta", Description: "ssrf", EndpointURL: blockedURL}},
+		})
+		if _, err := strictReg.InstallManifest(ctx, "default", badManifest); err == nil {
+			t.Fatalf("expected InstallManifest to reject cloud metadata URL %s upfront", blockedURL)
+		}
+	}
+
 	manifestJSON, _ := json.Marshal(protocol.PluginManifest{
 		ID:          "intranet-ops",
 		Name:        "Intranet QA Webhook",
@@ -277,13 +298,13 @@ func TestWebhookToolAndHookHMACAndSSRFGuard(t *testing.T) {
 			},
 			{
 				Name:        "aws_meta_ssrf",
-				Description: "Attempt AWS metadata SSRF",
-				EndpointURL: "http://169.254.169.254/latest/meta-data/",
+				Description: "Attempt AWS metadata SSRF via redirect",
+				EndpointURL: srv.URL + "/redir-aws",
 			},
 			{
 				Name:        "aliyun_meta_ssrf",
-				Description: "Attempt Alibaba metadata SSRF",
-				EndpointURL: "http://100.100.100.200/latest/meta-data/",
+				Description: "Attempt Alibaba metadata SSRF via redirect",
+				EndpointURL: srv.URL + "/redir-aliyun",
 			},
 		},
 		Hooks: []protocol.PluginHookSpec{
@@ -303,13 +324,21 @@ func TestWebhookToolAndHookHMACAndSSRFGuard(t *testing.T) {
 	}
 
 	// 2. With AllowPrivateCIDRs="127.0.0.0/8,::1/128,100.64.0.0/10,169.254.0.0/16", loopback succeeds,
-	//    while 169.254.169.254 and 100.100.100.200 remain UNCONDITIONALLY blocked!
+	//    while 169.254.169.254 and 100.100.100.200 remain UNCONDITIONALLY blocked (both direct dial and redirect)!
 	cidrs, err := plugins.ParseCIDRList("127.0.0.0/8, ::1/128, 100.64.0.0/10, 169.254.0.0/16")
 	if err != nil {
 		t.Fatalf("ParseCIDRList: %v", err)
 	}
 	if _, badErr := plugins.ParseCIDRList("not-a-cidr"); badErr == nil {
 		t.Fatalf("expected ParseCIDRList error on invalid CIDR")
+	}
+
+	safeHC := plugins.NewSafeHTTPClient(2*time.Second, cidrs)
+	for _, directMeta := range []string{"http://169.254.169.254/latest/meta-data/", "http://100.100.100.200/latest/meta-data/"} {
+		if resp, dErr := safeHC.Get(directMeta); dErr == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("expected NewSafeHTTPClient to block direct dial to %s unconditionally", directMeta)
+		}
 	}
 
 	allowReg, err := plugins.NewRegistry(plugins.Config{
@@ -539,6 +568,180 @@ func TestSafeHTTPClientRedirectLimitAndSchemeGuard(t *testing.T) {
 	if resp, err := hc.Get(srv.URL + "/bad-scheme"); err == nil {
 		_ = resp.Body.Close()
 		t.Fatalf("expected redirect to file:// scheme to be rejected")
+	}
+}
+
+func TestSafeHTTPClientCrossOriginHeaderStrippingAndHTTPSDowngrade(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		destHeaders    http.Header
+		sameHostAuth   string
+	)
+
+	destSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		destHeaders = r.Header.Clone()
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("dest-ok"))
+	}))
+	defer destSrv.Close()
+
+	var originSrv *httptest.Server
+	originSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cross-redirect":
+			http.Redirect(w, r, destSrv.URL+"/landed", http.StatusFound)
+		case "/same-redirect":
+			http.Redirect(w, r, originSrv.URL+"/same-landed", http.StatusFound)
+		case "/same-landed":
+			mu.Lock()
+			sameHostAuth = r.Header.Get("Authorization")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer originSrv.Close()
+
+	cidrs, _ := plugins.ParseCIDRList("127.0.0.0/8,::1/128")
+	hc := plugins.NewSafeHTTPClient(5*time.Second, cidrs)
+
+	// 1. Cross-origin redirect MUST strip sensitive credentials while keeping safe representation headers
+	req, err := http.NewRequest(http.MethodGet, originSrv.URL+"/cross-redirect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer super_secret_token")
+	req.Header.Set("Cookie", "aerotest_session=secret_cookie")
+	req.Header.Set("Mcp-Session-Id", "mcp_sess_secret")
+	req.Header.Set("X-AeroTest-Signature", "sha256=deadbeef")
+	req.Header.Set("X-API-Key", "api_key_secret")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "AeroTest-Test/0.3.0")
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("cross-origin redirect failed: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	gotHdr := destHeaders.Clone()
+	mu.Unlock()
+
+	for _, leaked := range []string{"Authorization", "Cookie", "Mcp-Session-Id", "X-AeroTest-Signature", "X-API-Key"} {
+		if val := gotHdr.Get(leaked); val != "" {
+			t.Fatalf("SECURITY LEAK: cross-origin redirect leaked header %s=%q", leaked, val)
+		}
+	}
+	if gotHdr.Get("Accept") != "application/json" || gotHdr.Get("User-Agent") != "AeroTest-Test/0.3.0" {
+		t.Fatalf("expected safe headers Accept & User-Agent preserved across redirect, got %+v", gotHdr)
+	}
+
+	// Same-origin redirect keeps Authorization intact
+	sameReq, _ := http.NewRequest(http.MethodGet, originSrv.URL+"/same-redirect", nil)
+	sameReq.Header.Set("Authorization", "Bearer same_origin_ok")
+	sameResp, err := hc.Do(sameReq)
+	if err != nil {
+		t.Fatalf("same-origin redirect failed: %v", err)
+	}
+	_ = sameResp.Body.Close()
+	mu.Lock()
+	gotSameAuth := sameHostAuth
+	mu.Unlock()
+	if gotSameAuth != "Bearer same_origin_ok" {
+		t.Fatalf("expected same-origin redirect to preserve Authorization, got %q", gotSameAuth)
+	}
+
+	// 2. HTTPS -> HTTP downgrade redirect MUST be rejected!
+	tlsOrigin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, destSrv.URL+"/downgraded", http.StatusFound)
+	}))
+	defer tlsOrigin.Close()
+
+	// Copy CheckRedirect from NewSafeHTTPClient onto tlsOrigin's TLS-trusting client
+	tlsClient := tlsOrigin.Client()
+	tlsClient.CheckRedirect = hc.CheckRedirect
+	if dResp, dErr := tlsClient.Get(tlsOrigin.URL + "/start"); dErr == nil {
+		_ = dResp.Body.Close()
+		t.Fatalf("expected HTTPS -> HTTP scheme downgrade redirect to be rejected")
+	}
+}
+
+func TestSubprocessEnvSanitization_BlocksAeroTestSecretsAndLoaderInjection(t *testing.T) {
+	t.Setenv("AEROTEST_JWT_SECRET", "jwt_top_secret_never_leak")
+	t.Setenv("AEROTEST_DATABASE_URL", "postgres://admin:secret@db/aerotest")
+	t.Setenv("AEROTEST_AGENT_TOKEN", "agt_secret_token")
+	t.Setenv("LD_PRELOAD", "/tmp/evil.so")
+
+	cleanEnv, err := plugins.SanitizedSubprocessEnv(map[string]string{
+		"CUSTOM_PLUGIN_VAR": "allowed_value",
+	})
+	if err != nil {
+		t.Fatalf("SanitizedSubprocessEnv valid extra: %v", err)
+	}
+	joined := strings.Join(cleanEnv, "\n")
+	for _, forbidden := range []string{"AEROTEST_JWT_SECRET", "AEROTEST_DATABASE_URL", "AEROTEST_AGENT_TOKEN", "LD_PRELOAD", "jwt_top_secret_never_leak"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("SanitizedSubprocessEnv leaked forbidden variable %q:\n%s", forbidden, joined)
+		}
+	}
+	if !strings.Contains(joined, "CUSTOM_PLUGIN_VAR=allowed_value") {
+		t.Fatalf("expected CUSTOM_PLUGIN_VAR in sanitized env, got:\n%s", joined)
+	}
+
+	// Dangerous extra env keys MUST be rejected
+	for _, badKey := range []string{"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "AEROTEST_JWT_SECRET"} {
+		if _, err := plugins.SanitizedSubprocessEnv(map[string]string{badKey: "evil"}); err == nil {
+			t.Fatalf("expected SanitizedSubprocessEnv to reject dangerous extra key %q", badKey)
+		}
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		return
+	}
+
+	// Verify live script-runner child process does NOT see AEROTEST_JWT_SECRET!
+	ctx := context.Background()
+	st := openTestStore(t)
+	pluginsRoot := t.TempDir()
+	plugDir := filepath.Join(pluginsRoot, "env-probe")
+	if err := os.MkdirAll(plugDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probeScript := filepath.Join(plugDir, "probe.sh")
+	if err := os.WriteFile(probeScript, []byte("#!/bin/sh\nprintf 'JWT=%s|PATH_LEN=%d' \"$AEROTEST_JWT_SECRET\" \"${#PATH}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id": "env-probe",
+		"name": "Env Probe",
+		"version": "0.3.0",
+		"kind": "script-runner",
+		"enabled": true,
+		"tools": [{"name": "check_env", "description": "Check env", "runtime": "sh", "scriptPath": "probe.sh"}]
+	}`
+	if err := os.WriteFile(filepath.Join(plugDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, err := plugins.NewRegistry(plugins.Config{
+		Store:              st,
+		PluginsDir:         pluginsRoot,
+		AllowScriptPlugins: true,
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	out, err := reg.ExecuteTool(ctx, "default", "env-probe", "check_env", nil, nil)
+	if err != nil {
+		t.Fatalf("ExecuteTool(check_env): %v", err)
+	}
+	if !strings.HasPrefix(out, "JWT=|") || strings.Contains(out, "jwt_top_secret_never_leak") {
+		t.Fatalf("expected empty AEROTEST_JWT_SECRET inside script-runner child, got %q", out)
 	}
 }
 

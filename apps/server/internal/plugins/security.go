@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -86,7 +88,7 @@ func IsAllowedTargetIP(addr netip.Addr, allowPrivateCIDRs []netip.Prefix) error 
 }
 
 // ValidateOutboundHTTPURL checks URL scheme (http/https), host presence, absence of userinfo credentials,
-// and blocks known cloud metadata hostnames.
+// and blocks known cloud metadata hostnames and unconditional SSRF literal IPs (link-local, metadata, unspecified, multicast).
 func ValidateOutboundHTTPURL(rawURL string) (*url.URL, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -108,11 +110,19 @@ func ValidateOutboundHTTPURL(rawURL string) (*url.URL, error) {
 	case "metadata.google.internal", "metadata.goog", "metadata", "instance-data":
 		return nil, fmt.Errorf("plugins: endpoint host %q blocked by SSRF metadata policy", host)
 	}
+	if parsedIP, parseErr := netip.ParseAddr(host); parseErr == nil {
+		clean := parsedIP.WithZone("").Unmap()
+		if protocol.IsBlockedSSRFAddr(parsedIP) || protocol.IsBlockedSSRFAddr(clean) ||
+			clean == aliyunMetadataAddr || clean.IsMulticast() || clean.IsInterfaceLocalMulticast() {
+			return nil, fmt.Errorf("plugins: endpoint IP %s blocked unconditionally by SSRF policy", clean.String())
+		}
+	}
 	return parsed, nil
 }
 
-// NewSafeHTTPClient constructs an SSRF-hardened *http.Client that validates resolved IPs at dial time
-// (preventing DNS rebinding), caps redirects at <= 3 hops, and re-validates redirect schemes/hosts.
+// NewSafeHTTPClient constructs an SSRF-hardened *http.Client that disables ambient HTTP_PROXY bypass,
+// validates resolved IPs at dial time (preventing DNS rebinding), caps redirects at <= 3 hops,
+// blocks https -> http scheme downgrades, and strips sensitive headers on cross-origin redirects.
 func NewSafeHTTPClient(timeout time.Duration, allowPrivateCIDRs []netip.Prefix) *http.Client {
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeout
@@ -121,7 +131,7 @@ func NewSafeHTTPClient(timeout time.Duration, allowPrivateCIDRs []netip.Prefix) 
 	dialer := &net.Dialer{Timeout: min(timeout, 8*time.Second)}
 
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: nil, // Explicitly disable ambient HTTP_PROXY/HTTPS_PROXY so DialContext IP inspection cannot be bypassed.
 		DialContext: newSafeDialContext(
 			dialer,
 			net.DefaultResolver.LookupNetIP,
@@ -140,12 +150,132 @@ func NewSafeHTTPClient(timeout time.Duration, allowPrivateCIDRs []netip.Prefix) 
 			if len(via) > maxSafeRedirectHops {
 				return fmt.Errorf("plugins: exceeded maximum of %d HTTP redirects", maxSafeRedirectHops)
 			}
-			if _, err := ValidateOutboundHTTPURL(req.URL.String()); err != nil {
+			if len(via) > 0 && strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("plugins: unsafe HTTPS to HTTP redirect downgrade blocked")
+			}
+			parsed, err := ValidateOutboundHTTPURL(req.URL.String())
+			if err != nil {
 				return fmt.Errorf("plugins: unsafe redirect blocked: %w", err)
+			}
+			if parsedIP, parseErr := netip.ParseAddr(parsed.Hostname()); parseErr == nil {
+				if err := IsAllowedTargetIP(parsedIP, cidrsCopy); err != nil {
+					return fmt.Errorf("plugins: redirect target IP blocked: %w", err)
+				}
+			}
+			if len(via) > 0 && isCrossOriginRedirect(via[0].URL, req.URL) {
+				stripSensitiveCrossOriginHeaders(req.Header)
 			}
 			return nil
 		},
 	}
+}
+
+func isCrossOriginRedirect(origin, target *url.URL) bool {
+	if origin == nil || target == nil {
+		return true
+	}
+	return !strings.EqualFold(origin.Scheme, target.Scheme) || !strings.EqualFold(origin.Host, target.Host)
+}
+
+func stripSensitiveCrossOriginHeaders(hdr http.Header) {
+	for k := range hdr {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "accept", "user-agent", "content-type":
+			// Safe representation metadata headers
+		default:
+			delete(hdr, k)
+		}
+	}
+}
+
+var safeBaseEnvKeys = map[string]bool{
+	"PATH":          true,
+	"HOME":          true,
+	"USERPROFILE":   true,
+	"TMPDIR":        true,
+	"TMP":           true,
+	"TEMP":          true,
+	"LANG":          true,
+	"LC_ALL":        true,
+	"LC_CTYPE":      true,
+	"USER":          true,
+	"LOGNAME":       true,
+	"SHELL":         true,
+	"SYSTEMROOT":    true,
+	"COMSPEC":       true,
+	"PATHEXT":       true,
+	"SSL_CERT_FILE": true,
+	"SSL_CERT_DIR":  true,
+	"PYTHONPATH":    true,
+	"NODE_PATH":     true,
+}
+
+func isForbiddenSubprocessEnvKey(upperKey string) bool {
+	if strings.HasPrefix(upperKey, "AEROTEST_") ||
+		strings.HasPrefix(upperKey, "LD_") ||
+		strings.HasPrefix(upperKey, "DYLD_") {
+		return true
+	}
+	switch upperKey {
+	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS":
+		return true
+	default:
+		return false
+	}
+}
+
+// SanitizedSubprocessEnv builds a clean, deterministic subprocess environment slice containing ONLY
+// safe OS base variables (never leaking AEROTEST_* secrets) merged with validated extra variables.
+// Dangerous dynamic loader or shell startup injection keys (LD_*, DYLD_*, BASH_ENV, ENV, AEROTEST_*) in extra are rejected.
+func SanitizedSubprocessEnv(extra map[string]string) ([]string, error) {
+	merged := make(map[string]string, 24+len(extra))
+	keyCase := make(map[string]string, 24+len(extra))
+
+	for _, kv := range os.Environ() {
+		eq := strings.IndexByte(kv, '=')
+		if eq <= 0 {
+			continue
+		}
+		k := kv[:eq]
+		v := kv[eq+1:]
+		upper := strings.ToUpper(k)
+		if isForbiddenSubprocessEnvKey(upper) {
+			continue
+		}
+		if safeBaseEnvKeys[upper] || strings.HasPrefix(upper, "XDG_") {
+			merged[upper] = v
+			keyCase[upper] = k
+		}
+	}
+
+	for rawK, v := range extra {
+		cleanK := strings.TrimSpace(rawK)
+		if cleanK == "" {
+			continue
+		}
+		if strings.ContainsAny(cleanK, "=\x00") || strings.ContainsRune(v, '\x00') {
+			return nil, fmt.Errorf("plugins: invalid subprocess environment variable %q", rawK)
+		}
+		upper := strings.ToUpper(cleanK)
+		if isForbiddenSubprocessEnvKey(upper) {
+			return nil, fmt.Errorf("plugins: forbidden subprocess environment variable %q", cleanK)
+		}
+		merged[upper] = v
+		keyCase[upper] = cleanK
+	}
+
+	keys := make([]string, 0, len(merged))
+	for upper := range merged {
+		keys = append(keys, upper)
+	}
+	sort.Strings(keys)
+
+	// Always return a non-nil slice so exec.Cmd never falls back to raw os.Environ().
+	envSlice := make([]string, 0, max(1, len(keys)))
+	for _, upper := range keys {
+		envSlice = append(envSlice, keyCase[upper]+"="+merged[upper])
+	}
+	return envSlice, nil
 }
 
 func newSafeDialContext(

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -482,6 +483,37 @@ func (r *Registry) dispatchSingleHook(
 	return nil
 }
 
+type boundedScriptBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (b *boundedScriptBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	origLen := len(p)
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+			b.truncated = true
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	} else if origLen > 0 {
+		b.truncated = true
+	}
+	return origLen, nil
+}
+
+func (b *boundedScriptBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func runBoundedPluginScript(
 	ctx context.Context,
 	pluginDir, runtimeName, relScriptPath string,
@@ -496,64 +528,36 @@ func runBoundedPluginScript(
 	if err != nil {
 		return "", err
 	}
+	cleanEnv, err := SanitizedSubprocessEnv(nil)
+	if err != nil {
+		return "", err
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	stdoutBuf := &boundedScriptBuffer{max: maxPluginOutputBytes}
+	stderrBuf := &boundedScriptBuffer{max: maxPluginOutputBytes}
+
 	cmd := exec.CommandContext(runCtx, bin, safeScript)
 	cmd.Dir = realDir
+	cmd.Env = cleanEnv
 	cmd.Stdin = bytes.NewReader(stdinJSON)
+	cmd.Stdout = stdoutBuf
+	cmd.Stderr = stderrBuf
 	cmd.WaitDelay = 200 * time.Millisecond
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", fmt.Errorf("plugins: open script stdout pipe: %w", err)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return "", fmt.Errorf("plugins: open script stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("plugins: start script %q (%s): %w", relScriptPath, bin, err)
-	}
-
-	type readResult struct {
-		data []byte
-		err  error
-	}
-	outCh := make(chan readResult, 1)
-	errCh := make(chan readResult, 1)
-
-	go func() {
-		b, rErr := io.ReadAll(io.LimitReader(stdoutPipe, maxPluginOutputBytes))
-		_, _ = io.Copy(io.Discard, stdoutPipe)
-		outCh <- readResult{data: b, err: rErr}
-	}()
-	go func() {
-		b, rErr := io.ReadAll(io.LimitReader(stderrPipe, maxPluginOutputBytes))
-		_, _ = io.Copy(io.Discard, stderrPipe)
-		errCh <- readResult{data: b, err: rErr}
-	}()
-
-	waitErr := cmd.Wait()
-	outRes := <-outCh
-	errRes := <-errCh
-
-	if waitErr != nil {
-		errText := strings.TrimSpace(string(errRes.data))
+	if runErr := cmd.Run(); runErr != nil {
+		errText := strings.TrimSpace(stderrBuf.String())
 		if len(errText) > 300 {
 			errText = errText[:300] + "..."
 		}
 		if errText != "" {
-			return "", fmt.Errorf("plugins: script %q failed (%v): %s", relScriptPath, waitErr, errText)
+			return "", fmt.Errorf("plugins: script %q failed (%v): %s", relScriptPath, runErr, errText)
 		}
-		return "", fmt.Errorf("plugins: script %q failed: %w", relScriptPath, waitErr)
+		return "", fmt.Errorf("plugins: script %q failed: %w", relScriptPath, runErr)
 	}
-	if outRes.err != nil && !errors.Is(outRes.err, os.ErrClosed) {
-		return "", fmt.Errorf("plugins: read script %q stdout: %w", relScriptPath, outRes.err)
-	}
-	return strings.TrimSpace(string(outRes.data)), nil
+	return strings.TrimSpace(stdoutBuf.String()), nil
 }
 
 func resolveScriptRuntime(raw string) (string, error) {

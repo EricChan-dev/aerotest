@@ -434,6 +434,10 @@ func (s *Server) executeCompositeStep(
 		return fmt.Sprintf("stopped %s on %s", pkg, dev.Serial), nil
 
 	case protocol.StepWaitMs:
+		dev, _, err := s.resolveControllableOnlineDevice(ctx, principal, serial)
+		if err != nil {
+			return "", err
+		}
 		durMs := step.DurationMs
 		if durMs <= 0 {
 			durMs = 500
@@ -447,7 +451,7 @@ func (s *Server) executeCompositeStep(
 			return "", ctx.Err()
 		case <-timer.C:
 		}
-		s.AppendTraceStepForOwner(principal.WorkspaceID, serial, principal.UserID, protocol.TestStep{
+		s.AppendTraceStepForOwner(principal.WorkspaceID, dev.Serial, principal.UserID, protocol.TestStep{
 			Name:       fmt.Sprintf("Wait %dms", durMs),
 			Type:       protocol.StepWaitMs,
 			DurationMs: durMs,
@@ -658,25 +662,24 @@ func (s *Server) toolRunDeviceShell(
 	}
 
 	if rawSess == nil {
-		return textResult(map[string]any{
-			"ok":      true,
-			"serial":  dev.Serial,
-			"command": cmdLine,
-			"output":  "",
-		})
+		return errorTextResult("mcp server: stream relay is not configured for run_device_shell")
 	}
 
 	shellCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	pipe := newOneShotShellViewerPipe(streamID, cmdLine+"\nexit\n", maxDeviceShellOutputBytes)
-	_ = rawSess.ServeViewer(shellCtx, pipe)
+	serveErr := rawSess.ServeViewer(shellCtx, pipe)
+	output := pipe.Output()
+	if serveErr != nil && output == "" {
+		return errorResult(fmt.Errorf("run_device_shell stream failed: %w", serveErr))
+	}
 
 	return textResult(map[string]any{
 		"ok":      true,
 		"serial":  dev.Serial,
 		"command": cmdLine,
-		"output":  pipe.Output(),
+		"output":  output,
 	})
 }
 

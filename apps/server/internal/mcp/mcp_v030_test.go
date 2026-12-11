@@ -76,8 +76,13 @@ func TestMCPOutboundProfiles_DynamicPluginToolsAndOverrideAntiEscalation(t *test
 			return protocol.ControlAckPayload{OK: true}, nil
 		case protocol.CtrlShellStart:
 			mu.Lock()
+			csCount := shellStarts
 			shellStarts++
 			mu.Unlock()
+			if csCount > 0 {
+				// Second call returns empty Data while mcpSrv.Relay == nil -> must return tool error instead of ok:true
+				return protocol.ControlAckPayload{OK: true}, nil
+			}
 			return protocol.NewControlAckData(map[string]any{"output": "uid=2000(shell)\n"})
 		default:
 			return protocol.ControlAckPayload{OK: true}, nil
@@ -304,6 +309,14 @@ func TestMCPOutboundProfiles_DynamicPluginToolsAndOverrideAntiEscalation(t *test
 	if rpcErr != nil || shRes.IsError || !strings.Contains(shRes.Content[0].Text, "uid=2000") {
 		t.Fatalf("expected admin ?profile=full run_device_shell to succeed, rpcErr=%+v res=%+v", rpcErr, shRes)
 	}
+	// Without Relay configured and without inline ack.Data, run_device_shell must report IsError=true rather than fake ok:true
+	_, shNoRelayRes, shNoRelayErr := callTool(adminPrincipal, "profile=full", nil, "run_device_shell", map[string]any{
+		"serial":  serial,
+		"command": "uname -a",
+	})
+	if shNoRelayErr != nil || !shNoRelayRes.IsError {
+		t.Fatalf("expected run_device_shell without Relay or inline ack.Data to return IsError=true, got err=%+v res=%+v", shNoRelayErr, shNoRelayRes)
+	}
 
 	// Non-admin narrowing standard -> readonly via X-AeroTest-MCP-Profile header SUCCEEDS!
 	roHeaders := map[string]string{"X-AeroTest-MCP-Profile": "readonly"}
@@ -351,6 +364,59 @@ func TestMCPOutboundProfiles_DynamicPluginToolsAndOverrideAntiEscalation(t *test
 	}
 	if _, res, err := callTool(qaPrincipal, "", nil, "plugin_otp_hook__fetch_otp", map[string]any{}); err != nil || res.IsError {
 		t.Fatalf("expected explicitly allowed plugin tool in custom profile to succeed, err=%+v res=%+v", err, res)
+	}
+
+	// 4. Non-owner calling a composite plugin tool containing ONLY waitMs MUST be rejected before touching owner's trace!
+	if err := st.UpsertMCPOutboundProfile(ctx, protocol.MCPOutboundProfile{
+		WorkspaceID:       protocol.DefaultWorkspaceID,
+		Mode:              protocol.MCPProfileFull,
+		ExposePluginTools: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plugReg.InstallManifest(ctx, protocol.DefaultWorkspaceID, []byte(`{
+		"id": "wait-only-pack",
+		"name": "Wait Only Macro",
+		"version": "0.3.0",
+		"kind": "preset-skill",
+		"enabled": true,
+		"exposeToMcp": true,
+		"tools": [{
+			"name": "just_wait",
+			"description": "Wait 10ms",
+			"compositeSteps": [{"id": "w1", "name": "Wait", "type": "waitMs", "durationMs": 10}]
+		}]
+	}`)); err != nil {
+		t.Fatalf("InstallManifest(wait-only-pack): %v", err)
+	}
+
+	alice := auth.Principal{
+		UserID:      "usr_alice_v030",
+		Username:    "alice",
+		Role:        string(protocol.RoleQAEngineer),
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	}
+	bob := auth.Principal{
+		UserID:      "usr_bob_v030",
+		Username:    "bob",
+		Role:        string(protocol.RoleQAEngineer),
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	}
+	if _, leaseRes, err := callTool(alice, "", nil, "acquire_device_lease", map[string]any{"serial": serial}); err != nil || leaseRes.IsError {
+		t.Fatalf("Alice acquire_device_lease failed: err=%+v res=%+v", err, leaseRes)
+	}
+	if _, tapRes, err := callTool(alice, "", nil, "tap", map[string]any{"serial": serial, "x": 200, "y": 400}); err != nil || tapRes.IsError {
+		t.Fatalf("Alice tap failed: err=%+v res=%+v", err, tapRes)
+	}
+
+	// Bob attempts to invoke waitMs composite macro on Alice's leased device -> MUST fail with IsError=true!
+	_, bobWaitRes, bobRPCErr := callTool(bob, "", nil, "plugin_wait_only_pack__just_wait", map[string]any{"serial": serial})
+	if bobRPCErr != nil || !bobWaitRes.IsError {
+		t.Fatalf("expected non-owner Bob waitMs macro on Alice's leased device to fail, got rpcErr=%+v res=%+v", bobRPCErr, bobWaitRes)
+	}
+	aliceSteps, traceOwner, hasTrace := mcpSrv.RecordedTraceWithOwner(protocol.DefaultWorkspaceID, serial)
+	if !hasTrace || traceOwner != alice.UserID || len(aliceSteps) != 1 || aliceSteps[0].Type != protocol.StepTap {
+		t.Fatalf("Alice's trace was corrupted by non-owner waitMs call: has=%v owner=%q steps=%+v", hasTrace, traceOwner, aliceSteps)
 	}
 }
 
@@ -452,7 +518,7 @@ func TestInboundExternalMCPConnectors_StreamableHTTPAndGatedStdio(t *testing.T) 
 					},
 				},
 			})
-			_, _ = fmt.Fprintf(w, ": heartbeat\ndata: %s\n\n", string(respFrame))
+			_, _ = fmt.Fprintf(w, ": heartbeat\ndata: %s\n\n: trailing server notification\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"}}\n\n", string(respFrame))
 
 		case "tools/call":
 			var p struct {
@@ -589,6 +655,8 @@ func TestInboundExternalMCPConnectors_StreamableHTTPAndGatedStdio(t *testing.T) 
 	if _, err := exec.LookPath("sh"); err != nil {
 		return
 	}
+	t.Setenv("AEROTEST_JWT_SECRET", "stdio_jwt_secret_must_never_leak")
+
 	stdioScript := filepath.Join(t.TempDir(), "mock_mcp_stdio.sh")
 	scriptBody := `#!/bin/sh
 while IFS= read -r line; do
@@ -600,7 +668,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping_local","description":"Ping local stdio MCP"}]}}\n'
       ;;
     *'"tools/call"'*)
-      printf '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"STDIO_PONG_OK"}]}}\n'
+      printf '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"STDIO_PONG_OK|JWT=%s"}]}}\n' "$AEROTEST_JWT_SECRET"
       ;;
   esac
 done
@@ -631,8 +699,8 @@ done
 		t.Fatalf("stdio SyncConnector failed: conn=%+v err=%v", syncedStdio, err)
 	}
 	stdioOut, err := stdioMgr.CallExternalTool(ctx, "ws_ext", "ext_local_stdio__ping_local", map[string]any{})
-	if err != nil || stdioOut != "STDIO_PONG_OK" {
-		t.Fatalf("stdio CallExternalTool = %q, err=%v", stdioOut, err)
+	if err != nil || stdioOut != "STDIO_PONG_OK|JWT=" {
+		t.Fatalf("stdio CallExternalTool = %q (expected empty JWT env), err=%v", stdioOut, err)
 	}
 }
 
