@@ -1,7 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,9 +29,16 @@ const (
 )
 
 func (s *Server) registerPhase2AutomationRoutes() {
-	// Projects
+	// Projects & Portable YAML/JSON Engineering Bundles
 	s.apiMux.HandleFunc("GET /api/v1/projects", s.handleListProjects)
 	s.apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
+	s.apiMux.HandleFunc("GET /api/v1/automation/projects", s.handleListProjects)
+	s.apiMux.HandleFunc("POST /api/v1/automation/projects", s.handleCreateProject)
+	s.apiMux.HandleFunc("GET /api/v1/automation/projects/{id}", s.handleGetProject)
+	s.apiMux.HandleFunc("PUT /api/v1/automation/projects/{id}", s.handleUpdateProject)
+	s.apiMux.HandleFunc("DELETE /api/v1/automation/projects/{id}", s.handleDeleteProject)
+	s.apiMux.HandleFunc("GET /api/v1/automation/projects/{id}/export", s.handleExportProject)
+	s.apiMux.HandleFunc("POST /api/v1/automation/projects/import", s.handleImportProject)
 
 	// Elements Library
 	s.apiMux.HandleFunc("GET /api/v1/elements", s.handleListElements)
@@ -41,10 +52,24 @@ func (s *Server) registerPhase2AutomationRoutes() {
 	s.apiMux.HandleFunc("PUT /api/v1/test-cases/{id}", s.handleUpdateTestCase)
 	s.apiMux.HandleFunc("DELETE /api/v1/test-cases/{id}", s.handleDeleteTestCase)
 	s.apiMux.HandleFunc("POST /api/v1/test-cases/{id}/run", s.handleRunTestCase)
+	s.apiMux.HandleFunc("POST /api/v1/test-cases/{id}/clone", s.handleCloneTestCase)
+	s.apiMux.HandleFunc("POST /api/v1/automation/cases/{id}/clone", s.handleCloneTestCase)
 
 	// Test Run Reports
 	s.apiMux.HandleFunc("GET /api/v1/test-runs", s.handleListTestRuns)
 	s.apiMux.HandleFunc("GET /api/v1/test-runs/{id}", s.handleGetTestRun)
+
+	// Enterprise Test Suites, Suite Matrix Runs, Standalone HTML Report & CI Webhook Trigger
+	s.apiMux.HandleFunc("GET /api/v1/automation/suites", s.handleListTestSuites)
+	s.apiMux.HandleFunc("POST /api/v1/automation/suites", s.handleCreateTestSuite)
+	s.apiMux.HandleFunc("GET /api/v1/automation/suites/{id}", s.handleGetTestSuite)
+	s.apiMux.HandleFunc("PUT /api/v1/automation/suites/{id}", s.handleUpdateTestSuite)
+	s.apiMux.HandleFunc("DELETE /api/v1/automation/suites/{id}", s.handleDeleteTestSuite)
+	s.apiMux.HandleFunc("POST /api/v1/automation/suites/{id}/run", s.handleRunTestSuite)
+	s.apiMux.HandleFunc("GET /api/v1/automation/suite-runs", s.handleListTestSuiteRuns)
+	s.apiMux.HandleFunc("GET /api/v1/automation/suite-runs/{id}", s.handleGetTestSuiteRun)
+	s.apiMux.HandleFunc("GET /api/v1/automation/suite-runs/{id}/report.html", s.handleGetSuiteRunReportHTML)
+	s.apiMux.HandleFunc("POST /api/v1/webhooks/suites/{id}/trigger", s.handleWebhookTriggerSuite)
 
 	// 1-to-N Element-Semantic Multi-Device Sync
 	s.apiMux.HandleFunc("GET /api/v1/sync-groups", s.handleListSyncGroups)
@@ -611,31 +636,40 @@ func (s *Server) handleRunTestCase(w http.ResponseWriter, r *http.Request) {
 	ctx := auth.ContextWithPrincipal(r.Context(), principal)
 	runs, err := s.runner.StartRunInWorkspace(ctx, principal.WorkspaceID, caseID, serials)
 	if err != nil {
-		switch {
-		case errors.Is(err, ee.ErrApprovalRequired):
-			writeJSON(w, http.StatusForbidden, map[string]any{
-				"error": err.Error(),
-				"code":  "APPROVAL_REQUIRED",
-			})
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, hub.ErrDeviceNotFound):
-			writeError(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, hub.ErrDeviceOffline):
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error": err.Error(),
-				"code":  "DEVICE_OFFLINE",
-			})
-		case errors.Is(err, hub.ErrDeviceBusy):
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error": err.Error(),
-				"code":  "DEVICE_BUSY",
-			})
-		default:
-			writeError(w, http.StatusBadRequest, err.Error())
-		}
+		s.writeAutomationRunError(w, err)
 		return
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{"runs": runs})
+}
+
+func (s *Server) writeAutomationRunError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ee.ErrApprovalRequired):
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": err.Error(),
+			"code":  "APPROVAL_REQUIRED",
+		})
+	case errors.Is(err, automation.ErrConcurrencyLimitExceeded):
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": err.Error(),
+			"code":  "CONCURRENCY_LIMIT_EXCEEDED",
+		})
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, hub.ErrDeviceNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, hub.ErrDeviceOffline):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": err.Error(),
+			"code":  "DEVICE_OFFLINE",
+		})
+	case errors.Is(err, hub.ErrDeviceBusy):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": err.Error(),
+			"code":  "DEVICE_BUSY",
+		})
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 // --- Test Runs Handlers ---
@@ -912,4 +946,852 @@ func (s *Server) handleDownloadDiagnosticBundle(w http.ResponseWriter, r *http.R
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(zipBytes)
+}
+
+// --- v0.2.0 Enterprise Test Engineering, Bundles, Test Suites, HTML Matrix Reports & CI Webhooks ---
+
+const webhookTokenHeaderName = "X-AeroTest-Webhook-Token"
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	proj, err := st.GetProject(r.Context(), principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load project")
+		return
+	}
+	writeJSON(w, http.StatusOK, proj)
+}
+
+type updateProjectHTTPRequest struct {
+	Name          *string                     `json:"name"`
+	Description   *string                     `json:"description"`
+	Variables     *map[string]string          `json:"variables"`
+	PopupWatchers *[]protocol.PopupWatcherRule `json:"popupWatchers"`
+	Archived      *bool                       `json:"archived"`
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "project id is required")
+		return
+	}
+
+	cur, err := st.GetProject(r.Context(), principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load project")
+		return
+	}
+
+	var req updateProjectHTTPRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Name != nil {
+		trimmed := strings.TrimSpace(*req.Name)
+		if trimmed == "" {
+			writeError(w, http.StatusBadRequest, "project name must not be empty")
+			return
+		}
+		cur.Name = trimmed
+	}
+	if req.Description != nil {
+		cur.Description = strings.TrimSpace(*req.Description)
+	}
+	if req.Variables != nil {
+		cur.Variables = *req.Variables
+	}
+	if req.PopupWatchers != nil {
+		watchers := *req.PopupWatchers
+		for i := range watchers {
+			if strings.TrimSpace(watchers[i].ID) == "" {
+				pwID, _ := randomHexID("pw_", 6)
+				watchers[i].ID = pwID
+			}
+		}
+		cur.PopupWatchers = watchers
+	}
+	if req.Archived != nil {
+		cur.Archived = *req.Archived
+	}
+	cur.WorkspaceID = principal.WorkspaceID
+	cur.UpdatedAt = time.Now().UnixMilli()
+
+	if err := st.UpdateProject(r.Context(), cur); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, err := st.GetProject(r.Context(), principal.WorkspaceID, id)
+	if err == nil {
+		cur = updated
+	}
+	s.recordAudit(r, principal, "project.update", "project", cur.ID, fmt.Sprintf("name=%s archived=%v", cur.Name, cur.Archived))
+	writeJSON(w, http.StatusOK, cur)
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := st.DeleteProject(r.Context(), principal.WorkspaceID, id); err != nil {
+		switch {
+		case errors.Is(err, store.ErrCannotDeleteDefaultProject):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "project not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to delete project")
+		}
+		return
+	}
+	s.recordAudit(r, principal, "project.delete", "project", id, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "yaml"
+	}
+
+	raw, contentType, err := automation.ExportProjectBundle(r.Context(), st, principal.WorkspaceID, id, format)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "project not found")
+		case errors.Is(err, automation.ErrInvalidProjectBundle):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to export project bundle")
+		}
+		return
+	}
+
+	ext := "yaml"
+	if format == "json" {
+		ext = "json"
+	}
+	safeName := sanitizeDownloadFilename(id)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("%s-bundle.%s", safeName, ext)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+type importProjectEnvelope struct {
+	Content string          `json:"content"`
+	Bundle  json.RawMessage `json:"bundle"`
+	Format  string          `json:"format"`
+	Name    string          `json:"name"`
+	Project json.RawMessage `json:"project"`
+}
+
+func (s *Server) handleImportProject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	if r.Body == nil {
+		writeError(w, http.StatusBadRequest, "request body must not be empty")
+		return
+	}
+
+	limited := http.MaxBytesReader(w, r.Body, automation.MaxProjectBundleBytes)
+	rawBody, err := io.ReadAll(limited)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, automation.ErrProjectBundleTooLarge.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, "failed to read import payload")
+		return
+	}
+
+	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	overrideName := strings.TrimSpace(r.URL.Query().Get("name"))
+	payloadBytes := rawBody
+
+	trimmed := bytes.TrimSpace(rawBody)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var env importProjectEnvelope
+		if json.Unmarshal(trimmed, &env) == nil && len(bytes.TrimSpace(env.Project)) == 0 {
+			if strings.TrimSpace(env.Content) != "" {
+				payloadBytes = []byte(env.Content)
+				if format == "" {
+					format = strings.TrimSpace(env.Format)
+				}
+				if overrideName == "" {
+					overrideName = strings.TrimSpace(env.Name)
+				}
+			} else if len(bytes.TrimSpace(env.Bundle)) > 0 {
+				payloadBytes = env.Bundle
+				if format == "" {
+					format = "json"
+				}
+				if overrideName == "" {
+					overrideName = strings.TrimSpace(env.Name)
+				}
+			}
+		}
+	}
+
+	imported, err := automation.ImportProjectBundle(r.Context(), st, principal.WorkspaceID, payloadBytes, format, overrideName)
+	if err != nil {
+		switch {
+		case errors.Is(err, automation.ErrProjectBundleTooLarge):
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		case errors.Is(err, automation.ErrInvalidProjectBundle):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	s.recordAudit(r, principal, "project.import", "project", imported.Project.ID,
+		fmt.Sprintf("name=%s cases=%d suites=%d", imported.Project.Name, len(imported.Cases), len(imported.Suites)))
+	writeJSON(w, http.StatusCreated, imported)
+}
+
+type cloneTestCaseHTTPRequest struct {
+	Name      string `json:"name"`
+	Folder    string `json:"folder"`
+	ProjectID string `json:"projectId"`
+}
+
+func (s *Server) handleCloneTestCase(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	srcID := strings.TrimSpace(r.PathValue("id"))
+	if srcID == "" {
+		writeError(w, http.StatusBadRequest, "test case id is required")
+		return
+	}
+
+	src, err := st.GetTestCase(r.Context(), principal.WorkspaceID, srcID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test case not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load source test case")
+		return
+	}
+
+	var req cloneTestCaseHTTPRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSONBody(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	newID, err := randomHexID("tc_", 8)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate cloned test case id")
+		return
+	}
+
+	cloned := src
+	cloned.ID = newID
+	cloned.WorkspaceID = principal.WorkspaceID
+	if name := strings.TrimSpace(req.Name); name != "" {
+		cloned.Name = name
+	} else {
+		cloned.Name = src.Name + " (副本)"
+	}
+	if folder := strings.TrimSpace(req.Folder); folder != "" {
+		cloned.Folder = folder
+	}
+	if targetProj := strings.TrimSpace(req.ProjectID); targetProj != "" && targetProj != src.ProjectID {
+		if _, pErr := st.GetProject(r.Context(), principal.WorkspaceID, targetProj); pErr != nil {
+			if errors.Is(pErr, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "target project not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to check target project")
+			return
+		}
+		cloned.ProjectID = targetProj
+	}
+
+	clonedSteps := make([]protocol.TestStep, len(src.Steps))
+	copy(clonedSteps, src.Steps)
+	for i := range clonedSteps {
+		clonedSteps[i].ID = fmt.Sprintf("step_%d", i+1)
+		clonedSteps[i].Order = i + 1
+	}
+	cloned.Steps = clonedSteps
+	now := time.Now().UnixMilli()
+	cloned.CreatedAt = now
+	cloned.UpdatedAt = now
+
+	if err := st.CreateOrUpdateTestCase(r.Context(), cloned); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if saved, gErr := st.GetTestCase(r.Context(), principal.WorkspaceID, cloned.ID); gErr == nil {
+		cloned = saved
+	}
+	writeJSON(w, http.StatusCreated, cloned)
+}
+
+// --- Test Suites & Matrix Suite Runs Handlers ---
+
+func sanitizeSuiteForPrincipal(suite protocol.TestSuite, principal auth.Principal) protocol.TestSuite {
+	if !ee.CheckPermission(principal.Role, ee.PermCaseWrite) {
+		suite.WebhookToken = ""
+	}
+	return suite
+}
+
+func (s *Server) handleListTestSuites(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	suites, err := st.ListTestSuites(r.Context(), principal.WorkspaceID, projectID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list test suites")
+		return
+	}
+	if suites == nil {
+		suites = []protocol.TestSuite{}
+	}
+	for i := range suites {
+		suites[i] = sanitizeSuiteForPrincipal(suites[i], principal)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suites": suites})
+}
+
+func (s *Server) handleCreateTestSuite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+
+	var suite protocol.TestSuite
+	if err := decodeJSONBody(w, r, &suite); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	suite.Name = strings.TrimSpace(suite.Name)
+	if suite.Name == "" {
+		writeError(w, http.StatusBadRequest, "test suite name is required")
+		return
+	}
+	if strings.TrimSpace(suite.ID) == "" {
+		id, err := randomHexID("suite_", 8)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to generate test suite id")
+			return
+		}
+		suite.ID = id
+	}
+	if strings.TrimSpace(suite.ProjectID) == "" {
+		suite.ProjectID = protocol.DefaultProjectID
+	}
+	if strings.TrimSpace(suite.WebhookToken) == "" {
+		tok, err := automation.GenerateWebhookToken()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to generate webhook token")
+			return
+		}
+		suite.WebhookToken = tok
+	}
+	if suite.CaseIDs == nil {
+		suite.CaseIDs = []string{}
+	}
+	now := time.Now().UnixMilli()
+	suite.WorkspaceID = principal.WorkspaceID
+	suite.CreatedAt = now
+	suite.UpdatedAt = now
+
+	if err := st.CreateOrUpdateTestSuite(r.Context(), suite); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if saved, err := st.GetTestSuite(r.Context(), principal.WorkspaceID, suite.ID); err == nil {
+		suite = saved
+	}
+	s.recordAudit(r, principal, "suite.create", "test_suite", suite.ID, "name="+suite.Name)
+	writeJSON(w, http.StatusCreated, suite)
+}
+
+func (s *Server) handleGetTestSuite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	suite, err := st.GetTestSuite(r.Context(), principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load test suite")
+		return
+	}
+	writeJSON(w, http.StatusOK, sanitizeSuiteForPrincipal(suite, principal))
+}
+
+func (s *Server) handleUpdateTestSuite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "test suite id is required")
+		return
+	}
+
+	existing, err := st.GetTestSuite(r.Context(), principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load test suite")
+		return
+	}
+
+	var suite protocol.TestSuite
+	if err := decodeJSONBody(w, r, &suite); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	suite.ID = id
+	suite.WorkspaceID = principal.WorkspaceID
+	suite.Name = strings.TrimSpace(suite.Name)
+	if suite.Name == "" {
+		suite.Name = existing.Name
+	}
+	if strings.TrimSpace(suite.ProjectID) == "" {
+		suite.ProjectID = existing.ProjectID
+	}
+	if suite.CaseIDs == nil {
+		suite.CaseIDs = existing.CaseIDs
+	}
+
+	regen := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("regenerateToken")), "true") ||
+		strings.TrimSpace(r.URL.Query().Get("regenerateToken")) == "1"
+	if regen {
+		tok, tokErr := automation.GenerateWebhookToken()
+		if tokErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to regenerate webhook token")
+			return
+		}
+		suite.WebhookToken = tok
+	} else if strings.TrimSpace(suite.WebhookToken) == "" {
+		if strings.TrimSpace(existing.WebhookToken) != "" {
+			suite.WebhookToken = existing.WebhookToken
+		} else {
+			tok, _ := automation.GenerateWebhookToken()
+			suite.WebhookToken = tok
+		}
+	}
+
+	suite.CreatedAt = existing.CreatedAt
+	suite.UpdatedAt = time.Now().UnixMilli()
+
+	if err := st.CreateOrUpdateTestSuite(r.Context(), suite); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if saved, gErr := st.GetTestSuite(r.Context(), principal.WorkspaceID, id); gErr == nil {
+		suite = saved
+	}
+	s.recordAudit(r, principal, "suite.update", "test_suite", suite.ID, fmt.Sprintf("name=%s regenToken=%v", suite.Name, regen))
+	writeJSON(w, http.StatusOK, suite)
+}
+
+func (s *Server) handleDeleteTestSuite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := st.DeleteTestSuite(r.Context(), principal.WorkspaceID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete test suite")
+		return
+	}
+	s.recordAudit(r, principal, "suite.delete", "test_suite", id, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+type runTestSuiteHTTPRequest struct {
+	DeviceSerials []string `json:"deviceSerials"`
+	Serials       []string `json:"serials"`
+	Serial        string   `json:"serial,omitempty"`
+}
+
+func (s *Server) handleRunTestSuite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	if s.runner == nil {
+		writeError(w, http.StatusServiceUnavailable, "automation runner is not configured")
+		return
+	}
+
+	suiteID := strings.TrimSpace(r.PathValue("id"))
+	if suiteID == "" {
+		writeError(w, http.StatusBadRequest, "test suite id is required")
+		return
+	}
+
+	var req runTestSuiteHTTPRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	serials := req.DeviceSerials
+	if len(serials) == 0 {
+		serials = req.Serials
+	}
+	if len(serials) == 0 && strings.TrimSpace(req.Serial) != "" {
+		serials = []string{req.Serial}
+	}
+	if len(serials) == 0 {
+		writeError(w, http.StatusBadRequest, "deviceSerials array must contain at least one device serial")
+		return
+	}
+
+	ctx := auth.ContextWithPrincipal(r.Context(), principal)
+	sr, err := s.runner.StartSuiteRunInWorkspace(ctx, principal.WorkspaceID, suiteID, serials, "manual")
+	if err != nil {
+		s.writeAutomationRunError(w, err)
+		return
+	}
+
+	s.recordAudit(r, principal, "suite.run", "test_suite_run", sr.ID, fmt.Sprintf("suiteId=%s devices=%d", suiteID, len(sr.DeviceSerials)))
+	writeJSON(w, http.StatusCreated, sr)
+}
+
+func (s *Server) handleListTestSuiteRuns(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	suiteID := strings.TrimSpace(r.URL.Query().Get("suiteId"))
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+
+	runs, err := st.ListTestSuiteRuns(r.Context(), principal.WorkspaceID, projectID, suiteID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list test suite runs")
+		return
+	}
+	if runs == nil {
+		runs = []protocol.TestSuiteRun{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suiteRuns": runs})
+}
+
+func (s *Server) handleGetTestSuiteRun(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	sr, err := st.GetTestSuiteRun(r.Context(), principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite run not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to query test suite run")
+		return
+	}
+	writeJSON(w, http.StatusOK, sr)
+}
+
+func (s *Server) handleGetSuiteRunReportHTML(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	htmlBytes, err := automation.RenderSuiteRunHTML(r.Context(), st, principal.WorkspaceID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "test suite run not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to render HTML report")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(htmlBytes)
+}
+
+// --- Public CI Webhook Trigger (POST /api/v1/webhooks/suites/{id}/trigger) ---
+
+type webhookTriggerSuiteRequest struct {
+	DeviceSerials []string `json:"deviceSerials"`
+	Serials       []string `json:"serials"`
+	Platform      string   `json:"platform,omitempty"`
+	MaxDevices    int      `json:"maxDevices,omitempty"`
+}
+
+func verifyWebhookTokenConstantTime(expected, provided string) bool {
+	exp := strings.TrimSpace(expected)
+	prov := strings.TrimSpace(provided)
+	expHash := sha256.Sum256([]byte(exp))
+	provHash := sha256.Sum256([]byte(prov))
+	hashMatch := subtle.ConstantTimeCompare(expHash[:], provHash[:]) == 1
+	lenMatch := len(exp) > 0 && subtle.ConstantTimeEq(int32(len(exp)), int32(len(prov))) == 1
+	if !lenMatch {
+		return false
+	}
+	return hashMatch && subtle.ConstantTimeCompare([]byte(exp), []byte(prov)) == 1
+}
+
+func (s *Server) handleWebhookTriggerSuite(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	if s.runner == nil {
+		writeError(w, http.StatusServiceUnavailable, "automation runner is not configured")
+		return
+	}
+
+	suiteID := strings.TrimSpace(r.PathValue("id"))
+	providedToken := strings.TrimSpace(r.Header.Get(webhookTokenHeaderName))
+	if providedToken == "" && r.URL != nil {
+		providedToken = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+
+	suite, err := st.GetTestSuiteByIDGlobal(r.Context(), suiteID)
+	if err != nil {
+		_ = verifyWebhookTokenConstantTime("dummy_00000000000000000000000000000000", providedToken)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "invalid webhook token or suite")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to query test suite")
+		return
+	}
+
+	if !verifyWebhookTokenConstantTime(suite.WebhookToken, providedToken) {
+		writeError(w, http.StatusUnauthorized, "invalid webhook token")
+		return
+	}
+
+	var req webhookTriggerSuiteRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSONBody(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	workspaceID := strings.TrimSpace(suite.WorkspaceID)
+	if workspaceID == "" {
+		workspaceID = protocol.DefaultWorkspaceID
+	}
+
+	serials := req.DeviceSerials
+	if len(serials) == 0 {
+		serials = req.Serials
+	}
+
+	// Query workspace concurrency limit when EE manager is configured so auto-selection respects available slots.
+	maxConc := 0
+	if s.ee != nil {
+		if usage, bErr := s.ee.GetBillingUsage(r.Context(), workspaceID); bErr == nil && usage.MaxConcurrentRuns > 0 {
+			maxConc = usage.MaxConcurrentRuns
+		}
+	}
+
+	if len(serials) == 0 {
+		wantPlatform := strings.ToLower(strings.TrimSpace(req.Platform))
+		allDevs := s.hub.ListDevices(workspaceID)
+		for _, d := range allDevs {
+			if d.State != protocol.DeviceStateIdle || d.Lease != nil {
+				continue
+			}
+			if wantPlatform != "" && !strings.EqualFold(d.EffectivePlatform(), wantPlatform) {
+				continue
+			}
+			serials = append(serials, d.Serial)
+		}
+		if len(serials) == 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "no online IDLE devices available in workspace",
+				"code":  "NO_IDLE_DEVICES",
+			})
+			return
+		}
+		if req.MaxDevices > 0 && len(serials) > req.MaxDevices {
+			serials = serials[:req.MaxDevices]
+		}
+		if maxConc > 0 {
+			avail := maxConc - s.runner.ActiveDeviceRuns(workspaceID)
+			if avail <= 0 {
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error": automation.ErrConcurrencyLimitExceeded.Error(),
+					"code":  "CONCURRENCY_LIMIT_EXCEEDED",
+				})
+				return
+			}
+			if len(serials) > avail {
+				serials = serials[:avail]
+			}
+		}
+	} else {
+		// Never allow unauthenticated/CI webhook runs to disturb an active human remote-control session.
+		for _, rawSer := range serials {
+			ser := strings.TrimSpace(rawSer)
+			if ser == "" {
+				continue
+			}
+			if dev, exists := s.hub.GetDevice(workspaceID, ser); exists && dev.State == protocol.DeviceStateBusy {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error": fmt.Sprintf("device %q is currently busy in an interactive session", ser),
+					"code":  "DEVICE_BUSY",
+				})
+				return
+			}
+		}
+	}
+
+	webhookPrincipal := auth.Principal{
+		UserID:      "system:ci-webhook",
+		Username:    "ci-webhook",
+		Role:        string(protocol.RoleWorkspaceAdmin),
+		WorkspaceID: workspaceID,
+	}
+	ctx := auth.ContextWithPrincipal(r.Context(), webhookPrincipal)
+	sr, err := s.runner.StartSuiteRunInWorkspace(ctx, workspaceID, suite.ID, serials, "webhook")
+	if err != nil {
+		s.writeAutomationRunError(w, err)
+		return
+	}
+
+	s.recordAudit(r, webhookPrincipal, "suite.webhook.trigger", "test_suite_run", sr.ID,
+		fmt.Sprintf("suiteId=%s devices=%d", suite.ID, len(sr.DeviceSerials)))
+	writeJSON(w, http.StatusAccepted, sr)
+}
+
+func sanitizeDownloadFilename(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < 48; i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "project"
+	}
+	return b.String()
 }

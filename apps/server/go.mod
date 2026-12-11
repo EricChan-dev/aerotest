@@ -9,6 +9,7 @@ require (
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/webrtc/v4 v4.2.29
 	golang.org/x/crypto v0.48.0
+	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.34.5
 )
 

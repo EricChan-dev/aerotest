@@ -105,7 +105,11 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 	case cleanPath == "/api/v1/ee/approvals" && method == http.MethodPost:
 		return ee.PermApprovalRequest
 
-	case method == http.MethodDelete && (strings.HasPrefix(cleanPath, "/api/v1/test-cases/") || strings.HasPrefix(cleanPath, "/api/v1/elements/")):
+	case method == http.MethodDelete && (strings.HasPrefix(cleanPath, "/api/v1/test-cases/") ||
+		strings.HasPrefix(cleanPath, "/api/v1/elements/") ||
+		strings.HasPrefix(cleanPath, "/api/v1/projects/") ||
+		strings.HasPrefix(cleanPath, "/api/v1/automation/projects/") ||
+		strings.HasPrefix(cleanPath, "/api/v1/automation/suites/")):
 		return ee.PermCaseDelete
 
 	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.Contains(cleanPath, "/apps"):
@@ -124,6 +128,7 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 		strings.HasPrefix(cleanPath, "/api/v1/elements"),
 		strings.HasPrefix(cleanPath, "/api/v1/test-cases"),
 		strings.HasPrefix(cleanPath, "/api/v1/test-runs"),
+		strings.HasPrefix(cleanPath, "/api/v1/automation/"),
 		strings.HasPrefix(cleanPath, "/api/v1/sync-groups"),
 		strings.HasPrefix(cleanPath, "/api/v1/ai/"):
 		return ee.PermCaseWrite

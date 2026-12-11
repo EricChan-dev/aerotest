@@ -197,6 +197,9 @@ func NewServer(cfg Config) (*Server, error) {
 	if s.runner != nil && !s.runner.HasHealer() {
 		s.runner.SetHealer(s.ai)
 	}
+	if s.runner != nil && s.ee != nil {
+		s.runner.SetEnforceWorkspaceQuota(true)
+	}
 
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()

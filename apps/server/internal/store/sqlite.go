@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("store: record not found")
-	ErrDuplicateUser = errors.New("store: username already exists")
+	ErrNotFound                   = errors.New("store: record not found")
+	ErrDuplicateUser              = errors.New("store: username already exists")
+	ErrCannotDeleteDefaultProject = errors.New("store: default project cannot be deleted")
 )
 
 // User represents a persisted AeroTest local account.
@@ -49,6 +50,9 @@ type Store interface {
 	ListDevices(ctx context.Context, workspaceID string) ([]protocol.DeviceSnapshot, error)
 
 	CreateProject(ctx context.Context, proj protocol.Project) error
+	GetProject(ctx context.Context, workspaceID, id string) (protocol.Project, error)
+	UpdateProject(ctx context.Context, proj protocol.Project) error
+	DeleteProject(ctx context.Context, workspaceID, id string) error
 	ListProjects(ctx context.Context, workspaceID string) ([]protocol.Project, error)
 
 	UpsertElement(ctx context.Context, el protocol.SavedElement) error
@@ -65,6 +69,17 @@ type Store interface {
 	UpdateTestRun(ctx context.Context, run protocol.TestRun) error
 	GetTestRun(ctx context.Context, workspaceID, id string) (protocol.TestRun, error)
 	ListTestRuns(ctx context.Context, workspaceID, caseID string, limit int) ([]protocol.TestRun, error)
+
+	CreateOrUpdateTestSuite(ctx context.Context, suite protocol.TestSuite) error
+	GetTestSuite(ctx context.Context, workspaceID, id string) (protocol.TestSuite, error)
+	GetTestSuiteByIDGlobal(ctx context.Context, id string) (protocol.TestSuite, error)
+	ListTestSuites(ctx context.Context, workspaceID, projectID string) ([]protocol.TestSuite, error)
+	DeleteTestSuite(ctx context.Context, workspaceID, id string) error
+
+	CreateTestSuiteRun(ctx context.Context, sr protocol.TestSuiteRun) error
+	UpdateTestSuiteRun(ctx context.Context, sr protocol.TestSuiteRun) error
+	GetTestSuiteRun(ctx context.Context, workspaceID, id string) (protocol.TestSuiteRun, error)
+	ListTestSuiteRuns(ctx context.Context, workspaceID, projectID, suiteID string, limit int) ([]protocol.TestSuiteRun, error)
 
 	CreateWorkspace(ctx context.Context, ws WorkspaceRecord) error
 	GetWorkspace(ctx context.Context, id string) (WorkspaceRecord, error)
@@ -133,9 +148,13 @@ CREATE TABLE IF NOT EXISTS devices (
 	workspace_id TEXT NOT NULL DEFAULT 'default',
 	agent_id TEXT NOT NULL,
 	alias TEXT NOT NULL DEFAULT '',
+	platform TEXT NOT NULL DEFAULT '',
+	connection_type TEXT NOT NULL DEFAULT '',
+	wda_url TEXT NOT NULL DEFAULT '',
 	brand TEXT NOT NULL,
 	model TEXT NOT NULL,
 	android_version TEXT NOT NULL,
+	os_version TEXT NOT NULL DEFAULT '',
 	sdk_int INTEGER NOT NULL,
 	abi TEXT NOT NULL,
 	width INTEGER NOT NULL,
@@ -417,16 +436,20 @@ func (s *SQLiteStore) UpsertDevice(ctx context.Context, dev protocol.DeviceSnaps
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO devices (
-			serial, workspace_id, agent_id, alias, brand, model,
-			android_version, sdk_int, abi, width, height, last_battery, last_online_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			serial, workspace_id, agent_id, alias, platform, connection_type, wda_url,
+			brand, model, android_version, os_version, sdk_int, abi, width, height, last_battery, last_online_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(serial) DO UPDATE SET
 			workspace_id = excluded.workspace_id,
 			agent_id = excluded.agent_id,
 			alias = CASE WHEN excluded.alias <> '' THEN excluded.alias ELSE devices.alias END,
+			platform = excluded.platform,
+			connection_type = excluded.connection_type,
+			wda_url = excluded.wda_url,
 			brand = excluded.brand,
 			model = excluded.model,
 			android_version = excluded.android_version,
+			os_version = excluded.os_version,
 			sdk_int = excluded.sdk_int,
 			abi = excluded.abi,
 			width = excluded.width,
@@ -434,8 +457,10 @@ func (s *SQLiteStore) UpsertDevice(ctx context.Context, dev protocol.DeviceSnaps
 			last_battery = excluded.last_battery,
 			last_online_at = excluded.last_online_at
 	`,
-		dev.Serial, dev.WorkspaceID, dev.AgentID, dev.Alias, dev.Brand, dev.Model,
-		dev.AndroidVersion, dev.SDKInt, dev.ABI, dev.Width, dev.Height, dev.Battery, dev.LastOnlineAt,
+		dev.Serial, dev.WorkspaceID, dev.AgentID, dev.Alias,
+		strings.TrimSpace(dev.Platform), strings.TrimSpace(dev.ConnectionType), strings.TrimSpace(dev.WDAURL),
+		dev.Brand, dev.Model, dev.AndroidVersion, strings.TrimSpace(dev.OSVersion),
+		dev.SDKInt, dev.ABI, dev.Width, dev.Height, dev.Battery, dev.LastOnlineAt,
 	)
 	if err != nil {
 		return fmt.Errorf("store: upsert device %q: %w", dev.Serial, err)
@@ -480,15 +505,15 @@ func (s *SQLiteStore) ListDevices(ctx context.Context, workspaceID string) ([]pr
 	)
 	if workspaceID == "" {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT serial, workspace_id, agent_id, alias, brand, model,
-			       android_version, sdk_int, abi, width, height, last_battery, last_online_at
+			SELECT serial, workspace_id, agent_id, alias, platform, connection_type, wda_url,
+			       brand, model, android_version, os_version, sdk_int, abi, width, height, last_battery, last_online_at
 			FROM devices
 			ORDER BY serial ASC
 		`)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT serial, workspace_id, agent_id, alias, brand, model,
-			       android_version, sdk_int, abi, width, height, last_battery, last_online_at
+			SELECT serial, workspace_id, agent_id, alias, platform, connection_type, wda_url,
+			       brand, model, android_version, os_version, sdk_int, abi, width, height, last_battery, last_online_at
 			FROM devices
 			WHERE workspace_id = ?
 			ORDER BY serial ASC
@@ -503,8 +528,8 @@ func (s *SQLiteStore) ListDevices(ctx context.Context, workspaceID string) ([]pr
 	for rows.Next() {
 		var d protocol.DeviceSnapshot
 		if err := rows.Scan(
-			&d.Serial, &d.WorkspaceID, &d.AgentID, &d.Alias, &d.Brand, &d.Model,
-			&d.AndroidVersion, &d.SDKInt, &d.ABI, &d.Width, &d.Height, &d.Battery, &d.LastOnlineAt,
+			&d.Serial, &d.WorkspaceID, &d.AgentID, &d.Alias, &d.Platform, &d.ConnectionType, &d.WDAURL,
+			&d.Brand, &d.Model, &d.AndroidVersion, &d.OSVersion, &d.SDKInt, &d.ABI, &d.Width, &d.Height, &d.Battery, &d.LastOnlineAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan device row: %w", err)
 		}

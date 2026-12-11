@@ -914,3 +914,430 @@ func TestPhase2_LiveQin2Pro_WakeupAndAssertFrameLayoutPlayback(t *testing.T) {
 		t.Fatalf("expected non-zero ResolvedBounds for android.widget.FrameLayout on Qin 2 Pro, got %+v", finalRun.Steps[1])
 	}
 }
+
+func TestV020_HTTP_TestSuites_YAMLBundle_Clone_CIWebhook_ConcurrencyQuota_And_HTMLReport(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	tmpHome := t.TempDir()
+	st, err := store.OpenSQLite(filepath.Join(tmpHome, "v020-http.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const agentToken = "agt_v020_suite_webhook_token_11223344"
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store:      st,
+		Mode:       auth.ModeServer,
+		AgentToken: agentToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPrincipal, err := authProv.SetupAdmin(ctx, "ci_admin", "AdminPass#2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminJWT, err := authProv.IssueToken(adminPrincipal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a read-only viewer in default workspace to verify RBAC enforcement & WebhookToken redaction
+	viewerUser := store.User{
+		ID:           "usr_viewer_1",
+		WorkspaceID:  protocol.DefaultWorkspaceID,
+		Username:     "readonly_viewer",
+		PasswordHash: "unused",
+		Role:         string(protocol.RoleViewer),
+	}
+	if err := st.CreateUser(ctx, viewerUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertWorkspaceMember(ctx, protocol.WorkspaceMember{
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		UserID:      viewerUser.ID,
+		Username:    viewerUser.Username,
+		Role:        protocol.RoleViewer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	viewerJWT, err := authProv.IssueToken(auth.Principal{
+		UserID:      viewerUser.ID,
+		Username:    viewerUser.Username,
+		Role:        string(protocol.RoleViewer),
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMgr := relay.NewManager(relay.ManagerConfig{})
+	defer rMgr.Close()
+
+	srv, err := httpapi.NewServer(httpapi.Config{
+		Version: "0.2.0",
+		Auth:    authProv,
+		Hub:     h,
+		Relay:   rMgr,
+		Store:   st,
+		HomeDir: tmpHome,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Boot embedded Agent with 2 online IDLE devices
+	fakeADB := newPhase2FakeADB(buildTinyJPEG(t, 24, 24))
+	fakeADB.devices["CI_DEV_A"] = protocol.DeviceSnapshot{
+		Serial:   "CI_DEV_A",
+		Platform: protocol.PlatformAndroid,
+		Brand:    "Google",
+		Model:    "Pixel 9 <script>xss()</script>",
+		Width:    1080,
+		Height:   2400,
+		Battery:  95,
+	}
+	fakeADB.devices["CI_DEV_B"] = protocol.DeviceSnapshot{
+		Serial:   "CI_DEV_B",
+		Platform: protocol.PlatformAndroid,
+		Brand:    "Xiaomi",
+		Model:    "14 Pro",
+		Width:    1080,
+		Height:   2400,
+		Battery:  90,
+	}
+	for _, ser := range []string{"CI_DEV_A", "CI_DEV_B"} {
+		fakeADB.trees[ser] = protocol.UIHierarchyResult{
+			Serial: ser,
+			Width:  1080,
+			Height: 2400,
+			Root: protocol.UINode{
+				ClassName: "android.widget.FrameLayout",
+				Enabled:   true,
+				Bounds:    protocol.UIBounds{Left: 0, Top: 0, Right: 1080, Bottom: 2400},
+				Children: []protocol.UINode{
+					{
+						ClassName:  "android.widget.TextView",
+						ResourceID: "com.ci.app:id/tv_version",
+						Text:       "Build: v0.2.0-rc1",
+						Clickable:  true,
+						Enabled:    true,
+						Bounds:     protocol.UIBounds{Left: 100, Top: 300, Right: 600, Bottom: 400},
+					},
+				},
+			},
+		}
+	}
+
+	localBridge := relay.NewLocalMemoryBridge(h, rMgr)
+	defer localBridge.Close()
+
+	rt, err := agentcore.NewRuntime(agentcore.Config{
+		Embedded: true,
+		HomeDir:  tmpHome,
+		Bridge:   localBridge,
+		ADB:      fakeADB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	rtCtx, rtCancel := context.WithCancel(ctx)
+	defer rtCancel()
+	go func() { _ = rt.Run(rtCtx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(h.ListDevices(protocol.DefaultWorkspaceID)) == 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	doReq := func(jwt, method, path string, body any, extraHeaders map[string]string) (int, []byte, http.Header) {
+		t.Helper()
+		var rdr io.Reader
+		switch v := body.(type) {
+		case nil:
+		case []byte:
+			rdr = bytes.NewReader(v)
+		case string:
+			rdr = strings.NewReader(v)
+		default:
+			b, mErr := json.Marshal(v)
+			if mErr != nil {
+				t.Fatal(mErr)
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, nErr := http.NewRequestWithContext(ctx, method, ts.URL+path, rdr)
+		if nErr != nil {
+			t.Fatal(nErr)
+		}
+		if jwt != "" {
+			req.Header.Set("Authorization", "Bearer "+jwt)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for hk, hv := range extraHeaders {
+			req.Header.Set(hk, hv)
+		}
+		resp, dErr := ts.Client().Do(req)
+		if dErr != nil {
+			t.Fatalf("%s %s error: %v", method, path, dErr)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw, resp.Header
+	}
+
+	// 1. Create & update Project with Variables & PopupWatchers; verify default project cannot be deleted
+	status, raw, _ := doReq(adminJWT, http.MethodDelete, "/api/v1/automation/projects/"+protocol.DefaultProjectID, nil, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("DELETE proj_default status=%d, want 400; body=%s", status, string(raw))
+	}
+
+	var proj protocol.Project
+	status, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/projects", map[string]any{
+		"name": "CI 自动化工程",
+	}, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("POST /api/v1/projects status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &proj)
+
+	status, raw, _ = doReq(adminJWT, http.MethodPut, "/api/v1/automation/projects/"+proj.ID, map[string]any{
+		"name":        "CI 自动化工程 v2",
+		"description": "含项目级变量",
+		"variables":   map[string]string{"APP_PKG": "com.ci.app"},
+		"popupWatchers": []map[string]any{
+			{"name": "允许权限", "matchText": "允许", "enabled": true},
+		},
+	}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("PUT /api/v1/automation/projects/%s status=%d body=%s", proj.ID, status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &proj)
+	if proj.Variables["APP_PKG"] != "com.ci.app" || len(proj.PopupWatchers) != 1 {
+		t.Fatalf("unexpected updated project: %+v", proj)
+	}
+
+	// Viewer RBAC check: viewer cannot mutate projects or create suites (403)
+	vStatus, _, _ := doReq(viewerJWT, http.MethodPut, "/api/v1/automation/projects/"+proj.ID, map[string]any{"name": "hack"}, nil)
+	if vStatus != http.StatusForbidden {
+		t.Fatalf("expected viewer PUT project 403, got %d", vStatus)
+	}
+
+	// 2. Create TestCases, Clone TestCase, and Create TestSuite (auto-generating 32-char hex WebhookToken)
+	var setupTC, bizTC, clonedTC, tdTC protocol.TestCase
+	_, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/test-cases", map[string]any{
+		"projectId": proj.ID,
+		"name":      "前置启动",
+		"folder":    "公共前置",
+		"priority":  "P0",
+		"tags":      []string{"ci", "setup"},
+		"steps": []map[string]any{
+			{"order": 1, "name": "Launch App", "type": "launchApp", "packageName": "${APP_PKG}"},
+		},
+	}, nil)
+	_ = json.Unmarshal(raw, &setupTC)
+
+	_, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/test-cases", map[string]any{
+		"projectId": proj.ID,
+		"name":      "提取版本号并断言",
+		"folder":    "冒烟回归",
+		"priority":  "P0",
+		"steps": []map[string]any{
+			{
+				"order":          1,
+				"name":           "提取版本",
+				"type":           "extractText",
+				"strategy":       "id",
+				"selector":       "${APP_PKG}:id/tv_version",
+				"extractPattern": `Build:\s*(v[0-9a-z.-]+)`,
+				"saveAs":         "BUILD_VER",
+			},
+			{
+				"order":    2,
+				"name":     "校验提取版本",
+				"type":     "assertTextContains",
+				"strategy": "id",
+				"selector": "${APP_PKG}:id/tv_version",
+				"text":     "${BUILD_VER}",
+			},
+		},
+	}, nil)
+	_ = json.Unmarshal(raw, &bizTC)
+
+	status, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/automation/cases/"+bizTC.ID+"/clone", map[string]any{
+		"name": "提取版本号并断言 (克隆)",
+	}, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("POST clone status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &clonedTC)
+	if clonedTC.ID == bizTC.ID || clonedTC.Name != "提取版本号并断言 (克隆)" || len(clonedTC.Steps) != 2 {
+		t.Fatalf("unexpected cloned test case: %+v", clonedTC)
+	}
+
+	_, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/test-cases", map[string]any{
+		"projectId": proj.ID,
+		"name":      "后置停应用",
+		"steps": []map[string]any{
+			{"order": 1, "name": "Stop App", "type": "stopApp", "packageName": "${APP_PKG}"},
+		},
+	}, nil)
+	_ = json.Unmarshal(raw, &tdTC)
+
+	var suite protocol.TestSuite
+	status, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/automation/suites", map[string]any{
+		"projectId":      proj.ID,
+		"name":           "双机发版冒烟套件 <script>alert('xss')</script>",
+		"setupCaseId":    setupTC.ID,
+		"caseIds":        []string{bizTC.ID, clonedTC.ID},
+		"teardownCaseId": tdTC.ID,
+	}, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("POST /api/v1/automation/suites status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &suite)
+	if len(suite.WebhookToken) != 32 {
+		t.Fatalf("expected auto-generated 32-char hex WebhookToken, got %q", suite.WebhookToken)
+	}
+
+	// Viewer GET suite must NOT leak WebhookToken!
+	var viewerSuite protocol.TestSuite
+	status, raw, _ = doReq(viewerJWT, http.MethodGet, "/api/v1/automation/suites/"+suite.ID, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("viewer GET suite status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &viewerSuite)
+	if viewerSuite.WebhookToken != "" {
+		t.Fatalf("security regression: read-only viewer saw WebhookToken %q!", viewerSuite.WebhookToken)
+	}
+
+	// PUT suite without regenerateToken preserves existing token; with ?regenerateToken=true rotates token!
+	oldTok := suite.WebhookToken
+	status, raw, _ = doReq(adminJWT, http.MethodPut, "/api/v1/automation/suites/"+suite.ID, map[string]any{
+		"name":           suite.Name,
+		"projectId":      proj.ID,
+		"setupCaseId":    setupTC.ID,
+		"caseIds":        []string{bizTC.ID},
+		"teardownCaseId": tdTC.ID,
+	}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("PUT suite status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &suite)
+	if suite.WebhookToken != oldTok {
+		t.Fatalf("expected WebhookToken preserved, got %q vs %q", suite.WebhookToken, oldTok)
+	}
+
+	status, raw, _ = doReq(adminJWT, http.MethodPut, "/api/v1/automation/suites/"+suite.ID+"?regenerateToken=true", suite, nil)
+	if status != http.StatusOK {
+		t.Fatalf("PUT suite regenerateToken status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &suite)
+	if len(suite.WebhookToken) != 32 || suite.WebhookToken == oldTok {
+		t.Fatalf("expected rotated 32-char WebhookToken, got %q (old=%q)", suite.WebhookToken, oldTok)
+	}
+
+	// 3. Export YAML via HTTP -> Import YAML via HTTP -> verify 201 Created and remapped IDs
+	status, yamlRaw, hdr := doReq(adminJWT, http.MethodGet, "/api/v1/automation/projects/"+proj.ID+"/export?format=yaml", nil, nil)
+	if status != http.StatusOK || !strings.Contains(hdr.Get("Content-Type"), "yaml") {
+		t.Fatalf("GET export yaml status=%d content-type=%q body=%s", status, hdr.Get("Content-Type"), string(yamlRaw))
+	}
+	var importedBundle protocol.ProjectBundle
+	status, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/automation/projects/import?name=ImportedFromHTTP", yamlRaw, map[string]string{
+		"Content-Type": "application/yaml",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("POST import yaml status=%d body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &importedBundle)
+	if importedBundle.Project.ID == proj.ID || importedBundle.Project.Name != "ImportedFromHTTP" || len(importedBundle.Suites) != 1 {
+		t.Fatalf("unexpected imported bundle over HTTP: %+v", importedBundle)
+	}
+
+	// 4. CI Webhook Trigger (unauthenticated without JWT!):
+	// 4a) Bad token -> 401 Unauthorized
+	status, _, _ = doReq("", http.MethodPost, "/api/v1/webhooks/suites/"+suite.ID+"/trigger?token=wrong_token", nil, nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on bad webhook token, got %d", status)
+	}
+	// 4b) Old rotated token -> 401 Unauthorized
+	status, _, _ = doReq("", http.MethodPost, "/api/v1/webhooks/suites/"+suite.ID+"/trigger", nil, map[string]string{
+		"X-AeroTest-Webhook-Token": oldTok,
+	})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on rotated old webhook token, got %d", status)
+	}
+
+	// 4c) Valid token with empty body -> auto-selects both online IDLE devices (CI_DEV_A, CI_DEV_B) and returns 202 Accepted!
+	var triggeredSR protocol.TestSuiteRun
+	status, raw, _ = doReq("", http.MethodPost, "/api/v1/webhooks/suites/"+suite.ID+"/trigger?token="+suite.WebhookToken, nil, nil)
+	if status != http.StatusAccepted && status != http.StatusOK {
+		t.Fatalf("POST webhook trigger status=%d, want 202; body=%s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &triggeredSR)
+	if triggeredSR.TriggerSource != "webhook" || len(triggeredSR.DeviceSerials) != 2 {
+		t.Fatalf("expected webhook trigger on 2 auto-selected IDLE devices, got %+v", triggeredSR)
+	}
+
+	// Poll GET /api/v1/automation/suite-runs/{id} until completed
+	pollDeadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(pollDeadline) {
+		status, raw, _ = doReq(adminJWT, http.MethodGet, "/api/v1/automation/suite-runs/"+triggeredSR.ID, nil, nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET suite-run status=%d body=%s", status, string(raw))
+		}
+		_ = json.Unmarshal(raw, &triggeredSR)
+		if triggeredSR.Status != protocol.TestRunStatusRunning {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// 2 devices × (Setup + 1 Business Case + Teardown) = 6 passed sub-runs!
+	if triggeredSR.Status != protocol.TestRunStatusPassed || triggeredSR.TotalRuns != 6 || triggeredSR.PassedRuns != 6 {
+		t.Fatalf("expected PASSED suite run with 6/6 sub-runs, got %+v", triggeredSR)
+	}
+
+	// 5. GET /api/v1/automation/suite-runs/{id}/report.html -> Content-Type text/html, XSS escaped, extracted var shown!
+	status, htmlRaw, htmlHdr := doReq(adminJWT, http.MethodGet, "/api/v1/automation/suite-runs/"+triggeredSR.ID+"/report.html", nil, nil)
+	if status != http.StatusOK || !strings.HasPrefix(htmlHdr.Get("Content-Type"), "text/html") {
+		t.Fatalf("GET report.html status=%d content-type=%q", status, htmlHdr.Get("Content-Type"))
+	}
+	htmlBody := string(htmlRaw)
+	if strings.Contains(htmlBody, "<script>alert('xss')</script>") || strings.Contains(htmlBody, "<script>xss()</script>") {
+		t.Fatalf("XSS vulnerability in report.html!\n%s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, "BUILD_VER = v0.2.0-rc1") {
+		t.Fatalf("expected extracted variable 'BUILD_VER = v0.2.0-rc1' in HTML report!")
+	}
+
+	// 6. Verify EE workspace maxConcurrentRuns quota enforcement (set maxConcurrentRuns=1 and request 2 devices -> 429!)
+	status, raw, _ = doReq(adminJWT, http.MethodPut, "/api/v1/ee/billing/plan", map[string]any{
+		"maxConcurrentRuns": 1,
+	}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("PUT billing plan maxConcurrentRuns=1 status=%d body=%s", status, string(raw))
+	}
+	status, raw, _ = doReq(adminJWT, http.MethodPost, "/api/v1/automation/suites/"+suite.ID+"/run", map[string]any{
+		"deviceSerials": []string{"CI_DEV_A", "CI_DEV_B"},
+	}, nil)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 CONCURRENCY_LIMIT_EXCEEDED when requesting 2 devices with maxConcurrentRuns=1, got %d (%s)", status, string(raw))
+	}
+}
