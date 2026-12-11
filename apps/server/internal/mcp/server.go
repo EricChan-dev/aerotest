@@ -15,6 +15,7 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/plugins"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -89,6 +90,7 @@ type Config struct {
 	Relay            *relay.Manager
 	Store            store.Store
 	EE               *ee.Manager
+	Plugins          *plugins.Registry
 	RegisterTransfer func(filePath, fileName string, ttl time.Duration) (string, error)
 	DeleteTransfer   func(transferID string)
 	OnSessionRelease func(sess hub.SessionRecord, ctrlSender hub.ControlSender, reason string)
@@ -121,6 +123,9 @@ type Server struct {
 	onPreviewCapture func(workspaceID, serial string, rawImageBytes []byte)
 	recordAudit      func(r *http.Request, principal auth.Principal, action, targetType, targetID, detail string)
 
+	pluginsMu sync.RWMutex
+	plugins   *plugins.Registry
+
 	traceMu sync.Mutex
 	traces  map[traceKey]*deviceTraceRecord
 }
@@ -141,6 +146,7 @@ func NewServer(cfg Config) *Server {
 		relay:            cfg.Relay,
 		store:            st,
 		ee:               cfg.EE,
+		plugins:          cfg.Plugins,
 		registerTransfer: cfg.RegisterTransfer,
 		deleteTransfer:   cfg.DeleteTransfer,
 		onSessionRelease: cfg.OnSessionRelease,
@@ -148,6 +154,20 @@ func NewServer(cfg Config) *Server {
 		recordAudit:      cfg.RecordAudit,
 		traces:           make(map[traceKey]*deviceTraceRecord),
 	}
+}
+
+// SetPlugins attaches or replaces the zero-compile Plugin Registry dynamically exposed on outbound MCP.
+func (s *Server) SetPlugins(reg *plugins.Registry) {
+	s.pluginsMu.Lock()
+	s.plugins = reg
+	s.pluginsMu.Unlock()
+}
+
+func (s *Server) getPlugins() *plugins.Registry {
+	s.pluginsMu.RLock()
+	reg := s.plugins
+	s.pluginsMu.RUnlock()
+	return reg
 }
 
 func normalizeTraceKey(workspaceID, serial string) traceKey {
@@ -439,11 +459,27 @@ func (s *Server) dispatchSingleJSONRPC(
 		}, false, http.StatusOK
 
 	case "tools/list":
+		profile, rpcErr, httpCode := s.resolveEffectiveOutboundProfile(ctx, httpReq, principal)
+		if rpcErr != nil {
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Error:   rpcErr,
+			}, false, httpCode
+		}
+		tools, err := s.listToolsForProfile(ctx, principal.WorkspaceID, profile)
+		if err != nil {
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Error:   &RPCError{Code: rpcErrInternal, Message: err.Error()},
+			}, false, http.StatusOK
+		}
 		return RPCResponse{
 			JSONRPC: "2.0",
 			ID:      respID,
 			Result: map[string]any{
-				"tools": allToolDefinitions(),
+				"tools": tools,
 			},
 		}, false, http.StatusOK
 
@@ -467,12 +503,56 @@ func (s *Server) dispatchSingleJSONRPC(
 			}, false, http.StatusOK
 		}
 		toolName := strings.TrimSpace(callParams.Name)
-		if toolName == "" || !isKnownMCPTool(toolName) {
+		if toolName == "" {
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Error:   &RPCError{Code: rpcErrInvalidParams, Message: "tools/call requires non-empty tool name"},
+			}, false, http.StatusOK
+		}
+
+		profile, profileErr, profileStatus := s.resolveEffectiveOutboundProfile(ctx, httpReq, principal)
+		if profileErr != nil {
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Error:   profileErr,
+			}, false, profileStatus
+		}
+
+		if strings.HasPrefix(toolName, plugins.PluginToolPrefix) {
+			pluginRes, rpcErr, httpCode := s.authorizeAndDispatchPluginTool(ctx, httpReq, principal, profile, toolName, callParams.Arguments)
+			if rpcErr != nil {
+				return RPCResponse{
+					JSONRPC: "2.0",
+					ID:      respID,
+					Error:   rpcErr,
+				}, false, httpCode
+			}
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Result:  pluginRes,
+			}, false, http.StatusOK
+		}
+
+		if !isKnownMCPTool(toolName) {
 			return RPCResponse{
 				JSONRPC: "2.0",
 				ID:      respID,
 				Error:   &RPCError{Code: rpcErrInvalidParams, Message: fmt.Sprintf("unknown MCP tool %q", toolName)},
 			}, false, http.StatusOK
+		}
+
+		if !isBuiltinToolAllowedByProfile(profile, toolName) {
+			return RPCResponse{
+				JSONRPC: "2.0",
+				ID:      respID,
+				Error: &RPCError{
+					Code:    rpcErrForbidden,
+					Message: fmt.Sprintf("forbidden: tool %q is not permitted by outbound MCP profile %q", toolName, profile.Mode),
+				},
+			}, false, http.StatusForbidden
 		}
 
 		reqPerm := requiredPermissionForTool(toolName)

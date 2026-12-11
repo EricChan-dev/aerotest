@@ -72,7 +72,8 @@ func isKnownMCPTool(name string) bool {
 		"press_key",
 		"push_file",
 		"request_human_takeover",
-		"export_session_to_testcase":
+		"export_session_to_testcase",
+		"run_device_shell":
 		return true
 	default:
 		return false
@@ -87,9 +88,38 @@ func requiredPermissionForTool(name string) ee.Permission {
 		return ee.PermAppManage
 	case "export_session_to_testcase":
 		return ee.PermCaseWrite
+	case "run_device_shell":
+		return ee.PermShellAccess
 	default:
 		return ee.PermDeviceControl
 	}
+}
+
+func allBuiltinToolDefinitions() []ToolDefinition {
+	defs := append([]ToolDefinition(nil), allToolDefinitions()...)
+	defs = append(defs, ToolDefinition{
+		Name:        "run_device_shell",
+		Description: "Execute a bounded one-shot shell command on an online Android or HarmonyOS device (exposed only under 'full' or explicit 'custom' MCP outbound profile).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"serial": map[string]any{
+					"type":        "string",
+					"description": "Target device serial.",
+				},
+				"command": map[string]any{
+					"type":        "string",
+					"description": "Shell command line to execute on the device.",
+				},
+				"timeoutMs": map[string]any{
+					"type":        "integer",
+					"description": "Optional execution timeout in milliseconds (default: 8000, max: 30000).",
+				},
+			},
+			"required": []string{"serial", "command"},
+		},
+	})
+	return defs
 }
 
 func allToolDefinitions() []ToolDefinition {
@@ -499,6 +529,8 @@ func (s *Server) executeToolCall(
 		return s.toolRequestHumanTakeover(httpReq, principal, rawArgs)
 	case "export_session_to_testcase":
 		return s.toolExportSessionToTestCase(ctx, httpReq, principal, rawArgs)
+	case "run_device_shell":
+		return s.toolRunDeviceShell(ctx, httpReq, principal, rawArgs)
 	default:
 		return errorTextResult("unknown tool %q", toolName)
 	}

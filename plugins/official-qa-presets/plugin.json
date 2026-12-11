@@ -1,0 +1,77 @@
+{
+  "id": "qa-smoke-pack",
+  "name": "发版首屏冒烟与异常巡检包",
+  "version": "0.3.0",
+  "author": "AeroTest Team",
+  "kind": "preset-skill",
+  "description": "官方内置发版首屏白屏巡检、权限弹窗清扫与一键重启预热技能包",
+  "enabled": true,
+  "exposeToMcp": true,
+  "systemPromptSnippet": "执行冒烟任务时优先处理系统权限弹窗（允许/仅在使用中允许/跳过），并在首屏渲染后检查核心导航控件可见性。",
+  "presets": [
+    {
+      "id": "release-first-screen-check",
+      "title": "发版首屏深度体检",
+      "description": "冷启动目标应用，清扫首次启动权限弹窗并校验首屏核心导航渲染完整且无崩溃",
+      "prompt": "启动目标应用，依次清扫首次启动系统权限与隐私弹窗，等待首屏渲染稳定后校验核心导航元素可见且无白屏或 Crash 日志。",
+      "category": "smoke",
+      "suggestedMaxSteps": 12
+    },
+    {
+      "id": "permission-popup-sweep",
+      "title": "首次启动权限弹窗清扫",
+      "description": "自动识别并点击允许/仅在使用中允许/同意/跳过等系统与开屏引导弹窗",
+      "prompt": "检查当前屏幕是否存在系统权限授权、隐私协议同意或开屏广告跳过弹窗，依次点击对应确认/跳过控件直至进入应用主界面。",
+      "category": "popup",
+      "suggestedMaxSteps": 10
+    }
+  ],
+  "tools": [
+    {
+      "name": "relaunch_and_wait",
+      "description": "强制停止并重新启动指定应用包名，随后等待首屏稳定",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "serial": {
+            "type": "string",
+            "description": "目标真机序列号或 UDID"
+          },
+          "packageName": {
+            "type": "string",
+            "description": "目标应用包名（Android packageName / HarmonyOS bundleName / iOS bundleId）"
+          },
+          "durationMs": {
+            "type": "integer",
+            "description": "可选重启后等待毫秒数（默认 1500）"
+          }
+        },
+        "required": ["serial", "packageName"]
+      },
+      "compositeSteps": [
+        {
+          "id": "step_stop_app",
+          "order": 1,
+          "name": "Stop App ${packageName}",
+          "type": "stopApp",
+          "packageName": "${packageName}"
+        },
+        {
+          "id": "step_launch_app",
+          "order": 2,
+          "name": "Launch App ${packageName}",
+          "type": "launchApp",
+          "packageName": "${packageName}"
+        },
+        {
+          "id": "step_wait_first_screen",
+          "order": 3,
+          "name": "Wait First Screen",
+          "type": "waitMs",
+          "durationMs": 1500
+        }
+      ]
+    }
+  ],
+  "hooks": []
+}
