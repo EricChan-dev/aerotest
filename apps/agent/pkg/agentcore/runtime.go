@@ -57,6 +57,15 @@ type IOSDiscoveryProvider interface {
 	DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnapshot, error)
 }
 
+// IOSAppInstaller may be optionally implemented by IOSDiscoveryProvider or injected via Config.IOSAppInstaller
+// to install `.ipa` bundles onto physical iOS devices.
+type IOSAppInstaller interface {
+	InstallIPA(ctx context.Context, udid, localIPAPath string) error
+}
+
+// IOSAppInstallerFunc installs a local `.ipa` file onto an iOS device UDID.
+type IOSAppInstallerFunc func(ctx context.Context, udid, localIPAPath string) error
+
 // HarmonyProvider abstracts pure-Go HarmonyOS NEXT (hdc) discovery, .hap management, file push, hilog, shell, and uitest UI dumps.
 // *harmony.Client satisfies this interface directly.
 type HarmonyProvider interface {
@@ -120,6 +129,7 @@ type Config struct {
 	Deps              *deps.Manager
 	ADB               ADBProvider
 	IOS               IOSDiscoveryProvider
+	IOSAppInstaller   IOSAppInstallerFunc
 	IOSUSBMux         *ios.USBMuxClient
 	IOSDDIManager     *ios.DDIManager
 	IOSWebKitProxyURL string
@@ -142,6 +152,7 @@ type Runtime struct {
 	deps                   *deps.Manager
 	adb                    ADBProvider
 	ios                    IOSDiscoveryProvider
+	iosAppInstaller        IOSAppInstallerFunc
 	harmony                HarmonyProvider
 	pollHarmony            bool
 	usbmux                 *ios.USBMuxClient
@@ -289,6 +300,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		deps:                   depsMgr,
 		adb:                    adbProvider,
 		ios:                    iosProvider,
+		iosAppInstaller:        cfg.IOSAppInstaller,
 		harmony:                harmonyProvider,
 		pollHarmony:            pollHarmony,
 		usbmux:                 usbmuxClient,

@@ -953,7 +953,9 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		if hsDeadline.Before(audioDeadline) {
 			audioDeadline = hsDeadline
 		}
+		proc.wg.Add(1)
 		go func(ac net.Conn, dl time.Time) {
+			defer proc.wg.Done()
 			_ = ac.SetReadDeadline(dl)
 			var hdr [4]byte
 			_, rErr := io.ReadFull(ac, hdr[:])
@@ -1006,14 +1008,21 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 				err: fmt.Errorf("read 4-byte audio codec meta: %w (log: %s)", aRes.err, logTail),
 			}
 		}
-		if aRes.codecID == scrcpyAudioCodecIDRAW {
+		switch aRes.codecID {
+		case scrcpyAudioCodecIDRAW:
 			proc.audioActive.Store(true)
-		} else {
+		case scrcpyAudioStreamDisabled, scrcpyAudioStreamError:
 			// Device OS disabled or rejected internal audio capture (0x00000000 / 0x00000001):
 			// close audioConn cleanly and proceed with video + control with zero impact.
 			_ = audioConn.Close()
 			proc.audioConn = nil
 			proc.audioActive.Store(false)
+		default:
+			logTail := shellLog.String()
+			cleanupFailed()
+			return nil, &audioHandshakeError{
+				err: fmt.Errorf("unexpected scrcpy audio codec header 0x%08x (log: %s)", aRes.codecID, logTail),
+			}
 		}
 	}
 

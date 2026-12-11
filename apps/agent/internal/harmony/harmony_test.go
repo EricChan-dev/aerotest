@@ -507,6 +507,20 @@ func TestAppsFilePushAndUITestDumpHierarchy(t *testing.T) {
 	if _, err := client.PushFile(context.Background(), udid, pushSrc, "/data/local/tmp/../etc", "a.txt"); err == nil {
 		t.Fatal("expected PushFile to reject '..' in remoteDir")
 	}
+	if _, err := client.PushFile(context.Background(), udid, pushSrc, "/etc", "a.txt"); err == nil {
+		t.Fatal("expected PushFile to reject targetDir outside /sdcard or /data/local/tmp")
+	}
+
+	// Symlink traversal via localPath must be rejected by os.Lstat in both InstallHAP and PushFile
+	symlinkPath := filepath.Join(tmpDir, "symlink_target.hap")
+	if sErr := os.Symlink(pushSrc, symlinkPath); sErr == nil {
+		if err := client.InstallHAP(context.Background(), udid, symlinkPath); err == nil {
+			t.Fatal("expected InstallHAP to reject symlink localPath via os.Lstat")
+		}
+		if _, err := client.PushFile(context.Background(), udid, symlinkPath, "", "leak.pdf"); err == nil {
+			t.Fatal("expected PushFile to reject symlink localPath via os.Lstat")
+		}
+	}
 
 	// 4. DumpUIHierarchy & locators verification
 	hier, err := client.DumpUIHierarchy(context.Background(), udid, 1260, 2720)

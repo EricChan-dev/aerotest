@@ -844,6 +844,33 @@ func (h *m2MockHarmonyProvider) CaptureScreenJPEG(context.Context, string, strin
 	return nil, nil
 }
 
+type m2MockIOSProvider struct {
+	mu               sync.Mutex
+	devices          []protocol.DeviceSnapshot
+	installedIPAExt  string
+	installedIPAData []byte
+}
+
+func (p *m2MockIOSProvider) DiscoverDevices(context.Context) ([]protocol.DeviceSnapshot, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]protocol.DeviceSnapshot, len(p.devices))
+	copy(out, p.devices)
+	return out, nil
+}
+
+func (p *m2MockIOSProvider) InstallIPA(_ context.Context, _ string, localIPAPath string) error {
+	raw, err := os.ReadFile(localIPAPath)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.installedIPAExt = strings.ToLower(filepath.Ext(localIPAPath))
+	p.installedIPAData = raw
+	p.mu.Unlock()
+	return nil
+}
+
 func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -853,6 +880,7 @@ func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *test
 		embeddedHarmony = "HM_EMBEDDED_NEXT_01"
 		remoteAndroid   = "RemoteAndroid_02"
 		remoteHarmony   = "HM_REMOTE_NEXT_02"
+		remoteIOS       = "00008120-00AA11BB22CC33DD"
 		agentToken      = "m2-filepush-hap-token"
 	)
 
@@ -994,6 +1022,19 @@ func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *test
 			},
 		},
 	}
+	remIOS := &m2MockIOSProvider{
+		devices: []protocol.DeviceSnapshot{
+			{
+				Serial:    remoteIOS,
+				Platform:  protocol.PlatformIOS,
+				Brand:     "Apple",
+				Model:     "iPhone 15 Pro",
+				OSVersion: "iOS 17.4",
+				Width:     1179,
+				Height:    2556,
+			},
+		},
+	}
 
 	wsBridge := &m2TestWSAgentBridge{
 		testWSAgentBridge: newTestWSAgentBridge(ts.URL, agentToken),
@@ -1007,6 +1048,8 @@ func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *test
 		Embedded:            false,
 		Bridge:              wsBridge,
 		ADB:                 remADB,
+		IOS:                 remIOS,
+		IOSPollInterval:     50 * time.Millisecond,
 		Harmony:             remHarmony,
 		HarmonyPollInterval: 50 * time.Millisecond,
 		SessionStarter: func(_ context.Context, params agentcore.SessionStartParams) (agentcore.ActiveSession, error) {
@@ -1019,8 +1062,8 @@ func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *test
 	defer remRT.Close()
 	go func() { _ = remRT.Run(ctx) }()
 
-	// Wait for all 4 devices to register IDLE in Hub
-	for _, wantSerial := range []string{embeddedAndroid, embeddedHarmony, remoteAndroid, remoteHarmony} {
+	// Wait for all 5 devices to register IDLE in Hub
+	for _, wantSerial := range []string{embeddedAndroid, embeddedHarmony, remoteAndroid, remoteHarmony, remoteIOS} {
 		dl := time.Now().Add(4 * time.Second)
 		for {
 			if d, ok := h.GetDevice(protocol.DefaultWorkspaceID, wantSerial); ok && d.State == protocol.DeviceStateIdle {
@@ -1166,6 +1209,57 @@ func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *test
 		t.Fatalf("distributed Harmony InstallHAP got ext=%q len=%d", remHarmony.installedHAPExt, len(remHarmony.installedHAPData))
 	}
 	remHarmony.mu.Unlock()
+
+	// HarmonyOS .hsp shared library package suffix preservation on distributed Agent
+	hspPayload := bytes.Repeat([]byte("PK\x03\x04HARMONY_HSP_SHARED_"), 512)
+	code, raw = doMultipartPost("/api/v1/devices/"+remoteHarmony+"/apps", aliceTok, "shared-feature.hsp", hspPayload, nil)
+	if code != http.StatusOK {
+		t.Fatalf("distributed Harmony POST /apps (.hsp) status=%d body=%s", code, raw)
+	}
+	remHarmony.mu.Lock()
+	if remHarmony.installedHAPExt != ".hsp" || !bytes.Equal(remHarmony.installedHAPData, hspPayload) {
+		t.Fatalf("expected .hsp suffix preserved on distributed Harmony install, got ext=%q len=%d", remHarmony.installedHAPExt, len(remHarmony.installedHAPData))
+	}
+	remHarmony.mu.Unlock()
+
+	// iOS .ipa bundle upload via POST /api/v1/devices/{serial}/apps (must route to iOS installer, never Android ADB InstallAPK!)
+	remADB.mu.Lock()
+	remADB.installedBytes = nil
+	remADB.mu.Unlock()
+	ipaPayload := bytes.Repeat([]byte("PK\x03\x04IOS_IPA_BUNDLE_"), 512)
+	code, raw = doMultipartPost("/api/v1/devices/"+remoteIOS+"/apps", aliceTok, "Runner.ipa", ipaPayload, nil)
+	if code != http.StatusOK {
+		t.Fatalf("distributed iOS POST /apps (.ipa) status=%d body=%s", code, raw)
+	}
+	remIOS.mu.Lock()
+	if remIOS.installedIPAExt != ".ipa" || !bytes.Equal(remIOS.installedIPAData, ipaPayload) {
+		t.Fatalf("distributed iOS InstallIPA got ext=%q len=%d", remIOS.installedIPAExt, len(remIOS.installedIPAData))
+	}
+	remIOS.mu.Unlock()
+	remADB.mu.Lock()
+	if len(remADB.installedBytes) != 0 {
+		t.Fatal("iOS .ipa install must NEVER fall through to Android ADB InstallAPK")
+	}
+	remADB.mu.Unlock()
+
+	// Platform-mismatched package extensions & unsupported iOS file push / invalid query targetDir / dot filename must fail upfront with 400!
+	for _, badCase := range []struct {
+		name     string
+		endpoint string
+		fileName string
+	}{
+		{"hap_on_android", "/api/v1/devices/" + remoteAndroid + "/apps", "wrong.hap"},
+		{"apk_on_harmony", "/api/v1/devices/" + remoteHarmony + "/apps", "wrong.apk"},
+		{"apk_on_ios", "/api/v1/devices/" + remoteIOS + "/apps", "wrong.apk"},
+		{"file_push_on_ios", "/api/v1/devices/" + remoteIOS + "/files", "doc.pdf"},
+		{"file_push_bad_query_dir", "/api/v1/devices/" + remoteAndroid + "/files?targetDir=/etc", "doc.pdf"},
+		{"file_push_dot_filename", "/api/v1/devices/" + remoteAndroid + "/files", ".."},
+	} {
+		badCode, badBody := doMultipartPost(badCase.endpoint, aliceTok, badCase.fileName, []byte("PK\x03\x04test"), nil)
+		if badCode != http.StatusBadRequest {
+			t.Fatalf("case %s expected 400 Bad Request, got %d (%s)", badCase.name, badCode, badBody)
+		}
+	}
 
 	// D. Lease conflict: Alice acquires exclusive session on remoteAndroid -> Bob MUST receive 409 Conflict on POST /files and POST /apps!
 	sessResp, sessRaw := doJSON(t, httpClient, http.MethodPost, ts.URL+"/api/v1/sessions", aliceTok, map[string]any{

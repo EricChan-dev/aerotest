@@ -1867,3 +1867,120 @@ func TestSession_AudioBelowSDK30AndExplicitDisableAudioUseTwoSocketsDirectly(t *
 		})
 	}
 }
+
+func TestSession_AudioUnexpectedCodecHeaderReconnectsTwoSocketAudioFalse(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrlCh := make(chan []byte, 4)
+	mockADB := newMockScrcpyADB(func(attempt int, cmd string, ln net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+
+		vConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer vConn.Close()
+		_, _ = vConn.Write([]byte{0x00})
+
+		if strings.Contains(cmd, "audio=true") {
+			// Attempt 1 (3-socket audio=true): emit bogus/unexpected 4-byte audio codec header (0x6f707573 'opus' instead of 'raw ')
+			aConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer aConn.Close()
+			cConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer cConn.Close()
+
+			var devMeta [64]byte
+			copy(devMeta[:], "UnexpectedAudioCodecROM")
+			_, _ = vConn.Write(devMeta[:])
+
+			var codecMeta [12]byte
+			binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+			binary.BigEndian.PutUint32(codecMeta[4:8], 540)
+			binary.BigEndian.PutUint32(codecMeta[8:12], 1200)
+			_, _ = vConn.Write(codecMeta[:])
+
+			var bogusHdr [4]byte
+			binary.BigEndian.PutUint32(bogusHdr[:], 0x6f707573) // unexpected non-raw codecID
+			_, _ = aConn.Write(bogusHdr[:])
+			_, _ = io.Copy(io.Discard, cConn)
+			return
+		}
+
+		// Attempt 2 (2-socket audio=false fallback): succeeds cleanly!
+		cConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer cConn.Close()
+
+		var devMeta [64]byte
+		copy(devMeta[:], "UnexpectedAudioCodecROM")
+		_, _ = vConn.Write(devMeta[:])
+
+		var codecMeta [12]byte
+		binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+		binary.BigEndian.PutUint32(codecMeta[4:8], 540)
+		binary.BigEndian.PutUint32(codecMeta[8:12], 1200)
+		_, _ = vConn.Write(codecMeta[:])
+		_ = writeMockScrcpyFrame(vConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+
+		buf := make([]byte, 128)
+		for {
+			n, rErr := cConn.Read(buf)
+			if n > 0 {
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				ctrlCh <- cp
+			}
+			if rErr != nil {
+				return
+			}
+		}
+	})
+
+	pipe := newMemStreamPipe("ses_unexpected_audio_hdr")
+	sess, err := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_unexpected_audio_hdr",
+		Serial:            "CustomROM_SDK34",
+		SDKInt:            34,
+		PhysicalWidth:     1080,
+		PhysicalHeight:    2400,
+		ADB:               mockADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  time.Second,
+		FirstFrameWait:    60 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("StartSession() fallback on unexpected audio codecID failed: %v", err)
+	}
+	defer sess.Stop()
+
+	if sess.AudioActive() {
+		t.Fatal("expected AudioActive() == false after falling back to 2-socket audio=false")
+	}
+
+	mockADB.mu.Lock()
+	cmds := append([]string(nil), mockADB.commands...)
+	mockADB.mu.Unlock()
+	if len(cmds) != 2 || !strings.Contains(cmds[0], "audio=true") || !strings.Contains(cmds[1], "audio=false") {
+		t.Fatalf("expected 2 launch attempts (audio=true -> audio=false), got %v", cmds)
+	}
+
+	pipe.downCh <- protocol.EncodeKeyFrame(100, protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 3})
+	select {
+	case <-ctrlCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for control packet on 2-socket fallback connection")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -341,13 +342,24 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 	if err != nil {
 		return err
 	}
-	isHarmony := devSnap.EffectivePlatform() == protocol.PlatformHarmonyOS
+	platform := devSnap.EffectivePlatform()
 
 	var tools DeviceToolsProvider
-	if !isHarmony {
+	if platform != protocol.PlatformHarmonyOS && platform != protocol.PlatformIOS {
 		tools, err = r.requireDeviceTools()
 		if err != nil {
 			return err
+		}
+	}
+
+	dispatchInstall := func(pkgPath string) error {
+		switch platform {
+		case protocol.PlatformHarmonyOS:
+			return r.harmony.InstallHAP(ctx, devSnap.Serial, pkgPath)
+		case protocol.PlatformIOS:
+			return r.installIOSApp(ctx, devSnap.Serial, pkgPath)
+		default:
+			return tools.InstallAPK(ctx, devSnap.Serial, pkgPath)
 		}
 	}
 
@@ -355,10 +367,11 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 	transferID := strings.TrimSpace(pl.TransferID)
 
 	if localPath != "" {
-		if isHarmony {
-			return r.harmony.InstallHAP(ctx, devSnap.Serial, localPath)
+		linfo, sErr := os.Lstat(localPath)
+		if sErr != nil || !linfo.Mode().IsRegular() {
+			return fmt.Errorf("device.apps.install invalid localPath %q: must be a regular file", localPath)
 		}
-		return tools.InstallAPK(ctx, devSnap.Serial, localPath)
+		return dispatchInstall(localPath)
 	}
 	if transferID == "" {
 		return errors.New("device.apps.install requires either localPath or transferId")
@@ -370,8 +383,15 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 	}
 
 	ext := ".apk"
-	if isHarmony {
-		ext = ".hap"
+	switch platform {
+	case protocol.PlatformHarmonyOS:
+		if strings.EqualFold(filepath.Ext(strings.TrimSpace(pl.FileName)), ".hsp") {
+			ext = ".hsp"
+		} else {
+			ext = ".hap"
+		}
+	case protocol.PlatformIOS:
+		ext = ".ipa"
 	}
 	tmpFile, err := os.CreateTemp("", "aerotest-agent-transfer-*"+ext)
 	if err != nil {
@@ -390,10 +410,7 @@ func (r *Runtime) handleAppInstall(ctx context.Context, pl protocol.AppInstallPa
 		return fmt.Errorf("flush temp package file: %w", err)
 	}
 
-	if isHarmony {
-		return r.harmony.InstallHAP(ctx, devSnap.Serial, tmpPath)
-	}
-	return tools.InstallAPK(ctx, devSnap.Serial, tmpPath)
+	return dispatchInstall(tmpPath)
 }
 
 func (r *Runtime) handleFilePush(ctx context.Context, pl protocol.FilePushPayload) (protocol.FilePushResult, error) {
@@ -419,9 +436,9 @@ func (r *Runtime) handleFilePush(ctx context.Context, pl protocol.FilePushPayloa
 
 	switch {
 	case srcPath != "":
-		info, sErr := os.Stat(srcPath)
+		info, sErr := os.Lstat(srcPath)
 		if sErr != nil || !info.Mode().IsRegular() {
-			return protocol.FilePushResult{}, fmt.Errorf("device.file.push invalid localPath %q: %w", srcPath, sErr)
+			return protocol.FilePushResult{}, fmt.Errorf("device.file.push invalid localPath %q: must be a regular file", srcPath)
 		}
 
 	case dataB64 != "":
@@ -492,9 +509,9 @@ func (r *Runtime) handleFilePush(ctx context.Context, pl protocol.FilePushPayloa
 		if dErr != nil {
 			return protocol.FilePushResult{}, dErr
 		}
-		info, sErr := os.Stat(srcPath)
-		if sErr != nil {
-			return protocol.FilePushResult{}, sErr
+		info, sErr := os.Lstat(srcPath)
+		if sErr != nil || !info.Mode().IsRegular() {
+			return protocol.FilePushResult{}, fmt.Errorf("device.file.push invalid source file %q: must be a regular file", srcPath)
 		}
 		_ = r.runAndroidShell(ctx, devSnap.Serial, "mkdir -p "+shellSingleQuote(safeDir), 5*time.Second)
 		remotePath := path.Join(safeDir, safeName)
@@ -768,4 +785,97 @@ func validateIOSBundleID(bundleID string) error {
 		}
 	}
 	return nil
+}
+
+func validateIOSUDID(udid string) error {
+	udid = strings.TrimSpace(udid)
+	if len(udid) < 4 || len(udid) > 128 || strings.HasPrefix(udid, "-") {
+		return fmt.Errorf("invalid iOS device UDID %q", udid)
+	}
+	for i := 0; i < len(udid); i++ {
+		ch := udid[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.') {
+			return fmt.Errorf("invalid character %q in iOS device UDID %q", ch, udid)
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) installIOSApp(ctx context.Context, udid, localIPAPath string) error {
+	if r.iosAppInstaller != nil {
+		return r.iosAppInstaller(ctx, udid, localIPAPath)
+	}
+	if inst, ok := r.ios.(IOSAppInstaller); ok && inst != nil {
+		return inst.InstallIPA(ctx, udid, localIPAPath)
+	}
+	return InstallIOSIPAWithRunner(ctx, udid, localIPAPath, exec.LookPath, defaultIOSCommandRunner)
+}
+
+func defaultIOSCommandRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cCtx, name, args...)
+	return cmd.CombinedOutput()
+}
+
+// InstallIOSIPAWithRunner installs a local `.ipa` package onto an iOS device UDID via
+// `ideviceinstaller -u <udid> -i <ipaPath>` or macOS `xcrun devicectl device install app --device <udid> <ipaPath>`.
+func InstallIOSIPAWithRunner(
+	ctx context.Context,
+	udid, localIPAPath string,
+	lookPath func(string) (string, error),
+	runCmd func(ctx context.Context, name string, args ...string) ([]byte, error),
+) error {
+	udid = strings.TrimSpace(udid)
+	if err := validateIOSUDID(udid); err != nil {
+		return err
+	}
+	localIPAPath = strings.TrimSpace(localIPAPath)
+	if localIPAPath == "" {
+		return errors.New("ios install: localPath must not be empty")
+	}
+	absPath, err := filepath.Abs(localIPAPath)
+	if err != nil {
+		return fmt.Errorf("ios install: resolve localPath %q: %w", localIPAPath, err)
+	}
+	linfo, err := os.Lstat(absPath)
+	if err != nil || !linfo.Mode().IsRegular() {
+		return fmt.Errorf("ios install: invalid local .ipa file %q: must be a regular file", localIPAPath)
+	}
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if runCmd == nil {
+		runCmd = defaultIOSCommandRunner
+	}
+
+	var errs []string
+	if ideviceBin, err := lookPath("ideviceinstaller"); err == nil && strings.TrimSpace(ideviceBin) != "" {
+		out, runErr := runCmd(ctx, ideviceBin, "-u", udid, "-i", absPath)
+		if runErr == nil {
+			return nil
+		}
+		detail := strings.TrimSpace(string(out))
+		if len(detail) > 240 {
+			detail = detail[:240]
+		}
+		errs = append(errs, fmt.Sprintf("ideviceinstaller failed: %v (%s)", runErr, detail))
+	}
+
+	if xcrunBin, err := lookPath("xcrun"); err == nil && strings.TrimSpace(xcrunBin) != "" {
+		out, runErr := runCmd(ctx, xcrunBin, "devicectl", "device", "install", "app", "--device", udid, absPath)
+		if runErr == nil {
+			return nil
+		}
+		detail := strings.TrimSpace(string(out))
+		if len(detail) > 240 {
+			detail = detail[:240]
+		}
+		errs = append(errs, fmt.Sprintf("xcrun devicectl failed: %v (%s)", runErr, detail))
+	}
+
+	if len(errs) == 0 {
+		return errors.New("ios .ipa install failed: neither 'ideviceinstaller' (libimobiledevice) nor macOS 'xcrun devicectl' is installed on agent host")
+	}
+	return fmt.Errorf("ios .ipa install failed on %s: %s", udid, strings.Join(errs, "; "))
 }

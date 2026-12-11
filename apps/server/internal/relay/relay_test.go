@@ -1227,4 +1227,45 @@ func TestRelaySession_AudioConfigReplayAndSlowConsumerAudioDropPreservingFIFO(t 
 			t.Fatalf("timed out waiting for FIFO frame[%d]", idx)
 		}
 	}
+
+	// 3. Healthy late-joining viewer on an incomplete GOP (>MaxGOPFrames static screen playing music)
+	// MUST still receive live 0x09 AudioPackets immediately while skipping discontinuous 0x03 P-frames!
+	truncSess := NewRelaySession("ses_trunc_gop_live_audio", SessionOptions{})
+	defer truncSess.Close()
+
+	truncSess.IngestUpstreamFrame(meta)
+	truncSess.IngestUpstreamFrame(videoCfg)
+	truncSess.IngestUpstreamFrame(audioCfg)
+	truncSess.IngestUpstreamFrame(kf1)
+	for i := 1; i <= MaxGOPFrames+5; i++ {
+		truncSess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, uint64(1000+i), []byte{byte(i)}))
+	}
+
+	lateClient, lateServer := NewMemoryStreamPipePair("ses_trunc_gop_live_audio", 128)
+	defer lateClient.Close()
+	go func() { _ = truncSess.AttachViewer(ctx, lateServer) }()
+	waitForCondition(t, time.Second, func() bool { return truncSess.ViewerCount() == 1 })
+
+	// Drain initial replay: ScreenMeta + VideoConfig + AudioConfig + MaxGOPFrames (60)
+	for i := 0; i < 3+MaxGOPFrames; i++ {
+		rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+		if _, err := lateClient.RecvBinaryFrame(rCtx); err != nil {
+			rCancel()
+			t.Fatalf("drain truncated GOP replay[%d]: %v", i, err)
+		}
+		rCancel()
+	}
+
+	// Discontinuous mid-GOP P-frame must be skipped, while live 0x09 PCM audio packet MUST arrive immediately!
+	truncSess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 5000, []byte("SKIPPED_DISCONTINUOUS_P")))
+	wantImmediateAudio := protocol.EncodeAudioPacketFrame(5005, []byte("IMMEDIATE_MUSIC_PCM_ON_STATIC_SCREEN"))
+	truncSess.IngestUpstreamFrame(wantImmediateAudio)
+
+	rCtx2, rCancel2 := context.WithTimeout(ctx, time.Second)
+	gotAfterAttach, err := lateClient.RecvBinaryFrame(rCtx2)
+	rCancel2()
+	if err != nil || !bytes.Equal(gotAfterAttach, wantImmediateAudio) {
+		gotHdr, _, _ := protocol.DecodeFrame(gotAfterAttach)
+		t.Fatalf("healthy late viewer on truncated GOP failed to receive immediate 0x09 audio: err=%v gotType=0x%02x", err, gotHdr.Type)
+	}
 }

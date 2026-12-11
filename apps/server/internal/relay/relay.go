@@ -48,6 +48,7 @@ type viewerSlot struct {
 	mu              sync.Mutex
 	queue           [][]byte
 	droppingPFrames bool
+	droppingAudio   bool
 	staleQueue      bool
 	closeOnce       sync.Once
 }
@@ -78,6 +79,7 @@ func (v *viewerSlot) pop() ([]byte, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if len(v.queue) == 0 {
+		v.droppingAudio = false
 		return nil, false
 	}
 	frame := v.queue[0]
@@ -85,6 +87,7 @@ func (v *viewerSlot) pop() ([]byte, bool) {
 	v.queue = v.queue[1:]
 	if len(v.queue) == 0 {
 		v.queue = v.queue[:0]
+		v.droppingAudio = false
 	}
 	return frame, true
 }
@@ -95,6 +98,7 @@ func (v *viewerSlot) pop() ([]byte, bool) {
 func (v *viewerSlot) drainStaleVideoFramesLocked() {
 	keepIdx := 0
 	removedVideo := false
+	removedAudio := false
 	for _, item := range v.queue {
 		hdr, _, err := protocol.DecodeFrame(item)
 		if err != nil {
@@ -105,6 +109,7 @@ func (v *viewerSlot) drainStaleVideoFramesLocked() {
 			continue
 		}
 		if hdr.Type == protocol.FrameAudioPacket {
+			removedAudio = true
 			continue
 		}
 		v.queue[keepIdx] = item
@@ -114,6 +119,9 @@ func (v *viewerSlot) drainStaleVideoFramesLocked() {
 	v.queue = v.queue[:keepIdx]
 	if removedVideo {
 		v.droppingPFrames = true
+	}
+	if removedVideo || removedAudio {
+		v.droppingAudio = true
 	}
 }
 
@@ -130,13 +138,19 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 			v.queue = append(v.queue, frame)
 			v.signalWakeLocked()
 		} else {
-			// Slow consumer queue full: skip P-frames for the rest of this GOP until a fresh keyframe arrives.
+			// Slow consumer queue full: skip P-frames and real-time audio until queue catches up or a fresh keyframe arrives.
 			v.droppingPFrames = true
+			v.droppingAudio = true
 			v.staleQueue = true
 		}
 
 	case protocol.FrameAudioPacket:
-		if v.droppingPFrames || len(v.queue) >= v.maxDepth {
+		if v.droppingAudio {
+			return
+		}
+		if len(v.queue) >= v.maxDepth {
+			v.droppingAudio = true
+			v.staleQueue = true
 			return
 		}
 		v.queue = append(v.queue, frame)
@@ -150,9 +164,11 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 		if len(v.queue) < v.maxDepth {
 			v.queue = append(v.queue, frame)
 			v.droppingPFrames = false
+			v.droppingAudio = false
 			v.signalWakeLocked()
 		} else {
 			v.droppingPFrames = true
+			v.droppingAudio = true
 			v.staleQueue = true
 		}
 
@@ -457,6 +473,7 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 			vSlot.queue = append(vSlot.queue, gopFrame)
 		} else {
 			vSlot.droppingPFrames = true
+			vSlot.droppingAudio = true
 			vSlot.staleQueue = true
 			break
 		}

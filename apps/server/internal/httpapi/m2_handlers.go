@@ -254,15 +254,7 @@ func (s *Server) handleInstallDeviceApp(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	defaultExt := ".apk"
-	switch dev.EffectivePlatform() {
-	case protocol.PlatformHarmonyOS:
-		defaultExt = ".hap"
-	case protocol.PlatformIOS:
-		defaultExt = ".ipa"
-	}
-
-	tmpPath, fileName, writtenBytes, streamErr := streamMultipartAppPackageToTemp(mr, defaultExt)
+	tmpPath, fileName, writtenBytes, streamErr := streamMultipartAppPackageToTemp(mr, dev.EffectivePlatform())
 	var transferID string
 	defer func() {
 		if transferID != "" {
@@ -333,6 +325,26 @@ func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	platform := dev.EffectivePlatform()
+	switch platform {
+	case protocol.PlatformAndroid, protocol.PlatformHarmonyOS:
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("direct file push is not supported on platform %q", platform))
+		return
+	}
+
+	var targetDir string
+	if r.URL != nil {
+		if rawQueryDir := strings.TrimSpace(r.URL.Query().Get("targetDir")); rawQueryDir != "" {
+			cleanedDir, dirErr := validateHTTPPushTargetDir(rawQueryDir)
+			if dirErr != nil {
+				writeError(w, http.StatusBadRequest, dirErr.Error())
+				return
+			}
+			targetDir = cleanedDir
+		}
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxAPKUploadBytes+maxAPKEnvelopeSlack)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -340,30 +352,24 @@ func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpFile, err := os.CreateTemp("", "aerotest-server-filepush-*")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to allocate temporary upload file")
-		return
-	}
-	tmpPath := tmpFile.Name()
-
-	var transferID string
+	var (
+		tmpFile     *os.File
+		tmpPath     string
+		transferID  string
+		safeName    string
+		gotFilePart bool
+	)
 	defer func() {
-		_ = tmpFile.Close()
+		if tmpFile != nil {
+			_ = tmpFile.Close()
+		}
 		if transferID != "" {
 			s.deleteTransfer(transferID)
 		}
-		_ = os.Remove(tmpPath)
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
 	}()
-
-	var (
-		rawFileName string
-		targetDir   string
-		gotFilePart bool
-	)
-	if r.URL != nil {
-		targetDir = strings.TrimSpace(r.URL.Query().Get("targetDir"))
-	}
 
 	for {
 		part, partErr := mr.NextPart()
@@ -394,7 +400,12 @@ func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if v := strings.TrimSpace(string(dirBytes)); v != "" {
-				targetDir = v
+				cleanedDir, dirErr := validateHTTPPushTargetDir(v)
+				if dirErr != nil {
+					writeError(w, http.StatusBadRequest, dirErr.Error())
+					return
+				}
+				targetDir = cleanedDir
 			}
 
 		case "file":
@@ -404,7 +415,24 @@ func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			gotFilePart = true
-			rawFileName = part.FileName()
+			// Validate & sanitize filename BEFORE allocating temp file or writing any payload bytes to disk.
+			cleanedName, nameErr := sanitizeUploadedFileName(part.FileName())
+			if nameErr != nil {
+				_ = part.Close()
+				writeError(w, http.StatusBadRequest, nameErr.Error())
+				return
+			}
+			safeName = cleanedName
+
+			allocated, tErr := os.CreateTemp("", "aerotest-server-filepush-*")
+			if tErr != nil {
+				_ = part.Close()
+				writeError(w, http.StatusInternalServerError, "failed to allocate temporary upload file")
+				return
+			}
+			tmpFile = allocated
+			tmpPath = allocated.Name()
+
 			n, copyErr := io.Copy(tmpFile, io.LimitReader(part, maxAPKUploadBytes+1))
 			_ = part.Close()
 			if copyErr != nil {
@@ -427,24 +455,9 @@ func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !gotFilePart {
+	if !gotFilePart || tmpFile == nil {
 		writeError(w, http.StatusBadRequest, "multipart field 'file' is required")
 		return
-	}
-
-	safeName, nameErr := sanitizeUploadedFileName(rawFileName)
-	if nameErr != nil {
-		writeError(w, http.StatusBadRequest, nameErr.Error())
-		return
-	}
-
-	if targetDir != "" {
-		cleanedDir, dirErr := validateHTTPPushTargetDir(targetDir)
-		if dirErr != nil {
-			writeError(w, http.StatusBadRequest, dirErr.Error())
-			return
-		}
-		targetDir = cleanedDir
 	}
 
 	if err := tmpFile.Close(); err != nil {
@@ -543,7 +556,35 @@ func validateHTTPPushTargetDir(raw string) (string, error) {
 	return "", fmt.Errorf("invalid targetDir %q: must be under /sdcard or /data/local/tmp", raw)
 }
 
-func streamMultipartAppPackageToTemp(mr *multipart.Reader, defaultExt string) (string, string, int64, error) {
+func validateAppPackageExtForPlatform(platform, ext string) error {
+	switch platform {
+	case protocol.PlatformHarmonyOS:
+		if ext == ".hap" || ext == ".hsp" {
+			return nil
+		}
+		return fmt.Errorf("unsupported package extension %q for HarmonyOS device (expected .hap or .hsp)", ext)
+	case protocol.PlatformIOS:
+		if ext == ".ipa" {
+			return nil
+		}
+		return fmt.Errorf("unsupported package extension %q for iOS device (expected .ipa)", ext)
+	default:
+		if ext == ".apk" {
+			return nil
+		}
+		return fmt.Errorf("unsupported package extension %q for Android device (expected .apk)", ext)
+	}
+}
+
+func streamMultipartAppPackageToTemp(mr *multipart.Reader, platform string) (string, string, int64, error) {
+	defaultExt := ".apk"
+	switch platform {
+	case protocol.PlatformHarmonyOS:
+		defaultExt = ".hap"
+	case protocol.PlatformIOS:
+		defaultExt = ".ipa"
+	}
+
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -554,7 +595,7 @@ func streamMultipartAppPackageToTemp(mr *multipart.Reader, defaultExt string) (s
 		}
 
 		if part.FormName() != "file" {
-			_, _ = io.Copy(io.Discard, part)
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 4096))
 			_ = part.Close()
 			continue
 		}
@@ -577,11 +618,9 @@ func streamMultipartAppPackageToTemp(mr *multipart.Reader, defaultExt string) (s
 			ext = defaultExt
 			fileName += ext
 		}
-		switch ext {
-		case ".apk", ".hap", ".hsp", ".ipa":
-		default:
+		if extErr := validateAppPackageExtForPlatform(platform, ext); extErr != nil {
 			_ = part.Close()
-			return "", "", 0, fmt.Errorf("unsupported app package extension %q (expected .apk, .hap, or .ipa)", ext)
+			return "", "", 0, extErr
 		}
 
 		tmpFile, tErr := os.CreateTemp("", "aerotest-server-upload-*"+ext)

@@ -108,7 +108,7 @@ func (c *Client) InstallHAP(ctx context.Context, udid, localPath string) error {
 	if err != nil {
 		return fmt.Errorf("harmony install: resolve localPath %q: %w", localPath, err)
 	}
-	info, err := os.Stat(absPath)
+	info, err := os.Lstat(absPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("harmony install: invalid local hap file %q: %w", localPath, err)
 	}
@@ -119,7 +119,11 @@ func (c *Client) InstallHAP(ctx context.Context, udid, localPath string) error {
 	}
 
 	// Fallback: file send -> bm install -p -> rm -f
-	remoteTmp := fmt.Sprintf("/data/local/tmp/aerotest_install_%d.hap", time.Now().UnixNano())
+	pkgExt := ".hap"
+	if strings.EqualFold(filepath.Ext(absPath), ".hsp") {
+		pkgExt = ".hsp"
+	}
+	remoteTmp := fmt.Sprintf("/data/local/tmp/aerotest_install_%d%s", time.Now().UnixNano(), pkgExt)
 	if _, sendErr := c.runTimeout(ctx, installHAPTimeout, "-t", udid, "file", "send", absPath, remoteTmp); sendErr != nil {
 		if instErr != nil {
 			return fmt.Errorf("harmony install %s failed (hdc install: %v; file send fallback: %w)", filepath.Base(absPath), instErr, sendErr)
@@ -288,7 +292,7 @@ func (c *Client) PushFile(ctx context.Context, udid, localPath, remoteDir, fileN
 	if err != nil {
 		return protocol.FilePushResult{}, fmt.Errorf("harmony push file: resolve localPath %q: %w", localPath, err)
 	}
-	info, err := os.Stat(absPath)
+	info, err := os.Lstat(absPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return protocol.FilePushResult{}, fmt.Errorf("harmony push file: invalid local file %q: %w", localPath, err)
 	}

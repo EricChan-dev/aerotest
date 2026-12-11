@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -863,5 +865,113 @@ func TestRuntime_TouchFallbackPropagationAndNonASCIIInputStrategies(t *testing.T
 	}
 	if strings.Contains(joinedCalls, "ADB_INPUT_TEXT") {
 		t.Fatalf("broken ADB_INPUT_TEXT || short-circuit must not appear in:\n%s", joinedCalls)
+	}
+}
+
+func TestM2_IOSIPAInstallHelperAndLstatSymlinkRejection(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	realIPA := filepath.Join(tmpDir, "demo.ipa")
+	if err := os.WriteFile(realIPA, []byte("PK\x03\x04MOCK_IPA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. ideviceinstaller primary path
+	var recordedCalls []string
+	err := InstallIOSIPAWithRunner(
+		ctx,
+		"00008110-001A2B3C4D5E6F",
+		realIPA,
+		func(bin string) (string, error) {
+			if bin == "ideviceinstaller" {
+				return "/usr/local/bin/ideviceinstaller", nil
+			}
+			return "", errors.New("not found")
+		},
+		func(_ context.Context, name string, args ...string) ([]byte, error) {
+			recordedCalls = append(recordedCalls, name+" "+strings.Join(args, " "))
+			return []byte("Install: Complete\n"), nil
+		},
+	)
+	if err != nil || len(recordedCalls) != 1 || !strings.Contains(recordedCalls[0], "-u 00008110-001A2B3C4D5E6F -i ") {
+		t.Fatalf("ideviceinstaller path unexpected: err=%v calls=%v", err, recordedCalls)
+	}
+
+	// 2. Fallback to macOS xcrun devicectl when ideviceinstaller is absent
+	recordedCalls = nil
+	err = InstallIOSIPAWithRunner(
+		ctx,
+		"00008110-001A2B3C4D5E6F",
+		realIPA,
+		func(bin string) (string, error) {
+			if bin == "xcrun" {
+				return "/usr/bin/xcrun", nil
+			}
+			return "", errors.New("not found")
+		},
+		func(_ context.Context, name string, args ...string) ([]byte, error) {
+			recordedCalls = append(recordedCalls, name+" "+strings.Join(args, " "))
+			return []byte("App installed\n"), nil
+		},
+	)
+	if err != nil || len(recordedCalls) != 1 || !strings.Contains(recordedCalls[0], "devicectl device install app --device 00008110-001A2B3C4D5E6F ") {
+		t.Fatalf("xcrun devicectl fallback unexpected: err=%v calls=%v", err, recordedCalls)
+	}
+
+	// 3. Clear descriptive error when neither host tool is installed
+	err = InstallIOSIPAWithRunner(
+		ctx,
+		"00008110-001A2B3C4D5E6F",
+		realIPA,
+		func(string) (string, error) { return "", errors.New("not found") },
+		func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+	)
+	if err == nil || !strings.Contains(err.Error(), "ideviceinstaller") || !strings.Contains(err.Error(), "xcrun devicectl") {
+		t.Fatalf("expected descriptive missing-tool error, got %v", err)
+	}
+
+	// 4. Symlink rejection via os.Lstat across InstallIOSIPAWithRunner, Runtime CtrlAppInstall, and Runtime CtrlFilePush
+	symPath := filepath.Join(tmpDir, "sym.ipa")
+	if sErr := os.Symlink(realIPA, symPath); sErr == nil {
+		if err := InstallIOSIPAWithRunner(ctx, "00008110-001A2B3C4D5E6F", symPath, nil, nil); err == nil {
+			t.Fatal("expected InstallIOSIPAWithRunner to reject symlink via os.Lstat")
+		}
+
+		bridge := newFakeBridge()
+		baseADB := newFakeADB()
+		baseADB.initial["Qin2Pro1911000823"] = "device"
+		baseADB.snapshots["Qin2Pro1911000823"] = protocol.DeviceSnapshot{
+			Serial:   "Qin2Pro1911000823",
+			Platform: protocol.PlatformAndroid,
+			SDKInt:   28,
+			Width:    576,
+			Height:   1440,
+		}
+		rt, err := NewRuntime(Config{
+			Embedded: true,
+			Bridge:   bridge,
+			ADB:      &m2FakeADB{fakeADB: baseADB},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close()
+
+		instEnv, _ := protocol.NewControlEnvelope(protocol.CtrlAppInstall, "sym_inst", 1, protocol.AppInstallPayload{
+			Serial:    "Qin2Pro1911000823",
+			LocalPath: symPath,
+		})
+		if ack, _ := rt.HandleControl(ctx, instEnv); ack.OK {
+			t.Fatal("expected CtrlAppInstall to reject symlink LocalPath via os.Lstat")
+		}
+
+		pushEnv, _ := protocol.NewControlEnvelope(protocol.CtrlFilePush, "sym_push", 1, protocol.FilePushPayload{
+			Serial:    "Qin2Pro1911000823",
+			FileName:  "leak.txt",
+			LocalPath: symPath,
+		})
+		if ack, _ := rt.HandleControl(ctx, pushEnv); ack.OK {
+			t.Fatal("expected CtrlFilePush to reject symlink LocalPath via os.Lstat")
+		}
 	}
 }
