@@ -316,6 +316,34 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   const editingSuiteIdRef = useRef<string | null>(null);
   editingSuiteIdRef.current = editingSuiteId;
 
+  const activeReportBlobUrlRef = useRef<string | null>(null);
+  const reportBlobRevokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const revokeActiveReportBlobUrl = useCallback(() => {
+    if (reportBlobRevokeTimerRef.current !== null) {
+      clearTimeout(reportBlobRevokeTimerRef.current);
+      reportBlobRevokeTimerRef.current = null;
+    }
+    const prevUrl = activeReportBlobUrlRef.current;
+    if (prevUrl) {
+      activeReportBlobUrlRef.current = null;
+      if (
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        URL.revokeObjectURL(prevUrl);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeActiveReportBlobUrl();
+    };
+  }, [revokeActiveReportBlobUrl]);
+
   const resetEditorToBlank = useCallback(() => {
     setEditingCaseId(null);
     setEditingCaseProjectId("");
@@ -1256,12 +1284,22 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
       ) {
         return;
       }
+      revokeActiveReportBlobUrl();
       const blob = new Blob([html], { type: "text/html;charset=utf-8" });
       const blobUrl = URL.createObjectURL(blob);
+      activeReportBlobUrlRef.current = blobUrl;
+
       let openedWindow: Window | null = null;
       if (typeof window !== "undefined" && typeof window.open === "function") {
         try {
-          openedWindow = window.open(blobUrl, "_blank", "noopener");
+          openedWindow = window.open(blobUrl, "_blank");
+          if (openedWindow) {
+            try {
+              openedWindow.opener = null;
+            } catch {
+              // Ignore cross-origin opener assignment errors
+            }
+          }
         } catch {
           openedWindow = null;
         }
@@ -1275,11 +1313,15 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
         anchor.click();
         anchor.remove();
       }
-      setTimeout(() => {
-        if (typeof URL.revokeObjectURL === "function") {
-          URL.revokeObjectURL(blobUrl);
+      reportBlobRevokeTimerRef.current = setTimeout(() => {
+        reportBlobRevokeTimerRef.current = null;
+        if (activeReportBlobUrlRef.current === blobUrl) {
+          activeReportBlobUrlRef.current = null;
+          if (typeof URL.revokeObjectURL === "function") {
+            URL.revokeObjectURL(blobUrl);
+          }
         }
-      }, 10);
+      }, 60_000);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "加载套件 HTML 矩阵报告失败"

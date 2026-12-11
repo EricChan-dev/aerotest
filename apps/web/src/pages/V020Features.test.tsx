@@ -604,7 +604,8 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       value: { writeText: clipboardSpy },
       configurable: true,
     });
-    const createObjUrlSpy = vi.fn(() => "blob:v020-object-url");
+    let blobSeq = 0;
+    const createObjUrlSpy = vi.fn(() => `blob:v020-object-url-${++blobSeq}`);
     const revokeObjUrlSpy = vi.fn();
     Object.defineProperty(URL, "createObjectURL", {
       value: createObjUrlSpy,
@@ -616,10 +617,13 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       configurable: true,
       writable: true,
     });
+    const fakeOpenedTab = { opener: window as unknown } as Window;
     const windowOpenSpy = vi
       .spyOn(window, "open")
-      .mockImplementation(() => ({}) as Window);
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      .mockImplementation(() => fakeOpenedTab);
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
 
     useDeviceStore.setState({
       devices: {
@@ -1236,11 +1240,26 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     expect(captured.reportAuthHeader).toBe("Bearer jwt_v020_enterprise");
     expect(captured.reportWorkspaceHeader).toBe("ws_harmony_qa");
     expect(windowOpenSpy).toHaveBeenCalledWith(
-      "blob:v020-object-url",
-      "_blank",
-      "noopener"
+      "blob:v020-object-url-1",
+      "_blank"
     );
-    expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:v020-object-url");
+    expect(fakeOpenedTab.opener).toBeNull();
+    // Must NOT trigger duplicate fallback download or premature <60s revoke while new tab loads!
+    expect(anchorClickSpy).not.toHaveBeenCalled();
+    expect(revokeObjUrlSpy).not.toHaveBeenCalledWith("blob:v020-object-url-1");
+
+    // Opening a second time revokes the previous blob URL cleanly before creating the new one
+    await act(async () => {
+      htmlLink.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true })
+      );
+    });
+    await flushUi();
+    expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:v020-object-url-1");
+    expect(windowOpenSpy).toHaveBeenLastCalledWith(
+      "blob:v020-object-url-2",
+      "_blank"
+    );
 
     expect(
       container.querySelector('[data-testid="step-extracted-var-1"]')
@@ -1317,5 +1336,12 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
 
     expect(apiLog).toContain("POST /api/v1/automation/projects/import");
     expect(container.textContent).toContain("Git 导入回归工程");
+
+    // Unmounting AutomationPage revokes any active report blob URL cleanly
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:v020-object-url-2");
   });
 });
