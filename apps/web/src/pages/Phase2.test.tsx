@@ -554,7 +554,7 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
           JSON.stringify({
             id: "tc_recorded_1",
             workspaceId: "default",
-            projectId: "default",
+            projectId: "proj_default",
             ...savedCaseBody,
             createdAt: Date.now(),
             updatedAt: Date.now(),
@@ -674,6 +674,7 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     await flushUi();
 
     expect(savedCaseBody).not.toBeNull();
+    expect(savedCaseBody!["projectId"]).toBe("proj_default");
     expect(savedCaseBody!["name"]).toBe("收银台12px防抖录制用例");
     const savedSteps = savedCaseBody!["steps"] as Array<{
       type: string;
@@ -693,7 +694,7 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     const mockCompletedRun = {
       id: "run_phase2_01",
       workspaceId: "default",
-      projectId: "default",
+      projectId: "proj_default",
       caseId: "tc_auto_01",
       caseName: "跨端订单提交流程",
       deviceSerial: qinAndroidDevice.serial,
@@ -773,7 +774,7 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
         const created = {
           id: "tc_auto_01",
           workspaceId: "default",
-          projectId: "default",
+          projectId: "proj_default",
           ...body,
           createdAt: Date.now(),
           updatedAt: Date.now(),

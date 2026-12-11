@@ -1192,7 +1192,10 @@ export class RemoteSessionController {
     });
   }
 
-  async downloadScreenshot(filenamePrefix?: string): Promise<Blob | null> {
+  async downloadScreenshot(
+    filenamePrefix?: string,
+    exactFilename?: string
+  ): Promise<Blob | null> {
     if (this.disposed) {
       return null;
     }
@@ -1207,14 +1210,18 @@ export class RemoteSessionController {
       return null;
     }
 
-    const rawModel = (filenamePrefix ?? this.deviceModel).trim() || this.serial;
-    const safeModel = rawModel.replace(/[^a-zA-Z0-9._-]+/g, "_");
-    const ts = new Date()
-      .toISOString()
-      .replace(/[:.]/g, "-")
-      .replace("T", "_")
-      .slice(0, 19);
-    const filename = `AeroTest_${safeModel}_${ts}.png`;
+    let filename = exactFilename?.trim() || "";
+    if (!filename) {
+      const rawModel =
+        (filenamePrefix ?? this.deviceModel).trim() || this.serial;
+      const safeModel = rawModel.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const ts = new Date()
+        .toISOString()
+        .replace(/[:.]/g, "-")
+        .replace("T", "_")
+        .slice(0, 19);
+      filename = `AeroTest_${safeModel}_${ts}.png`;
+    }
 
     if (
       typeof document !== "undefined" &&

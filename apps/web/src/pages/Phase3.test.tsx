@@ -328,7 +328,7 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
               {
                 id: "run_healed_01",
                 workspaceId: "default",
-                projectId: "default",
+                projectId: "proj_default",
                 caseId: "tc_1",
                 caseName: "收银台自愈回归",
                 deviceSerial: qinDevice.serial,
@@ -375,7 +375,7 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
           JSON.stringify({
             id: "run_healed_01",
             workspaceId: "default",
-            projectId: "default",
+            projectId: "proj_default",
             caseId: "tc_1",
             caseName: "收银台自愈回归",
             deviceSerial: qinDevice.serial,
@@ -400,7 +400,7 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
             testCase: {
               id: "tc_ai_001",
               workspaceId: "default",
-              projectId: "default",
+              projectId: "proj_default",
               name: "AI 生成收银台登录回归",
               description: "由 AI 结合实时 UI 控件树自动生成",
               platform: "android",

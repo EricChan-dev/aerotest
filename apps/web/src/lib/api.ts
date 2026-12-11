@@ -1046,7 +1046,32 @@ export async function getTestSuiteRun(id: string): Promise<TestSuiteRun> {
 }
 
 export function getSuiteRunHtmlReportUrl(id: string): string {
-  return `/api/v1/automation/suite-runs/${encodeURIComponent(id)}/report.html`;
+  const base = `/api/v1/automation/suite-runs/${encodeURIComponent(id)}/report.html`;
+  const ws = getActiveWorkspaceId();
+  if (ws && ws !== "default") {
+    return `${base}?workspaceId=${encodeURIComponent(ws)}`;
+  }
+  return base;
+}
+
+export async function fetchSuiteRunHtmlReport(id: string): Promise<string> {
+  const headers = new Headers();
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
+  const res = await fetch(getSuiteRunHtmlReportUrl(id), {
+    method: "GET",
+    credentials: "include",
+    headers,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw createApiErrorFromBody(res.status, res.statusText, parseJsonSafe(text));
+  }
+  return text;
 }
 
 // --- Phase 2: 1-to-N Element-Semantic Multi-Device Sync ---

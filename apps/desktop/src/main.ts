@@ -279,11 +279,11 @@ function createMainWindow(): BrowserWindow {
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const width = Math.min(
     1440,
-    Math.max(900, Math.floor(workArea.width * 0.9))
+    Math.max(900, Math.floor(workArea.width * 0.88))
   );
   const height = Math.min(
     920,
-    Math.max(600, Math.floor(workArea.height * 0.9))
+    Math.max(600, Math.floor(workArea.height * 0.88))
   );
 
   const win = new BrowserWindow({

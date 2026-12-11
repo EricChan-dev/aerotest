@@ -1,9 +1,11 @@
-import type {
-  LocatorStrategy,
-  Project,
-  StepErrorPolicy,
-  StepType,
-  TestStep,
+import {
+  DEFAULT_PROJECT_ID,
+  DEFAULT_PROJECT_NAME,
+  type LocatorStrategy,
+  type Project,
+  type StepErrorPolicy,
+  type StepType,
+  type TestStep,
 } from "@aerotest/protocol";
 import {
   AlertCircle,
@@ -56,7 +58,7 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
   onChangeSteps,
 }) => {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState<string>("default");
+  const [projectId, setProjectId] = useState<string>(DEFAULT_PROJECT_ID);
   const [newProjectName, setNewProjectName] = useState("");
   const [creatingProject, setCreatingProject] = useState(false);
 
@@ -70,8 +72,11 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
       const list = await listProjects();
       setProjects(list);
       if (list.length > 0) {
+        const defaultResolved =
+          list.find((p) => p.id === DEFAULT_PROJECT_ID || p.id === "default")
+            ?.id ?? list[0]!.id;
         setProjectId((prev) =>
-          list.some((p) => p.id === prev) ? prev : list[0]!.id
+          list.some((p) => p.id === prev) ? prev : defaultResolved
         );
       }
     } catch {
@@ -162,8 +167,14 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
     setError(null);
     setSavedNotice(null);
     try {
+      const resolvedProjId =
+        projectId ||
+        projects.find((p) => p.id === DEFAULT_PROJECT_ID || p.id === "default")
+          ?.id ||
+        projects[0]?.id ||
+        DEFAULT_PROJECT_ID;
       const saved = await createTestCase({
-        projectId: projectId || "default",
+        projectId: resolvedProjId,
         name: trimmedName,
         description: `由远控工作台非阻塞语义录制生成 (${steps.length} 步)`,
         platform,
@@ -687,14 +698,17 @@ export const RecorderDrawer: React.FC<RecorderDrawerProps> = ({
             onChange={(e) => setProjectId(e.target.value)}
             className="h-7 flex-1 rounded-lg border border-subtle bg-surface px-2 text-xs text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
           >
-            <option value="default">默认项目 (default)</option>
-            {projects
-              .filter((p) => p.id !== "default")
-              .map((p) => (
+            {projects.length === 0 ? (
+              <option value={DEFAULT_PROJECT_ID}>
+                {DEFAULT_PROJECT_NAME} ({DEFAULT_PROJECT_ID})
+              </option>
+            ) : (
+              projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
-              ))}
+              ))
+            )}
           </select>
           <input
             type="text"

@@ -1,5 +1,6 @@
 import {
   decodeFrame,
+  DEFAULT_PROJECT_ID,
   DeviceCommandType,
   encodeJpegFrame,
   FrameType,
@@ -13,6 +14,7 @@ import {
   setAccessToken,
   setActiveWorkspaceId,
   setCachedAuthMode,
+  WORKSPACE_HEADER_NAME,
 } from "../lib/api";
 import { safeCopyText } from "../lib/clipboard";
 import { useDeviceStore } from "../stores/deviceStore";
@@ -593,21 +595,30 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
   });
 
   it("orchestrates AutomationPage Test Suites, CI Webhook copy/regen, extractText/ifExistsTap/includeCase steps, Suite HTML matrix report, and YAML export/import", async () => {
+    setAccessToken("jwt_v020_enterprise");
+    setActiveWorkspaceId("ws_harmony_qa", false);
+    useWorkspaceStore.setState({ workspaceId: "ws_harmony_qa" });
+
     const clipboardSpy = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: clipboardSpy },
       configurable: true,
     });
+    const createObjUrlSpy = vi.fn(() => "blob:v020-object-url");
+    const revokeObjUrlSpy = vi.fn();
     Object.defineProperty(URL, "createObjectURL", {
-      value: vi.fn(() => "blob:yaml-bundle"),
+      value: createObjUrlSpy,
       configurable: true,
       writable: true,
     });
     Object.defineProperty(URL, "revokeObjectURL", {
-      value: vi.fn(),
+      value: revokeObjUrlSpy,
       configurable: true,
       writable: true,
     });
+    const windowOpenSpy = vi
+      .spyOn(window, "open")
+      .mockImplementation(() => ({}) as Window);
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     useDeviceStore.setState({
@@ -620,16 +631,24 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     const apiLog: string[] = [];
     const captured: {
       casePayload: Record<string, unknown> | null;
+      updatedCustomCasePayload: Record<string, unknown> | null;
+      updatedSuiteTokenPayload: Record<string, unknown> | null;
       projectPayload: Record<string, unknown> | null;
+      reportAuthHeader: string | null;
+      reportWorkspaceHeader: string | null;
     } = {
       casePayload: null,
+      updatedCustomCasePayload: null,
+      updatedSuiteTokenPayload: null,
       projectPayload: null,
+      reportAuthHeader: null,
+      reportWorkspaceHeader: null,
     };
 
     const loginSetupCase = {
       id: "tc_setup_login",
-      workspaceId: "default",
-      projectId: "default",
+      workspaceId: "ws_harmony_qa",
+      projectId: DEFAULT_PROJECT_ID,
       name: "公共前置登录",
       description: "公共子用例",
       platform: "harmonyos",
@@ -650,9 +669,34 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       updatedAt: 1000,
     };
 
+    const customProjectCase = {
+      id: "tc_custom_pay",
+      workspaceId: "ws_harmony_qa",
+      projectId: "proj_custom_pay",
+      name: "支付专享回归用例",
+      description: "归属独立支付项目",
+      platform: "harmonyos",
+      folder: "支付中心",
+      priority: "P1",
+      tags: ["支付"],
+      steps: [
+        {
+          id: "sp1",
+          order: 1,
+          name: "点击去支付",
+          type: "tap" as const,
+          strategy: "text" as const,
+          selector: "去支付",
+        },
+      ],
+      createdAt: 1100,
+      updatedAt: 1100,
+    };
+
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = init?.method ?? "GET";
+      const reqHeaders = new Headers(init?.headers);
       apiLog.push(`${method} ${url}`);
 
       if (url.endsWith("/api/v1/projects")) {
@@ -660,13 +704,22 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
           JSON.stringify({
             projects: [
               {
-                id: "default",
-                workspaceId: "default",
-                name: "默认项目",
+                id: DEFAULT_PROJECT_ID,
+                workspaceId: "ws_harmony_qa",
+                name: "默认测试项目",
                 description: "核心三端工程",
                 variables: { APP_PKG: "com.aerotest.shop" },
                 popupWatchers: [],
                 createdAt: 1000,
+              },
+              {
+                id: "proj_custom_pay",
+                workspaceId: "ws_harmony_qa",
+                name: "支付核心项目",
+                description: "独立收银台工程",
+                variables: {},
+                popupWatchers: [],
+                createdAt: 1050,
               },
             ],
           }),
@@ -675,7 +728,20 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       }
       if (url.includes("/api/v1/test-cases") && method === "GET") {
         return new Response(
-          JSON.stringify({ testCases: [loginSetupCase] }),
+          JSON.stringify({ testCases: [loginSetupCase, customProjectCase] }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/test-cases/tc_custom_pay") && method === "PUT") {
+        captured.updatedCustomCasePayload = JSON.parse(
+          String(init?.body || "{}")
+        );
+        return new Response(
+          JSON.stringify({
+            ...customProjectCase,
+            ...captured.updatedCustomCasePayload,
+            updatedAt: 1500,
+          }),
           { status: 200 }
         );
       }
@@ -694,8 +760,8 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         return new Response(
           JSON.stringify({
             id: "tc_order_extract",
-            workspaceId: "default",
-            projectId: "default",
+            workspaceId: "ws_harmony_qa",
+            projectId: DEFAULT_PROJECT_ID,
             ...captured.casePayload,
             createdAt: 2000,
             updatedAt: 2000,
@@ -709,8 +775,8 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       if (url.includes("/api/v1/test-runs")) {
         const sampleRun = {
           id: "run_v020_01",
-          workspaceId: "default",
-          projectId: "default",
+          workspaceId: "ws_harmony_qa",
+          projectId: DEFAULT_PROJECT_ID,
           caseId: "tc_order_extract",
           caseName: "鸿蒙下单提取订单号",
           deviceSerial: mate70HarmonyNext.serial,
@@ -752,8 +818,8 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         return new Response(
           JSON.stringify({
             id: "suite_smoke_01",
-            workspaceId: "default",
-            projectId: "default",
+            workspaceId: "ws_harmony_qa",
+            projectId: "proj_custom_pay",
             name: body.name,
             description: body.description || "",
             setupCaseId: body.setupCaseId,
@@ -770,11 +836,16 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         url.includes("/api/v1/automation/suites/suite_smoke_01?regenerateToken=true") &&
         method === "PUT"
       ) {
+        captured.updatedSuiteTokenPayload = JSON.parse(
+          String(init?.body || "{}")
+        );
         return new Response(
           JSON.stringify({
             id: "suite_smoke_01",
-            workspaceId: "default",
-            projectId: "default",
+            workspaceId: "ws_harmony_qa",
+            projectId:
+              (captured.updatedSuiteTokenPayload?.projectId as string) ||
+              "proj_custom_pay",
             name: "三端核心交易冒烟套件",
             description: "",
             setupCaseId: "tc_setup_login",
@@ -793,8 +864,8 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         return new Response(
           JSON.stringify({
             id: "srun_matrix_01",
-            workspaceId: "default",
-            projectId: "default",
+            workspaceId: "ws_harmony_qa",
+            projectId: "proj_custom_pay",
             suiteId: "suite_smoke_01",
             suiteName: "三端核心交易冒烟套件",
             triggerSource: "manual",
@@ -811,14 +882,30 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
           { status: 201 }
         );
       }
+      if (
+        url.includes(
+          "/api/v1/automation/suite-runs/srun_matrix_01/report.html"
+        ) &&
+        method === "GET"
+      ) {
+        captured.reportAuthHeader = reqHeaders.get("Authorization");
+        captured.reportWorkspaceHeader = reqHeaders.get(WORKSPACE_HEADER_NAME);
+        return new Response(
+          "<!doctype html><html><body><h1>Suite Matrix Report</h1></body></html>",
+          {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        );
+      }
       if (url.includes("/api/v1/automation/suite-runs")) {
         return new Response(
           JSON.stringify({
             suiteRuns: [
               {
                 id: "srun_matrix_01",
-                workspaceId: "default",
-                projectId: "default",
+                workspaceId: "ws_harmony_qa",
+                projectId: "proj_custom_pay",
                 suiteId: "suite_smoke_01",
                 suiteName: "三端核心交易冒烟套件",
                 triggerSource: "manual",
@@ -838,14 +925,14 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         );
       }
       if (
-        url.endsWith("/api/v1/automation/projects/default") &&
+        url.endsWith(`/api/v1/automation/projects/${DEFAULT_PROJECT_ID}`) &&
         method === "PUT"
       ) {
         captured.projectPayload = JSON.parse(String(init?.body || "{}"));
         return new Response(
           JSON.stringify({
-            id: "default",
-            workspaceId: "default",
+            id: DEFAULT_PROJECT_ID,
+            workspaceId: "ws_harmony_qa",
             ...captured.projectPayload,
             createdAt: 1000,
             updatedAt: 4000,
@@ -853,10 +940,17 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
           { status: 200 }
         );
       }
-      if (url.includes("/api/v1/automation/projects/default/export?format=yaml")) {
-        return new Response("version: v0.2.0\nproject:\n  name: 默认项目\n", {
-          status: 200,
-        });
+      if (
+        url.includes(
+          `/api/v1/automation/projects/${DEFAULT_PROJECT_ID}/export?format=yaml`
+        )
+      ) {
+        return new Response(
+          "version: v0.2.0\nproject:\n  name: 默认测试项目\n",
+          {
+            status: 200,
+          }
+        );
       }
       if (
         url.endsWith("/api/v1/automation/projects/import") &&
@@ -868,7 +962,7 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
             exportedAt: 5000,
             project: {
               id: "proj_imported_01",
-              workspaceId: "default",
+              workspaceId: "ws_harmony_qa",
               name: "Git 导入回归工程",
               description: "",
               createdAt: 5000,
@@ -888,6 +982,36 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       root?.render(<AutomationPage currentUser={adminUser} />);
     });
     await flushUi();
+
+    // Verify top project filter has no duplicate "default" option and resolves seeded "proj_default"
+    const projFilterSelect = container.querySelector(
+      'select[aria-label="项目筛选"]'
+    ) as HTMLSelectElement;
+    const projOptionValues = Array.from(projFilterSelect.options).map(
+      (o) => o.value
+    );
+    expect(projOptionValues).toEqual(["", "proj_default", "proj_custom_pay"]);
+
+    // Verify editing an existing non-default project TestCase while filter is "" preserves its original projectId!
+    const customCaseItem = Array.from(
+      container.querySelectorAll("div, button, span")
+    ).find((el) => el.textContent === "支付专享回归用例") as HTMLElement;
+    expect(customCaseItem).toBeDefined();
+    await act(async () => {
+      customCaseItem.click();
+    });
+    await flushUi();
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="save-case-btn"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await flushUi();
+    expect(captured.updatedCustomCasePayload?.projectId).toBe(
+      "proj_custom_pay"
+    );
 
     // 1. Clone existing case
     const cloneBtn = container.querySelector(
@@ -987,6 +1111,7 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     });
     await flushUi();
 
+    expect(captured.casePayload?.projectId).toBe(DEFAULT_PROJECT_ID);
     expect(captured.casePayload?.platform).toBe("harmonyos");
     expect(captured.casePayload?.priority).toBe("P0");
     expect(captured.casePayload?.folder).toBe("交易中心/收银台");
@@ -1068,6 +1193,10 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       ).click();
     });
     await flushUi();
+    // Preserves suite's non-default projectId ("proj_custom_pay") when top filter is ""!
+    expect(captured.updatedSuiteTokenPayload?.projectId).toBe(
+      "proj_custom_pay"
+    );
     expect(
       container.querySelector('[data-testid="suite-webhook-curl"]')?.textContent
     ).toContain("whk_rotated_token_999");
@@ -1090,14 +1219,29 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     });
     await flushUi();
 
-    // 4. Verify Runs Tab renders Suite Matrix HTML Report link + Step extractedVar & dismissedPopups badges
+    // 4. Verify Runs Tab renders Suite Matrix HTML Report link (with workspaceId) & authenticated click fetch -> Blob open + URL revoke
     const htmlLink = container.querySelector(
       '[data-testid="suite-report-html-link-srun_matrix_01"]'
     ) as HTMLAnchorElement;
     expect(htmlLink).not.toBeNull();
     expect(htmlLink.getAttribute("href")).toBe(
-      "/api/v1/automation/suite-runs/srun_matrix_01/report.html"
+      "/api/v1/automation/suite-runs/srun_matrix_01/report.html?workspaceId=ws_harmony_qa"
     );
+    await act(async () => {
+      htmlLink.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true })
+      );
+    });
+    await flushUi();
+    expect(captured.reportAuthHeader).toBe("Bearer jwt_v020_enterprise");
+    expect(captured.reportWorkspaceHeader).toBe("ws_harmony_qa");
+    expect(windowOpenSpy).toHaveBeenCalledWith(
+      "blob:v020-object-url",
+      "_blank",
+      "noopener"
+    );
+    expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:v020-object-url");
+
     expect(
       container.querySelector('[data-testid="step-extracted-var-1"]')
         ?.textContent
@@ -1107,7 +1251,7 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
         ?.textContent
     ).toContain("已消弹窗: 允许");
 
-    // 5. Open Project Settings & YAML Import/Export Modal
+    // 5. Open Project Settings & YAML Import/Export Modal -> defaults to "proj_default" and hides delete button
     await act(async () => {
       (
         container.querySelector(
@@ -1116,6 +1260,11 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       ).click();
     });
     await flushUi();
+
+    const modalEl = container.querySelector(
+      '[data-testid="project-settings-yaml-modal"]'
+    ) as HTMLElement;
+    expect(modalEl.textContent).not.toContain("删除此项目");
 
     await act(async () => {
       (

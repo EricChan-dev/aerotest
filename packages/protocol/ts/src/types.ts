@@ -411,6 +411,9 @@ export interface TestCase {
   updatedAt: number;
 }
 
+export const DEFAULT_PROJECT_ID = "proj_default";
+export const DEFAULT_PROJECT_NAME = "默认测试项目";
+
 export interface PopupWatcherRule {
   id: string;
   name: string;

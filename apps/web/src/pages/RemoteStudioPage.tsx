@@ -658,11 +658,13 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   }, []);
 
   const handleToolbarScreenshot = useCallback(async () => {
-    let blob = (await decoderRef.current?.capturePngBlob()) ?? null;
-    if (!blob && controllerRef.current) {
-      blob = await controllerRef.current.downloadScreenshot(device.serial);
+    const safeSerial = device.serial.replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const filename = `aerotest-${safeSerial}-${Date.now()}.png`;
+    if (controllerRef.current) {
+      await controllerRef.current.downloadScreenshot(device.serial, filename);
       return;
     }
+    const blob = (await decoderRef.current?.capturePngBlob()) ?? null;
     if (!blob) {
       return;
     }
@@ -671,8 +673,6 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       typeof URL !== "undefined" &&
       typeof URL.createObjectURL === "function"
     ) {
-      const safeSerial = device.serial.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      const filename = `aerotest-${safeSerial}-${Date.now()}.png`;
       const objUrl = URL.createObjectURL(blob);
       try {
         const anchor = document.createElement("a");

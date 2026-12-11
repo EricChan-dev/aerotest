@@ -483,12 +483,15 @@ describe("RemoteSessionController", () => {
     controller.dispose(false);
   });
 
-  it("decodes 0x08/0x09 PCM_S16LE WebAudio frames with 180ms drift clamping, supports mute/volume/rotate helpers, and auto-reconnects on Wi-Fi drop", async () => {
-    // 1. Verify WebAudioStreamPlayer PCM conversion, GainNode mute, and >0.18s drift clamping
+  it("decodes 0x08/0x09 PCM_S16LE WebAudio frames with 180ms drift clamping, drops packets cleanly when suspended or muted, supports volume/rotate helpers, and auto-reconnects on Wi-Fi drop", async () => {
+    // 1. Verify WebAudioStreamPlayer PCM conversion, GainNode mute, suspended/muted zero-node drop, and >0.18s drift clamping
     let fakeCurrentTime = 1.0;
-    let fakeState = "suspended";
+    let fakeState = "running";
+    let allowAutoResume = true;
     let resumeCalls = 0;
     let closeCalls = 0;
+    let createBufferCalls = 0;
+    let createBufferSourceCalls = 0;
     let latestGain = -1;
     const scheduledStarts: Array<{ when: number; left0: number; right0: number }> =
       [];
@@ -516,6 +519,7 @@ describe("RemoteSessionController", () => {
         return gainObj;
       },
       createBuffer: (numCh: number, len: number, sr: number): AudioBufferLike => {
+        createBufferCalls++;
         const channels = Array.from({ length: numCh }, () => new Float32Array(len));
         return {
           duration: len / sr,
@@ -526,6 +530,7 @@ describe("RemoteSessionController", () => {
         };
       },
       createBufferSource: () => {
+        createBufferSourceCalls++;
         const node = {
           buffer: null as AudioBufferLike | null,
           connect: vi.fn(),
@@ -541,7 +546,9 @@ describe("RemoteSessionController", () => {
       },
       resume: async () => {
         resumeCalls++;
-        fakeState = "running";
+        if (allowAutoResume) {
+          fakeState = "running";
+        }
       },
       close: async () => {
         closeCalls++;
@@ -609,7 +616,6 @@ describe("RemoteSessionController", () => {
     pcmView.setInt16(6, -16384, true); // R1 = -0.5
 
     ws1.pushUpstreamFrame(encodeAudioPacketFrame(200, pcmBytes));
-    expect(resumeCalls).toBe(1);
     expect(latestGain).toBe(1);
     expect(scheduledStarts).toHaveLength(1);
     expect(scheduledStarts[0]?.when).toBeCloseTo(1.02, 4);
@@ -622,15 +628,40 @@ describe("RemoteSessionController", () => {
     expect(scheduledStarts).toHaveLength(2);
     expect(scheduledStarts[1]?.when).toBeCloseTo(0.52, 4); // Clamped to now + 0.02!
 
-    // Mute & unmute toggle
+    // Mute drops incoming PCM packets immediately with ZERO AudioBuffer / AudioBufferSourceNode allocations
+    const sourcesBeforeMute = createBufferSourceCalls;
+    const buffersBeforeMute = createBufferCalls;
     controller.setAudioMuted(true);
     expect(controller.isAudioMuted()).toBe(true);
     expect(latestGain).toBe(0);
     expect(statsList.at(-1)?.audioMuted).toBe(true);
 
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(350, pcmBytes));
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(360, pcmBytes));
+    expect(createBufferSourceCalls).toBe(sourcesBeforeMute);
+    expect(createBufferCalls).toBe(buffersBeforeMute);
+
+    // Suspended AudioContext (before user gesture unlocks autoplay) also drops packets cleanly without piling up nodes
+    fakeState = "suspended";
+    allowAutoResume = false;
     controller.setAudioMuted(false);
     expect(controller.isAudioMuted()).toBe(false);
     expect(latestGain).toBe(1);
+    expect(resumeCalls).toBeGreaterThanOrEqual(1);
+
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(400, pcmBytes));
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(420, pcmBytes));
+    expect(createBufferSourceCalls).toBe(sourcesBeforeMute);
+    expect(createBufferCalls).toBe(buffersBeforeMute);
+
+    // Once user gesture unlocks AudioContext to "running", fresh packets schedule cleanly at currentTime + 0.02
+    allowAutoResume = true;
+    fakeCurrentTime = 4.0;
+    controller.unlockAudio();
+    expect(fakeState).toBe("running");
+    ws1.pushUpstreamFrame(encodeAudioPacketFrame(450, pcmBytes));
+    expect(createBufferSourceCalls).toBe(sourcesBeforeMute + 1);
+    expect(scheduledStarts.at(-1)?.when).toBeCloseTo(4.02, 4);
 
     // Verify rotateScreen / volumeUp / volumeDown / volumeMute helpers
     const countBeforeCmds = ws1.sentFrames.length;

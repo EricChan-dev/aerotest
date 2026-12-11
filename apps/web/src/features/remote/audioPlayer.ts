@@ -153,6 +153,10 @@ export class WebAudioStreamPlayer {
     ) {
       return;
     }
+    if (this.muted) {
+      this.nextPlayTime = 0;
+      return;
+    }
 
     const { sampleRate, channels } = this.config;
     const bytesPerFrame = channels * 2;
@@ -167,8 +171,12 @@ export class WebAudioStreamPlayer {
     }
     const { ctx, gain } = active;
 
-    if (ctx.state === "suspended" && !this.muted) {
+    if (ctx.state === "suspended") {
       void ctx.resume().catch(() => undefined);
+    }
+    if (ctx.state !== "running") {
+      this.nextPlayTime = 0;
+      return;
     }
 
     const audioBuffer = ctx.createBuffer(channels, frameCount, sampleRate);
@@ -214,6 +222,9 @@ export class WebAudioStreamPlayer {
       return;
     }
     this.muted = muted;
+    if (muted) {
+      this.nextPlayTime = 0;
+    }
     if (this.gainNode) {
       this.gainNode.gain.value = muted ? 0 : 1;
     }

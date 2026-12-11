@@ -1,6 +1,8 @@
 import {
   type AIRunAnalysisResponse,
   type AuthUser,
+  DEFAULT_PROJECT_ID,
+  DEFAULT_PROJECT_NAME,
   effectiveDevicePlatform,
   isHarmonyOSDevice,
   type LocatorStrategy,
@@ -72,6 +74,7 @@ import {
   deleteTestCase,
   deleteTestSuite,
   exportProjectBundle,
+  fetchSuiteRunHtmlReport,
   generateAICase,
   getSuiteRunHtmlReportUrl,
   getTestRun,
@@ -123,6 +126,18 @@ const PRIORITY_BADGE_STYLES: Record<string, string> = {
   P2: "border-blue-500/40 bg-blue-500/15 text-blue-700 dark:text-blue-300",
   P3: "border-slate-500/35 bg-slate-500/15 text-[var(--text-secondary)]",
 };
+
+function resolveDefaultProjectId(list: Project[]): string {
+  return (
+    list.find((p) => p.id === DEFAULT_PROJECT_ID || p.id === "default")?.id ??
+    list[0]?.id ??
+    DEFAULT_PROJECT_ID
+  );
+}
+
+function isSeededDefaultProjectId(id: string): boolean {
+  return id === DEFAULT_PROJECT_ID || id === "default";
+}
 
 function createDefaultStep(order: number): TestStep {
   return {
@@ -205,6 +220,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   // Case Editor State
   const [editingCaseId, setEditingCaseId] = useState<string | null>(null);
+  const [editingCaseProjectId, setEditingCaseProjectId] = useState<string>("");
   const [caseName, setCaseName] = useState("新自动化用例");
   const [caseDesc, setCaseDesc] = useState("");
   const [casePlatform, setCasePlatform] = useState<string>("android");
@@ -219,6 +235,8 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   // Suite Editor State
   const [editingSuiteId, setEditingSuiteId] = useState<string | null>(null);
+  const [editingSuiteProjectId, setEditingSuiteProjectId] =
+    useState<string>("");
   const [suiteName, setSuiteName] = useState("");
   const [suiteDesc, setSuiteDesc] = useState("");
   const [suiteSetupCaseId, setSuiteSetupCaseId] = useState<string>("");
@@ -229,11 +247,16 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   const [savingSuite, setSavingSuite] = useState(false);
   const [regeneratingToken, setRegeneratingToken] = useState(false);
   const [copiedWebhookOk, setCopiedWebhookOk] = useState(false);
+  const [openingReportSuiteRunId, setOpeningReportSuiteRunId] = useState<
+    string | null
+  >(null);
 
   // Project Settings & YAML/JSON Import/Export Modal State
   const [projectModalOpen, setProjectModalOpen] = useState(false);
-  const [settingsProjectId, setSettingsProjectId] = useState<string>("default");
-  const [projEditName, setProjEditName] = useState("默认项目");
+  const [settingsProjectId, setSettingsProjectId] =
+    useState<string>(DEFAULT_PROJECT_ID);
+  const [projEditName, setProjEditName] =
+    useState<string>(DEFAULT_PROJECT_NAME);
   const [projEditDesc, setProjEditDesc] = useState("");
   const [projEditArchived, setProjEditArchived] = useState(false);
   const [projVarRows, setProjVarRows] = useState<ProjectVarDraftRow[]>([]);
@@ -295,6 +318,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const resetEditorToBlank = useCallback(() => {
     setEditingCaseId(null);
+    setEditingCaseProjectId("");
     setCaseName("新自动化用例");
     setCaseDesc("");
     setCasePlatform("android");
@@ -307,6 +331,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const resetSuiteEditorToBlank = useCallback(() => {
     setEditingSuiteId(null);
+    setEditingSuiteProjectId("");
     setSuiteName("");
     setSuiteDesc("");
     setSuiteSetupCaseId("");
@@ -318,6 +343,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const selectSuiteIntoEditor = useCallback((suite: TestSuite) => {
     setEditingSuiteId(suite.id);
+    setEditingSuiteProjectId(suite.projectId || "");
     setSuiteName(suite.name);
     setSuiteDesc(suite.description || "");
     setSuiteSetupCaseId(suite.setupCaseId || "");
@@ -439,6 +465,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const selectCaseIntoEditor = (tc: TestCase) => {
     setEditingCaseId(tc.id);
+    setEditingCaseProjectId(tc.projectId || "");
     setCaseName(tc.name);
     setCaseDesc(tc.description || "");
     setCasePlatform(tc.platform || "android");
@@ -455,6 +482,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const handleStartNewCase = () => {
     setEditingCaseId(null);
+    setEditingCaseProjectId("");
     setCaseName("");
     setCaseDesc("");
     setCasePlatform("android");
@@ -550,11 +578,12 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
 
   const populateProjectSettingsForm = useCallback(
     (projId: string) => {
-      const targetId = projId || "default";
+      const targetId = projId || resolveDefaultProjectId(projects);
       setSettingsProjectId(targetId);
       const found = projects.find((p) => p.id === targetId);
       setProjEditName(
-        found?.name || (targetId === "default" ? "默认项目" : targetId)
+        found?.name ||
+          (isSeededDefaultProjectId(targetId) ? DEFAULT_PROJECT_NAME : targetId)
       );
       setProjEditDesc(found?.description || "");
       setProjEditArchived(Boolean(found?.archived));
@@ -576,7 +605,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   );
 
   const handleOpenProjectSettingsModal = () => {
-    const targetId = selectedProjectId || "default";
+    const targetId = selectedProjectId || resolveDefaultProjectId(projects);
     populateProjectSettingsForm(targetId);
     setProjectModalOpen(true);
   };
@@ -651,7 +680,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
   };
 
   const handleDeleteCurrentProject = async () => {
-    if (settingsProjectId === "default" || savingProjSettings) {
+    if (isSeededDefaultProjectId(settingsProjectId) || savingProjSettings) {
       return;
     }
     setSavingProjSettings(true);
@@ -778,8 +807,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
         .split(/[,，]/)
         .map((t) => t.trim())
         .filter(Boolean);
+      const existingCaseProjId = editingCaseId
+        ? cases.find((c) => c.id === editingCaseId)?.projectId ||
+          editingCaseProjectId
+        : "";
+      const targetCaseProjId = editingCaseId
+        ? existingCaseProjId ||
+          selectedProjectId ||
+          resolveDefaultProjectId(projects)
+        : selectedProjectId || resolveDefaultProjectId(projects);
       const payload = {
-        projectId: selectedProjectId || "default",
+        projectId: targetCaseProjId,
         name: trimmed,
         description: caseDesc.trim(),
         platform: casePlatform,
@@ -793,6 +831,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
         : await createTestCase(payload);
 
       setEditingCaseId(saved.id);
+      setEditingCaseProjectId(saved.projectId || targetCaseProjId);
       setCases((prev) => {
         const exists = prev.some((c) => c.id === saved.id);
         return exists
@@ -855,8 +894,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const existingSuiteProjId = editingSuiteId
+        ? suites.find((s) => s.id === editingSuiteId)?.projectId ||
+          editingSuiteProjectId
+        : "";
+      const targetSuiteProjId = editingSuiteId
+        ? existingSuiteProjId ||
+          selectedProjectId ||
+          resolveDefaultProjectId(projects)
+        : selectedProjectId || resolveDefaultProjectId(projects);
       const payload = {
-        projectId: selectedProjectId || "default",
+        projectId: targetSuiteProjId,
         name: trimmed,
         description: suiteDesc.trim(),
         setupCaseId: suiteSetupCaseId || undefined,
@@ -889,10 +937,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setRegeneratingToken(true);
     setError(null);
     try {
+      const existingSuiteProjId =
+        suites.find((s) => s.id === editingSuiteId)?.projectId ||
+        editingSuiteProjectId;
+      const targetSuiteProjId =
+        existingSuiteProjId ||
+        selectedProjectId ||
+        resolveDefaultProjectId(projects);
       const updated = await updateTestSuite(
         editingSuiteId,
         {
-          projectId: selectedProjectId || "default",
+          projectId: targetSuiteProjId,
           name: suiteName.trim() || "测试套件",
           description: suiteDesc.trim(),
           setupCaseId: suiteSetupCaseId || undefined,
@@ -993,7 +1048,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setNotice(null);
     try {
       const resp = await generateAICase({
-        projectId: selectedProjectId || "default",
+        projectId: selectedProjectId || resolveDefaultProjectId(projects),
         name: aiGenName.trim() || undefined,
         prompt,
         platform: aiGenPlatform,
@@ -1158,7 +1213,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
     setError(null);
     try {
       const created = await saveElement({
-        projectId: selectedProjectId || "default",
+        projectId: selectedProjectId || resolveDefaultProjectId(projects),
         name: elName.trim(),
         platform: elPlatform,
         strategy: elStrategy,
@@ -1180,6 +1235,57 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
       setError(err instanceof Error ? err.message : "保存元素失败");
     } finally {
       setSavingElement(false);
+    }
+  };
+
+  const handleOpenSuiteHtmlReport = async (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    sr: TestSuiteRun
+  ) => {
+    e.preventDefault();
+    if (openingReportSuiteRunId === sr.id) {
+      return;
+    }
+    setOpeningReportSuiteRunId(sr.id);
+    setError(null);
+    try {
+      const html = await fetchSuiteRunHtmlReport(sr.id);
+      if (
+        typeof URL === "undefined" ||
+        typeof URL.createObjectURL !== "function"
+      ) {
+        return;
+      }
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+      let openedWindow: Window | null = null;
+      if (typeof window !== "undefined" && typeof window.open === "function") {
+        try {
+          openedWindow = window.open(blobUrl, "_blank", "noopener");
+        } catch {
+          openedWindow = null;
+        }
+      }
+      if (!openedWindow && typeof document !== "undefined") {
+        const anchor = document.createElement("a");
+        anchor.href = blobUrl;
+        anchor.download = `aerotest-suite-report-${sr.id}.html`;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      setTimeout(() => {
+        if (typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(blobUrl);
+        }
+      }, 10);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "加载套件 HTML 矩阵报告失败"
+      );
+    } finally {
+      setOpeningReportSuiteRunId(null);
     }
   };
 
@@ -1352,14 +1458,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
             className="h-8 rounded-lg border border-subtle bg-canvas px-2.5 text-xs text-[var(--text-primary)] focus:border-blue-500 focus:outline-none"
           >
             <option value="">全部项目</option>
-            <option value="default">默认项目 (default)</option>
-            {projects
-              .filter((p) => p.id !== "default")
-              .map((p) => (
+            {projects.length === 0 ? (
+              <option value={DEFAULT_PROJECT_ID}>
+                {DEFAULT_PROJECT_NAME} ({DEFAULT_PROJECT_ID})
+              </option>
+            ) : (
+              projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
-              ))}
+              ))
+            )}
           </select>
 
           <form
@@ -2977,10 +3086,15 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                           href={getSuiteRunHtmlReportUrl(sr.id)}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={(e) => void handleOpenSuiteHtmlReport(e, sr)}
                           data-testid={`suite-report-html-link-${sr.id}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-600 hover:text-white dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white"
                         >
-                          <ExternalLink className="h-3 w-3" />
+                          {openingReportSuiteRunId === sr.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <ExternalLink className="h-3 w-3" />
+                          )}
                           <span>查看 / 下载 HTML 矩阵报告</span>
                         </a>
                       </div>
@@ -3377,14 +3491,17 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                     }
                     className="h-8 rounded-lg border border-subtle bg-surface px-2.5 text-xs text-[var(--text-primary)]"
                   >
-                    <option value="default">默认项目 (default)</option>
-                    {projects
-                      .filter((p) => p.id !== "default")
-                      .map((p) => (
+                    {projects.length === 0 ? (
+                      <option value={DEFAULT_PROJECT_ID}>
+                        {DEFAULT_PROJECT_NAME} ({DEFAULT_PROJECT_ID})
+                      </option>
+                    ) : (
+                      projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name} ({p.id})
                         </option>
-                      ))}
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -3647,7 +3764,7 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
                       />
                       <span>归档此项目</span>
                     </label>
-                    {settingsProjectId !== "default" && (
+                    {!isSeededDefaultProjectId(settingsProjectId) && (
                       <button
                         type="button"
                         onClick={() => void handleDeleteCurrentProject()}

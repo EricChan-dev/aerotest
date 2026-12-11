@@ -1,4 +1,8 @@
-import type { UIHierarchyResult, UINode } from "@aerotest/protocol";
+import {
+  DEFAULT_PROJECT_ID,
+  type UIHierarchyResult,
+  type UINode,
+} from "@aerotest/protocol";
 import {
   AlertCircle,
   BookmarkPlus,
@@ -16,7 +20,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { extractNodeSemanticBinding } from "../features/automation/recorderEngine";
-import { saveElement } from "../lib/api";
+import { listProjects, saveElement } from "../lib/api";
 import { safeCopyText } from "../lib/clipboard";
 import {
   collectAncestorIds,
@@ -242,8 +246,15 @@ export const UIInspectorPanel: React.FC<UIInspectorPanelProps> = ({
           : hierarchy?.dumpSource === "harmony_uitest"
             ? "harmonyos"
             : platform;
+      const projList = await listProjects().catch(() => []);
+      const resolvedProjectId =
+        projList.find(
+          (p) => p.id === DEFAULT_PROJECT_ID || p.id === "default"
+        )?.id ??
+        projList[0]?.id ??
+        DEFAULT_PROJECT_ID;
       const saved = await saveElement({
-        projectId: "default",
+        projectId: resolvedProjectId,
         name: elName,
         platform: effectivePlatform,
         strategy: binding.strategy,
