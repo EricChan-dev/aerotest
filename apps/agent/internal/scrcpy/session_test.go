@@ -1327,6 +1327,7 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ctrlPackets := make(chan []byte, 16)
 	mockADB := newMockScrcpyADB(func(_ int, cmd string, ln net.Listener, shellServer net.Conn) {
 		defer shellServer.Close()
 		if !strings.Contains(cmd, "com.genymobile.scrcpy.Server") {
@@ -1360,16 +1361,28 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 
 		// When first control packet arrives on MIUI/HyperOS without USB debugging (Security settings),
 		// emit fragmented java.lang.SecurityException: ... INJECT_EVENTS ... on shellServer!
-		buf := make([]byte, 128)
-		n, rErr := controlConn.Read(buf)
-		if n > 0 && rErr == nil {
-			_, _ = shellServer.Write([]byte("[server] ERROR: java.lang.Secur"))
-			time.Sleep(5 * time.Millisecond)
-			_, _ = shellServer.Write([]byte("ityException: Injecting to another application requires INJECT_EVENTS permission\n"))
+		first := true
+		buf := make([]byte, 512)
+		for {
+			n, rErr := controlConn.Read(buf)
+			if n > 0 {
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				ctrlPackets <- cp
+				if first {
+					first = false
+					_, _ = shellServer.Write([]byte("[server] ERROR: java.lang.Secur"))
+					time.Sleep(5 * time.Millisecond)
+					_, _ = shellServer.Write([]byte("ityException: Injecting to another application requires INJECT_EVENTS permission\n"))
+				}
+			}
+			if rErr != nil {
+				return
+			}
 		}
-		_, _ = io.Copy(io.Discard, controlConn)
 	})
 
+	var fallbackCalls atomic.Int32
 	pipe := newMemStreamPipe("ses_miui_heal")
 	sess, err := StartSession(context.Background(), SessionConfig{
 		SessionID:         "ses_miui_heal",
@@ -1380,6 +1393,7 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 		ADB:               mockADB,
 		Pipe:              pipe,
 		ServerJarPath:     tmpJar,
+		OnTouchFallback:   func() { fallbackCalls.Add(1) },
 		DialRetryInterval: 5 * time.Millisecond,
 		HandshakeTimeout:  time.Second,
 		FirstFrameWait:    60 * time.Millisecond,
@@ -1399,27 +1413,44 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 	})
 
 	dl := time.Now().Add(time.Second)
-	for !sess.IsTouchFallback() && time.Now().Before(dl) {
+	for (!sess.IsTouchFallback() || fallbackCalls.Load() == 0) && time.Now().Before(dl) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !sess.IsTouchFallback() {
-		t.Fatal("expected IsTouchFallback() == true after MIUI INJECT_EVENTS SecurityException")
+	if !sess.IsTouchFallback() || fallbackCalls.Load() != 1 {
+		t.Fatalf("expected IsTouchFallback() == true and OnTouchFallback called once, got fallback=%v calls=%d", sess.IsTouchFallback(), fallbackCalls.Load())
 	}
+	// Drain initial touch packet from ctrlPackets
+	<-ctrlPackets
 
-	// Complete UP of that VERY FIRST tap + send swipe + key -> must execute via `adb shell input` scaled to 1080x2400!
+	// Complete UP of that VERY FIRST tap + send key + send non-ASCII Chinese TextInject ->
+	// Non-ASCII TextInject MUST set clipboard via Scrcpy controlConn (type=9, paste=0) and inject `input keyevent 279` via shell!
 	pipe.downCh <- protocol.EncodeTouchFrame(130, protocol.TouchEvent{
 		Action: protocol.TouchActionUp, X: 270, Y: 600, ScreenWidth: 540, ScreenHeight: 1200,
 	})
 	pipe.downCh <- protocol.EncodeKeyFrame(200, protocol.KeyEvent{
 		Action: protocol.KeyActionClick, KeyCode: 3,
 	})
+	pipe.downCh <- protocol.EncodeTextInjectFrame(300, "你好小米")
+
+	select {
+	case clipPkt := <-ctrlPackets:
+		// TYPE_SET_CLIPBOARD = 9, [1:9] seq, [9] paste=0, [10:14] len, [14:] UTF-8 bytes
+		if len(clipPkt) < 14 || clipPkt[0] != 9 || clipPkt[9] != 0 || string(clipPkt[14:]) != "你好小米" {
+			t.Fatalf("expected Scrcpy TYPE_SET_CLIPBOARD (paste=0) for non-ASCII fallback text, got: %x", clipPkt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Scrcpy controlConn clipboard write during touchFallback non-ASCII text")
+	}
 
 	dl = time.Now().Add(time.Second)
 	for time.Now().Before(dl) {
 		mockADB.mu.Lock()
 		joined := strings.Join(mockADB.commands, "\n")
 		mockADB.mu.Unlock()
-		if strings.Contains(joined, "input tap 540 1200") && strings.Contains(joined, "input keyevent 3") {
+		if strings.Contains(joined, "; rm -f /data/local/tmp/aerotest-scrcpy-server-") &&
+			strings.Contains(joined, "input tap 540 1200") &&
+			strings.Contains(joined, "input keyevent 3") &&
+			strings.Contains(joined, "input keyevent 279") {
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -1427,5 +1458,5 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 	mockADB.mu.Lock()
 	joined := strings.Join(mockADB.commands, "\n")
 	mockADB.mu.Unlock()
-	t.Fatalf("expected self-healed `input tap 540 1200` and `input keyevent 3` in:\n%s", joined)
+	t.Fatalf("expected `; rm -f`, `input tap 540 1200`, `input keyevent 3`, and `input keyevent 279` in:\n%s", joined)
 }

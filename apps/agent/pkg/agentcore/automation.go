@@ -126,7 +126,7 @@ func (r *Runtime) executeHarmonyAutomationAction(
 		return protocol.AutomationActionResult{}, r.harmony.ExecShellAction(ctx, dev.Serial, "uitest uiInput keyEvent "+mapped)
 
 	case protocol.AutomationActionScreenshot:
-		jpegBytes, err := r.harmony.CaptureScreenJPEG(ctx, dev.Serial, "auto_"+sanitizeIdentifier(dev.Serial))
+		jpegBytes, err := r.harmony.CaptureScreenJPEG(ctx, dev.Serial, "")
 		if err != nil {
 			return protocol.AutomationActionResult{}, err
 		}
@@ -179,11 +179,15 @@ func (r *Runtime) executeAndroidAutomationAction(
 		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
 
 	case protocol.AutomationActionInputText:
-		if pl.Text == "" {
+		clean := sanitizeAndroidInputText(pl.Text)
+		if clean == "" {
 			return protocol.AutomationActionResult{}, nil
 		}
-		cmd := buildAndroidInputTextShellCmd(pl.Text)
-		return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+		if isPrintableASCII(clean) {
+			cmd := buildAndroidInputTextShellCmd(clean)
+			return protocol.AutomationActionResult{}, r.runAndroidShell(ctx, dev.Serial, cmd, automationShellTimeout)
+		}
+		return protocol.AutomationActionResult{}, r.inputAndroidNonASCIIText(ctx, dev.Serial, clean)
 
 	case protocol.AutomationActionScreenshot:
 		rawPNG, err := r.readAndroidScreencap(ctx, dev.Serial)
@@ -317,23 +321,99 @@ func (r *Runtime) readAndroidScreencap(ctx context.Context, serial string) ([]by
 	return raw, nil
 }
 
-// buildAndroidInputTextShellCmd builds a shell-injection-safe command for typing text on Android.
-// Printable ASCII uses `input text '<escaped>'` (spaces -> %s, single quotes -> '\”);
-// Unicode / non-ASCII uses clipboard + KEYCODE_PASTE (279) with ADBKeyboard broadcast fallback.
-func buildAndroidInputTextShellCmd(text string) string {
-	allPrintableASCII := true
-	for _, ch := range text {
-		if ch < 0x20 || ch > 0x7e {
-			allPrintableASCII = false
-			break
+// ClipboardSetter may be implemented by an ActiveSession (such as *scrcpy.Session) to write UTF-8 text
+// directly to the device clipboard over Binder without requiring INJECT_EVENTS permission.
+type ClipboardSetter interface {
+	SetClipboard(ctx context.Context, text string) error
+}
+
+func (r *Runtime) findClipboardSetterForSerial(serial string) ClipboardSetter {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, sess := range r.sessions {
+		if sess.Serial() == serial {
+			if cs, ok := sess.(ClipboardSetter); ok {
+				return cs
+			}
 		}
 	}
-	if allPrintableASCII {
-		formatted := strings.ReplaceAll(text, " ", "%s")
+	return nil
+}
+
+func (r *Runtime) inputAndroidNonASCIIText(ctx context.Context, serial, clean string) error {
+	if cs := r.findClipboardSetterForSerial(serial); cs != nil {
+		if err := cs.SetClipboard(ctx, clean); err == nil {
+			return r.runAndroidShell(ctx, serial, "input keyevent 279", automationShellTimeout)
+		}
+	}
+
+	if imeOut, err := r.readAndroidShellOutput(ctx, serial, "settings get secure default_input_method", 4*time.Second); err == nil {
+		if strings.Contains(strings.ToLower(imeOut), "adbkeyboard") {
+			b64 := base64.StdEncoding.EncodeToString([]byte(clean))
+			return r.runAndroidShell(ctx, serial, "am broadcast -a ADB_INPUT_B64 --es msg "+shellSingleQuote(b64), automationShellTimeout)
+		}
+	}
+
+	return r.runAndroidShell(ctx, serial, buildAndroidInputTextShellCmd(clean), automationShellTimeout)
+}
+
+func (r *Runtime) readAndroidShellOutput(ctx context.Context, serial, cmd string, timeout time.Duration) (string, error) {
+	cCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	conn, err := r.adb.OpenShellStream(cCtx, serial, cmd)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(cCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+
+	if dl, ok := cCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	out, err := io.ReadAll(io.LimitReader(conn, 8192))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func sanitizeAndroidInputText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == 0 || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, ""))
+}
+
+func isPrintableASCII(s string) bool {
+	for _, ch := range s {
+		if ch < 0x20 || ch > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// buildAndroidInputTextShellCmd builds a shell-injection-safe command for typing text on Android.
+// Printable ASCII uses `input text '<escaped>'` (spaces -> %s, single quotes -> '\”);
+// Unicode / non-ASCII uses `cmd clipboard set-text` followed sequentially by `input keyevent 279` (KEYCODE_PASTE).
+func buildAndroidInputTextShellCmd(text string) string {
+	clean := sanitizeAndroidInputText(text)
+	if clean == "" {
+		return ""
+	}
+	if isPrintableASCII(clean) {
+		formatted := strings.ReplaceAll(clean, " ", "%s")
 		return "input text " + shellSingleQuote(formatted)
 	}
-	q := shellSingleQuote(text)
-	return fmt.Sprintf("am broadcast -a ADB_INPUT_TEXT --es msg %s >/dev/null 2>&1 || (cmd clipboard set-text %s >/dev/null 2>&1 && input keyevent 279)", q, q)
+	q := shellSingleQuote(clean)
+	return fmt.Sprintf("cmd clipboard set-text %s >/dev/null 2>&1; input keyevent 279", q)
 }
 
 func shellSingleQuote(s string) string {

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -37,6 +38,7 @@ var (
 	resolutionPattern = regexp.MustCompile(`(\d{3,4})\s*[xX*]\s*(\d{3,4})`)
 	batteryCapPattern = regexp.MustCompile(`(?i)(?:capacity|level)\s*[:=]\s*(\d{1,3})`)
 	semverPattern     = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
+	oneshotCapSeq     atomic.Uint64
 )
 
 // Runner abstracts executing HarmonyOS `hdc` CLI commands and interactive streams for 100% unit-testable mocking.
@@ -48,7 +50,7 @@ type Runner interface {
 // ValidateUDID strictly validates a HarmonyOS target UDID / IP:port and prevents CLI option or shell injection.
 func ValidateUDID(udid string) error {
 	trimmed := strings.TrimSpace(udid)
-	if trimmed == "" || strings.HasPrefix(trimmed, "-") || !udidPattern.MatchString(trimmed) {
+	if trimmed == "" || udid != trimmed || strings.HasPrefix(trimmed, "-") || !udidPattern.MatchString(trimmed) {
 		return fmt.Errorf("harmony: invalid device udid %q", udid)
 	}
 	return nil
@@ -568,6 +570,9 @@ func ParseHarmonyParams(raw string) map[string]string {
 		}
 		sepIdx := strings.IndexByte(line, '=')
 		if sepIdx <= 0 {
+			sepIdx = strings.IndexByte(line, ':')
+		}
+		if sepIdx <= 0 {
 			continue
 		}
 		k := strings.TrimSpace(line[:sepIdx])
@@ -659,15 +664,24 @@ func ParseHarmonyBattery(raw string) (int, bool) {
 
 // CaptureScreenJPEG captures a screen frame on `udid` using `snapshot_display` (with `uitest screenCap` fallback)
 // and pulls it binary-safely via `hdc file recv` (with `shell cat` SOI..EOI fallback), returning validated JPEG bytes.
+// When `slotID` is empty (one-shot screenshot), a unique remote temp filename is generated and automatically removed.
 func (c *Client) CaptureScreenJPEG(ctx context.Context, udid string, slotID string) ([]byte, error) {
 	if err := ValidateUDID(udid); err != nil {
 		return nil, err
 	}
 	safeSlot := sanitizeFileToken(slotID)
-	if safeSlot == "" {
-		safeSlot = strconv.FormatInt(time.Now().UnixNano(), 36)
+	oneShot := safeSlot == ""
+	if oneShot {
+		safeSlot = fmt.Sprintf("oneshot_%d_%d", time.Now().UnixNano(), oneshotCapSeq.Add(1))
 	}
 	remotePath := fmt.Sprintf("/data/local/tmp/aerotest_cap_%s.jpeg", safeSlot)
+	if oneShot {
+		defer func() {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = c.runTimeout(cleanCtx, 2*time.Second, "-t", udid, "shell", "rm -f "+remotePath)
+			cancel()
+		}()
+	}
 
 	capCmd := fmt.Sprintf("snapshot_display -f %s", remotePath)
 	out, err := c.runTimeout(ctx, DefaultCaptureTimeout, "-t", udid, "shell", capCmd)

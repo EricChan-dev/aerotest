@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
@@ -83,16 +84,17 @@ type HarmonySessionStarter interface {
 
 // SessionStartParams describes parameters passed to SessionStarterFunc when starting a session.
 type SessionStartParams struct {
-	SessionID      string
-	Serial         string
-	Platform       string
-	WDAURL         string
-	SDKInt         int
-	PhysicalWidth  uint16
-	PhysicalHeight uint16
-	Quality        protocol.QualityConfig
-	Pipe           protocol.StreamPipe
-	OnExit         func(err error)
+	SessionID       string
+	Serial          string
+	Platform        string
+	WDAURL          string
+	SDKInt          int
+	PhysicalWidth   uint16
+	PhysicalHeight  uint16
+	Quality         protocol.QualityConfig
+	Pipe            protocol.StreamPipe
+	OnExit          func(err error)
+	OnTouchFallback func()
 }
 
 // SessionStarterFunc creates and starts a device streaming session.
@@ -541,6 +543,18 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 
 	var created ActiveSession
 	var exitMu sync.Mutex
+	var fallbackPending atomic.Bool
+
+	onTouchFallback := func() {
+		fallbackPending.Store(true)
+		exitMu.Lock()
+		target := created
+		exitMu.Unlock()
+		if target != nil {
+			r.setDeviceTouchFallbackIfActive(serial, sessionID, target)
+		}
+	}
+
 	onUnexpectedExit := func(exitErr error) {
 		exitMu.Lock()
 		target := created
@@ -556,6 +570,7 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 		r.mu.Unlock()
 
 		if removed {
+			r.clearDeviceTouchFallbackIfNoSession(serial)
 			errMsg := ""
 			if exitErr != nil {
 				errMsg = exitErr.Error()
@@ -570,16 +585,17 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 
 	exitMu.Lock()
 	sess, startErr := r.startSession(ctx, SessionStartParams{
-		SessionID:      sessionID,
-		Serial:         serial,
-		Platform:       devSnap.EffectivePlatform(),
-		WDAURL:         devSnap.WDAURL,
-		SDKInt:         devSnap.SDKInt,
-		PhysicalWidth:  uint16(devSnap.Width),
-		PhysicalHeight: uint16(devSnap.Height),
-		Quality:        quality,
-		Pipe:           pipe,
-		OnExit:         onUnexpectedExit,
+		SessionID:       sessionID,
+		Serial:          serial,
+		Platform:        devSnap.EffectivePlatform(),
+		WDAURL:          devSnap.WDAURL,
+		SDKInt:          devSnap.SDKInt,
+		PhysicalWidth:   uint16(devSnap.Width),
+		PhysicalHeight:  uint16(devSnap.Height),
+		Quality:         quality,
+		Pipe:            pipe,
+		OnExit:          onUnexpectedExit,
+		OnTouchFallback: onTouchFallback,
 	})
 	if startErr == nil {
 		created = sess
@@ -588,6 +604,7 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 
 	if startErr != nil {
 		_ = pipe.Close()
+		r.clearDeviceTouchFallbackIfNoSession(serial)
 		return startErr
 	}
 
@@ -621,6 +638,18 @@ func (r *Runtime) handleSessionStart(ctx context.Context, pl protocol.SessionSta
 		_ = stale.Stop()
 	}
 
+	isFallback := fallbackPending.Load()
+	if !isFallback {
+		if tf, ok := sess.(interface{ IsTouchFallback() bool }); ok && tf.IsTouchFallback() {
+			isFallback = true
+		}
+	}
+	if isFallback {
+		r.setDeviceTouchFallbackIfActive(serial, sessionID, sess)
+	} else {
+		r.clearDeviceTouchFallbackIfNoSession(serial)
+	}
+
 	return nil
 }
 
@@ -638,7 +667,69 @@ func (r *Runtime) handleSessionStop(sessionID string) {
 
 	if ok && sess != nil {
 		_ = sess.Stop()
+		r.clearDeviceTouchFallbackIfNoSession(sess.Serial())
 	}
+}
+
+func (r *Runtime) setDeviceTouchFallbackIfActive(serial, sessionID string, expected ActiveSession) {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+
+	var updated *protocol.DeviceSnapshot
+	r.mu.Lock()
+	if !r.stopping {
+		curSess, active := r.sessions[sessionID]
+		if active && (expected == nil || curSess == expected) {
+			if snap, ok := r.devices[serial]; ok && !snap.TouchFallback {
+				snap.TouchFallback = true
+				snap.LastOnlineAt = time.Now().UnixMilli()
+				r.devices[serial] = snap
+				cp := snap
+				updated = &cp
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	if updated != nil {
+		_ = r.emitControl(context.Background(), protocol.CtrlDeviceUpsert, *updated)
+	}
+}
+
+func (r *Runtime) clearDeviceTouchFallbackIfNoSession(serial string) {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+
+	var updated *protocol.DeviceSnapshot
+	r.mu.Lock()
+	if !r.stopping && !r.hasActiveTouchFallbackSessionLocked(serial) {
+		if snap, ok := r.devices[serial]; ok && snap.TouchFallback {
+			snap.TouchFallback = false
+			snap.LastOnlineAt = time.Now().UnixMilli()
+			r.devices[serial] = snap
+			cp := snap
+			updated = &cp
+		}
+	}
+	r.mu.Unlock()
+
+	if updated != nil {
+		_ = r.emitControl(context.Background(), protocol.CtrlDeviceUpsert, *updated)
+	}
+}
+
+func (r *Runtime) hasActiveTouchFallbackSessionLocked(serial string) bool {
+	for _, sess := range r.sessions {
+		if sess.Serial() != serial {
+			continue
+		}
+		if tf, ok := sess.(interface{ IsTouchFallback() bool }); ok {
+			if tf.IsTouchFallback() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (r *Runtime) removeConflictingSessions(sessionID, serial string) []ActiveSession {
@@ -713,9 +804,12 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 		r.mu.Lock()
 		if !r.stopping {
 			prev, existed := r.devices[serial]
+			if (existed && prev.TouchFallback) || r.hasActiveTouchFallbackSessionLocked(serial) {
+				inspected.TouchFallback = true
+			}
 			r.rawStates[serial] = "device"
 			r.devices[serial] = inspected
-			shouldUpsert = !existed || prev.Model != inspected.Model || prev.Width != inspected.Width || prev.Height != inspected.Height
+			shouldUpsert = !existed || prev.Model != inspected.Model || prev.Width != inspected.Width || prev.Height != inspected.Height || prev.TouchFallback != inspected.TouchFallback
 		}
 		r.mu.Unlock()
 		if shouldUpsert {
@@ -831,16 +925,17 @@ func (r *Runtime) defaultStartDeviceSession(ctx context.Context, params SessionS
 		})
 	}
 	return scrcpy.StartSession(ctx, scrcpy.SessionConfig{
-		SessionID:      params.SessionID,
-		Serial:         params.Serial,
-		SDKInt:         params.SDKInt,
-		PhysicalWidth:  params.PhysicalWidth,
-		PhysicalHeight: params.PhysicalHeight,
-		Quality:        params.Quality,
-		ADB:            r.adb,
-		Deps:           r.deps,
-		Pipe:           params.Pipe,
-		OnExit:         params.OnExit,
+		SessionID:       params.SessionID,
+		Serial:          params.Serial,
+		SDKInt:          params.SDKInt,
+		PhysicalWidth:   params.PhysicalWidth,
+		PhysicalHeight:  params.PhysicalHeight,
+		Quality:         params.Quality,
+		ADB:             r.adb,
+		Deps:            r.deps,
+		Pipe:            params.Pipe,
+		OnExit:          params.OnExit,
+		OnTouchFallback: params.OnTouchFallback,
 	})
 }
 
@@ -1012,6 +1107,9 @@ func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
 		r.mu.Unlock()
 		r.syncMu.Unlock()
 		return
+	}
+	if prev, existed := r.devices[serial]; (existed && prev.TouchFallback) || r.hasActiveTouchFallbackSessionLocked(serial) {
+		snap.TouchFallback = true
 	}
 	r.devices[serial] = snap
 	r.mu.Unlock()

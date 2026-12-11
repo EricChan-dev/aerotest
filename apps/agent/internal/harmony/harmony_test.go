@@ -545,4 +545,46 @@ func TestAppsFilePushAndUITestDumpHierarchy(t *testing.T) {
 	if _, err := client.OpenHilogStream(context.Background(), udid, "-c;id"); err == nil {
 		t.Fatal("expected OpenHilogStream to reject malicious filterSpec")
 	}
+
+	// 6. Security & Cleanup regressions:
+	// - ValidateUDID rejects leading/trailing spaces & newlines
+	for _, badUDID := range []string{" FMR0224912000888", "FMR0224912000888 ", "FMR0224912000888\n"} {
+		if err := ValidateUDID(badUDID); err == nil {
+			t.Fatalf("expected ValidateUDID(%q) to fail", badUDID)
+		}
+	}
+	// - ParseHarmonyParams supports colon-separated key: value lines
+	colonProps := ParseHarmonyParams("const.product.brand: HUAWEI\nconst.product.model: Mate70\n")
+	if colonProps["const.product.brand"] != "HUAWEI" || colonProps["const.product.model"] != "Mate70" {
+		t.Fatalf("unexpected colon-parsed params: %+v", colonProps)
+	}
+	// - extractMainAbility rejects '$' shell expansion metacharacters
+	if got := extractMainAbility(`{"mainAbility": "Evil$Ability"}`); got != "" {
+		t.Fatalf("expected '$' in mainAbility to be rejected, got %q", got)
+	}
+	// - DumpUIHierarchy uses unique aerotest_layout_<nano>_<seq>.json and removes it via rm -f
+	if !strings.Contains(cmdsJoined, "uitest dumpLayout -p /data/local/tmp/aerotest_layout_") ||
+		!strings.Contains(cmdsJoined, "rm -f /data/local/tmp/aerotest_layout_") {
+		t.Fatalf("expected unique layout JSON path + rm -f cleanup in:\n%s", cmdsJoined)
+	}
+
+	// - One-shot CaptureScreenJPEG(slotID=="") uses unique oneshot path and cleans up via rm -f
+	sampleJPG := makeTestJPEG(t, 320, 640)
+	oneshotRunner := &mockRunner{
+		handler: func(args []string) ([]byte, error) {
+			if len(args) == 6 && args[2] == "file" && args[3] == "recv" {
+				return []byte("ok"), os.WriteFile(args[5], sampleJPG, 0o600)
+			}
+			return []byte("ok"), nil
+		},
+	}
+	oneshotClient := NewClientWithRunner(oneshotRunner)
+	if _, err := oneshotClient.CaptureScreenJPEG(context.Background(), udid, ""); err != nil {
+		t.Fatalf("one-shot CaptureScreenJPEG error: %v", err)
+	}
+	oneshotCmds := strings.Join(oneshotRunner.recordedCommands(), "\n")
+	if !strings.Contains(oneshotCmds, "/data/local/tmp/aerotest_cap_oneshot_") ||
+		!strings.Contains(oneshotCmds, "rm -f /data/local/tmp/aerotest_cap_oneshot_") {
+		t.Fatalf("expected oneshot capture + rm -f cleanup, got:\n%s", oneshotCmds)
+	}
 }

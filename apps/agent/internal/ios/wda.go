@@ -950,6 +950,7 @@ type Session struct {
 	closeOnce       sync.Once
 	wg              sync.WaitGroup
 
+	pipeWriteMu   sync.Mutex
 	mu            sync.RWMutex
 	quality       protocol.QualityConfig
 	lastMeta      protocol.ScreenMeta
@@ -1032,6 +1033,12 @@ func (s *Session) UpdateQuality(ctx context.Context, q protocol.QualityConfig) e
 	return nil
 }
 
+func (s *Session) sendPipeFrame(ctx context.Context, frame []byte) error {
+	s.pipeWriteMu.Lock()
+	defer s.pipeWriteMu.Unlock()
+	return s.pipe.SendBinaryFrame(ctx, frame)
+}
+
 // RequestKeyframe replays the most recent ScreenMeta + self-contained 0x07 JPEG frame immediately.
 func (s *Session) RequestKeyframe(ctx context.Context) error {
 	s.mu.RLock()
@@ -1044,11 +1051,11 @@ func (s *Session) RequestKeyframe(ctx context.Context) error {
 	}
 	nowUs := uint64(time.Now().UnixMicro())
 	if meta.CodedWidth > 0 && meta.CodedHeight > 0 {
-		if err := s.pipe.SendBinaryFrame(ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
+		if err := s.sendPipeFrame(ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
 			return err
 		}
 	}
-	return s.pipe.SendBinaryFrame(ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
+	return s.sendPipeFrame(ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
 }
 
 func (s *Session) shutdown(unexpectedErr error) {
@@ -1132,11 +1139,11 @@ func (s *Session) emitJPEGFrame(jpegBytes []byte) error {
 
 	nowUs := uint64(time.Now().UnixMicro())
 	if metaChanged {
-		if err := s.pipe.SendBinaryFrame(s.ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
+		if err := s.sendPipeFrame(s.ctx, protocol.EncodeScreenMetaFrame(nowUs, meta)); err != nil {
 			return err
 		}
 	}
-	return s.pipe.SendBinaryFrame(s.ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
+	return s.sendPipeFrame(s.ctx, protocol.EncodeJPEGFrame(nowUs, jpegBytes))
 }
 
 func (s *Session) runVideoLoop() {
@@ -1192,11 +1199,11 @@ func (s *Session) streamFromMJPEG(hc *http.Client) error {
 	}
 
 	// Guard against legacy WDA builds that accept port 9100 and send 200 OK headers but stall before emitting a single JPEG frame.
+	// Only cancel mjpegCtx here so the owning goroutine's defer closes resp.Body without concurrent Read/Close races.
 	var gotFirstFrame atomic.Bool
 	firstFrameTimer := time.AfterFunc(2500*time.Millisecond, func() {
 		if !gotFirstFrame.Load() {
 			cancelMJPEG()
-			_ = resp.Body.Close()
 		}
 	})
 	defer firstFrameTimer.Stop()
@@ -1301,7 +1308,7 @@ func (s *Session) runControlLoop() {
 		switch hdr.Type {
 		case protocol.FramePing:
 			// Immediate sub-millisecond Pong echo without waiting behind WDA HTTP requests!
-			_ = s.pipe.SendBinaryFrame(s.ctx, protocol.EncodePongFrame(hdr.TimestampUs))
+			_ = s.sendPipeFrame(s.ctx, protocol.EncodePongFrame(hdr.TimestampUs))
 
 		case protocol.FrameTouchEvent:
 			ev, err := protocol.DecodeTouchEvent(hdr, payload)

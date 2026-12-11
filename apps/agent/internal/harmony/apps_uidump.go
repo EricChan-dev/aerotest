@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/EricChan-dev/aerotest/apps/agent/internal/adb"
@@ -27,11 +28,12 @@ const (
 )
 
 var (
-	abilityNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.$]{0,127}$`)
-	mainAbilityJSONRe  = regexp.MustCompile(`"mainAbility"\s*:\s*"([A-Za-z_][A-Za-z0-9_.$]*)"`)
-	mainAbilityKVRe    = regexp.MustCompile(`(?i)mainAbility\s*[:=]\s*([A-Za-z_][A-Za-z0-9_.$]*)`)
+	abilityNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,127}$`)
+	mainAbilityJSONRe  = regexp.MustCompile(`"mainAbility"\s*:\s*"([A-Za-z_][A-Za-z0-9_.]*)"`)
+	mainAbilityKVRe    = regexp.MustCompile(`(?i)mainAbility\s*[:=]\s*([A-Za-z_][A-Za-z0-9_.]*)`)
 	safeRemoteDirRe    = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,240}$`)
 	harmonyBoundsRe    = regexp.MustCompile(`\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]`)
+	layoutDumpSeq      atomic.Uint64
 )
 
 // ListApps enumerates installed HarmonyOS bundles via `bm dump -a`, marking `com.ohos.*` and `ohos.*` as system bundles.
@@ -102,21 +104,25 @@ func (c *Client) InstallHAP(ctx context.Context, udid, localPath string) error {
 	if localPath == "" {
 		return errors.New("harmony install: localPath must not be empty")
 	}
-	info, err := os.Stat(localPath)
+	absPath, err := filepath.Abs(localPath)
+	if err != nil {
+		return fmt.Errorf("harmony install: resolve localPath %q: %w", localPath, err)
+	}
+	info, err := os.Stat(absPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("harmony install: invalid local hap file %q: %w", localPath, err)
 	}
 
-	out, instErr := c.runTimeout(ctx, installHAPTimeout, "-t", udid, "install", localPath)
+	out, instErr := c.runTimeout(ctx, installHAPTimeout, "-t", udid, "install", absPath)
 	if instErr == nil && !looksLikeBMInstallFailure(out) {
 		return nil
 	}
 
 	// Fallback: file send -> bm install -p -> rm -f
 	remoteTmp := fmt.Sprintf("/data/local/tmp/aerotest_install_%d.hap", time.Now().UnixNano())
-	if _, sendErr := c.runTimeout(ctx, installHAPTimeout, "-t", udid, "file", "send", localPath, remoteTmp); sendErr != nil {
+	if _, sendErr := c.runTimeout(ctx, installHAPTimeout, "-t", udid, "file", "send", absPath, remoteTmp); sendErr != nil {
 		if instErr != nil {
-			return fmt.Errorf("harmony install %s failed (hdc install: %v; file send fallback: %w)", filepath.Base(localPath), instErr, sendErr)
+			return fmt.Errorf("harmony install %s failed (hdc install: %v; file send fallback: %w)", filepath.Base(absPath), instErr, sendErr)
 		}
 		return fmt.Errorf("harmony file send hap failed: %w", sendErr)
 	}
@@ -262,12 +268,19 @@ func (c *Client) PushFile(ctx context.Context, udid, localPath, remoteDir, fileN
 		return protocol.FilePushResult{}, err
 	}
 	localPath = strings.TrimSpace(localPath)
-	info, err := os.Stat(localPath)
+	if localPath == "" {
+		return protocol.FilePushResult{}, errors.New("harmony push file: localPath must not be empty")
+	}
+	absPath, err := filepath.Abs(localPath)
+	if err != nil {
+		return protocol.FilePushResult{}, fmt.Errorf("harmony push file: resolve localPath %q: %w", localPath, err)
+	}
+	info, err := os.Stat(absPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return protocol.FilePushResult{}, fmt.Errorf("harmony push file: invalid local file %q: %w", localPath, err)
 	}
 	if strings.TrimSpace(fileName) == "" {
-		fileName = filepath.Base(localPath)
+		fileName = filepath.Base(absPath)
 	}
 	safeName, err := SanitizeRemoteFileName(fileName)
 	if err != nil {
@@ -282,8 +295,8 @@ func (c *Client) PushFile(ctx context.Context, udid, localPath, remoteDir, fileN
 	if _, mkErr := c.runTimeout(ctx, c.commandTimeout, "-t", udid, "shell", "mkdir -p "+shellSingleQuote(safeDir)); mkErr != nil {
 		return protocol.FilePushResult{}, fmt.Errorf("harmony mkdir %s on %s: %w", safeDir, udid, mkErr)
 	}
-	if out, sendErr := c.runTimeout(ctx, filePushTimeout, "-t", udid, "file", "send", localPath, remotePath); sendErr != nil {
-		return protocol.FilePushResult{}, fmt.Errorf("harmony file send %s -> %s on %s: %w (%s)", filepath.Base(localPath), remotePath, udid, sendErr, summarizeOutput(out))
+	if out, sendErr := c.runTimeout(ctx, filePushTimeout, "-t", udid, "file", "send", absPath, remotePath); sendErr != nil {
+		return protocol.FilePushResult{}, fmt.Errorf("harmony file send %s -> %s on %s: %w (%s)", filepath.Base(absPath), remotePath, udid, sendErr, summarizeOutput(out))
 	}
 	return protocol.FilePushResult{
 		RemotePath: remotePath,
@@ -291,13 +304,13 @@ func (c *Client) PushFile(ctx context.Context, udid, localPath, remoteDir, fileN
 	}, nil
 }
 
-// DumpUIHierarchy runs `uitest dumpLayout -p /data/local/tmp/aerotest_layout.json`, pulls the layout JSON,
+// DumpUIHierarchy runs `uitest dumpLayout -p /data/local/tmp/aerotest_layout_<id>.json`, pulls the layout JSON,
 // and converts it into a locator-enriched protocol.UIHierarchyResult (`harmony_uitest`).
 func (c *Client) DumpUIHierarchy(ctx context.Context, udid string, fallbackWidth, fallbackHeight int) (protocol.UIHierarchyResult, error) {
 	if err := ValidateUDID(udid); err != nil {
 		return protocol.UIHierarchyResult{}, err
 	}
-	const remoteLayoutPath = "/data/local/tmp/aerotest_layout.json"
+	remoteLayoutPath := fmt.Sprintf("/data/local/tmp/aerotest_layout_%d_%d.json", time.Now().UnixNano(), layoutDumpSeq.Add(1))
 
 	dumpOut, err := c.runTimeout(ctx, uiDumpTimeout, "-t", udid, "shell", "uitest dumpLayout -p "+remoteLayoutPath)
 	if err != nil {

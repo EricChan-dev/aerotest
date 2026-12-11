@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -671,4 +672,196 @@ func (a *filePushFakeADB) PushFile(_ context.Context, _, localPath, remotePath s
 		return a.onPush(localPath, remotePath)
 	}
 	return nil
+}
+
+type clipboardFallbackFakeSession struct {
+	*fakeActiveSession
+	touchFallback atomic.Bool
+	clipMu        sync.Mutex
+	clipboardText string
+}
+
+func (s *clipboardFallbackFakeSession) IsTouchFallback() bool {
+	return s.touchFallback.Load()
+}
+
+func (s *clipboardFallbackFakeSession) SetClipboard(_ context.Context, text string) error {
+	s.clipMu.Lock()
+	s.clipboardText = text
+	s.clipMu.Unlock()
+	return nil
+}
+
+func TestRuntime_TouchFallbackPropagationAndNonASCIIInputStrategies(t *testing.T) {
+	bridge := newFakeBridge()
+	baseADB := newFakeADB()
+	const serial = "Xiaomi14HyperOS"
+	baseADB.initial[serial] = "device"
+	baseADB.snapshots[serial] = protocol.DeviceSnapshot{
+		Serial:   serial,
+		Platform: protocol.PlatformAndroid,
+		Brand:    "Xiaomi",
+		Model:    "23127PN0CC",
+		Width:    1080,
+		Height:   2400,
+		Battery:  90,
+	}
+	baseADB.batteries[serial] = 90
+
+	var imeMu sync.Mutex
+	currentIME := "com.sohu.inputmethod.sogou/.SogouIME"
+	var shellCalls []string
+
+	customADB := &m2FakeADB{
+		fakeADB: baseADB,
+		shellStreamHook: func(cmd string) (net.Conn, error) {
+			imeMu.Lock()
+			shellCalls = append(shellCalls, cmd)
+			ime := currentIME
+			imeMu.Unlock()
+
+			c1, c2 := net.Pipe()
+			go func() {
+				defer c2.Close()
+				if cmd == "settings get secure default_input_method" {
+					_, _ = c2.Write([]byte(ime + "\n"))
+				}
+			}()
+			return c1, nil
+		},
+	}
+
+	var activeSess *clipboardFallbackFakeSession
+	var fireTouchFallback func()
+
+	rt, err := NewRuntime(Config{
+		AgentID:                "agent-touch-fb",
+		Bridge:                 bridge,
+		ADB:                    customADB,
+		BatteryRefreshInterval: 50 * time.Millisecond,
+		SessionStarter: func(_ context.Context, params SessionStartParams) (ActiveSession, error) {
+			s := &clipboardFallbackFakeSession{
+				fakeActiveSession: &fakeActiveSession{
+					id:     params.SessionID,
+					serial: params.Serial,
+					pipe:   params.Pipe,
+					onExit: params.OnExit,
+				},
+			}
+			activeSess = s
+			fireTouchFallback = func() {
+				s.touchFallback.Store(true)
+				if params.OnTouchFallback != nil {
+					params.OnTouchFallback()
+				}
+			}
+			return s, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = rt.Run(runCtx) }()
+	_ = bridge.waitForControl(t, protocol.CtrlAgentRegister, time.Second)
+
+	ctx := context.Background()
+
+	// 1. Headless non-ASCII InputText (no active Scrcpy session, standard IME) -> sequential `cmd clipboard set-text ...; input keyevent 279`
+	inEnv1, _ := protocol.NewControlEnvelope(protocol.CtrlAutomationAction, "in_1", 1, protocol.AutomationActionPayload{
+		Serial: serial,
+		Action: protocol.AutomationActionInputText,
+		Text:   "搜狗输入法\n测试",
+	})
+	if ack, err := rt.HandleControl(ctx, inEnv1); err != nil || !ack.OK {
+		t.Fatalf("headless standard IME InputText failed: ack=%+v err=%v", ack, err)
+	}
+
+	// 2. Headless non-ASCII InputText with ADBKeyboard active -> `am broadcast -a ADB_INPUT_B64 --es msg <b64>`
+	imeMu.Lock()
+	currentIME = "com.android.adbkeyboard/.AdbIME"
+	imeMu.Unlock()
+	inEnv2, _ := protocol.NewControlEnvelope(protocol.CtrlAutomationAction, "in_2", 1, protocol.AutomationActionPayload{
+		Serial: serial,
+		Action: protocol.AutomationActionInputText,
+		Text:   "广播Base64",
+	})
+	if ack, err := rt.HandleControl(ctx, inEnv2); err != nil || !ack.OK {
+		t.Fatalf("headless ADBKeyboard InputText failed: ack=%+v err=%v", ack, err)
+	}
+
+	// 3. Start session -> trigger OnTouchFallback -> verify DeviceSnapshot.TouchFallback == true emitted via CtrlDeviceUpsert!
+	startEnv, _ := protocol.NewControlEnvelope(protocol.CtrlSessionStart, "s_start", 1, protocol.SessionStartPayload{
+		SessionID: "ses_miui_1",
+		Serial:    serial,
+		MaxSize:   720,
+	})
+	if ack, err := rt.HandleControl(ctx, startEnv); err != nil || !ack.OK {
+		t.Fatalf("CtrlSessionStart failed: ack=%+v err=%v", ack, err)
+	}
+
+	fireTouchFallback()
+	upEnv := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, time.Second)
+	upSnap, err := protocol.DecodeControlPayload[protocol.DeviceSnapshot](upEnv)
+	if err != nil || !upSnap.TouchFallback {
+		t.Fatalf("expected CtrlDeviceUpsert with TouchFallback=true, got %+v err=%v", upSnap, err)
+	}
+
+	// Battery refresh must preserve TouchFallback=true!
+	baseADB.mu.Lock()
+	baseADB.batteries[serial] = 84
+	baseADB.mu.Unlock()
+	batEnv := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, time.Second)
+	batSnap, _ := protocol.DecodeControlPayload[protocol.DeviceSnapshot](batEnv)
+	if batSnap.Battery != 84 || !batSnap.TouchFallback {
+		t.Fatalf("expected battery update to preserve TouchFallback=true, got %+v", batSnap)
+	}
+
+	// 4. Non-ASCII InputText while Scrcpy session is active -> uses ClipboardSetter.SetClipboard + `input keyevent 279`!
+	inEnv3, _ := protocol.NewControlEnvelope(protocol.CtrlAutomationAction, "in_3", 1, protocol.AutomationActionPayload{
+		Serial: serial,
+		Action: protocol.AutomationActionInputText,
+		Text:   "Scrcpy剪贴板直传",
+	})
+	if ack, err := rt.HandleControl(ctx, inEnv3); err != nil || !ack.OK {
+		t.Fatalf("active-session ClipboardSetter InputText failed: ack=%+v err=%v", ack, err)
+	}
+	activeSess.clipMu.Lock()
+	gotClip := activeSess.clipboardText
+	activeSess.clipMu.Unlock()
+	if gotClip != "Scrcpy剪贴板直传" {
+		t.Fatalf("ClipboardSetter got %q, want Scrcpy剪贴板直传", gotClip)
+	}
+
+	// 5. Stop session -> verify TouchFallback resets to false and emits CtrlDeviceUpsert!
+	stopEnv, _ := protocol.NewControlEnvelope(protocol.CtrlSessionStop, "s_stop", 1, protocol.SessionStopPayload{
+		SessionID: "ses_miui_1",
+	})
+	if ack, err := rt.HandleControl(ctx, stopEnv); err != nil || !ack.OK {
+		t.Fatalf("CtrlSessionStop failed: ack=%+v err=%v", ack, err)
+	}
+	resetEnv := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, time.Second)
+	resetSnap, _ := protocol.DecodeControlPayload[protocol.DeviceSnapshot](resetEnv)
+	if resetSnap.TouchFallback {
+		t.Fatalf("expected TouchFallback=false after session stop, got %+v", resetSnap)
+	}
+
+	imeMu.Lock()
+	joinedCalls := strings.Join(shellCalls, "\n")
+	imeMu.Unlock()
+	wantB64 := base64.StdEncoding.EncodeToString([]byte("广播Base64"))
+	for _, want := range []string{
+		"cmd clipboard set-text '搜狗输入法测试' >/dev/null 2>&1; input keyevent 279",
+		"am broadcast -a ADB_INPUT_B64 --es msg '" + wantB64 + "'",
+		"input keyevent 279",
+	} {
+		if !strings.Contains(joinedCalls, want) {
+			t.Fatalf("missing expected shell command %q in:\n%s", want, joinedCalls)
+		}
+	}
+	if strings.Contains(joinedCalls, "ADB_INPUT_TEXT") {
+		t.Fatalf("broken ADB_INPUT_TEXT || short-circuit must not appear in:\n%s", joinedCalls)
+	}
 }

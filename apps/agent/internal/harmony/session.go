@@ -125,6 +125,9 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 
 	if err := s.emitJPEGFrame(firstJPEG); err != nil {
 		sCancel()
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = cfg.Client.runTimeout(cleanCtx, 2*time.Second, "-t", s.serial, "shell", fmt.Sprintf("rm -f /data/local/tmp/aerotest_cap_%s.jpeg", slot))
+		cancel()
 		return nil, err
 	}
 
@@ -198,14 +201,21 @@ func (s *Session) emitJPEGFrame(jpegBytes []byte) error {
 	if len(jpegBytes) < 4 {
 		return nil
 	}
-	codedW := s.physWidth
-	codedH := s.physHeight
+	var decodedW, decodedH uint16
 	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(jpegBytes)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
-		codedW = uint16(cfg.Width)
-		codedH = uint16(cfg.Height)
+		decodedW = uint16(cfg.Width)
+		decodedH = uint16(cfg.Height)
 	}
 
 	s.mu.Lock()
+	codedW := decodedW
+	codedH := decodedH
+	if codedW == 0 {
+		codedW = s.physWidth
+	}
+	if codedH == 0 {
+		codedH = s.physHeight
+	}
 	// Update physical resolution dynamically if device snapshot started with fallback dimensions.
 	physW := s.physWidth
 	physH := s.physHeight
@@ -472,8 +482,12 @@ func (s *Session) handleScrollEvent(ev protocol.ScrollEvent) {
 	}
 
 	s.mu.RLock()
-	maxW := int(s.physWidth)
-	maxH := int(s.physHeight)
+	maxW := int(s.lastMeta.CodedWidth)
+	maxH := int(s.lastMeta.CodedHeight)
+	if maxW <= 0 || maxH <= 0 {
+		maxW = int(s.physWidth)
+		maxH = int(s.physHeight)
+	}
 	s.mu.RUnlock()
 
 	toX := clampInt(px+dx, 10, max(10, maxW-10))

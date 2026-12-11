@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -71,6 +72,10 @@ type SessionConfig struct {
 	// OnExit is invoked asynchronously at most once if the session terminates unexpectedly
 	// (e.g. USB unplug, Scrcpy crash, or StreamPipe EOF while not explicitly stopped via Stop()).
 	OnExit func(err error)
+
+	// OnTouchFallback is invoked at most once when the session activates `adb shell input` touch fallback
+	// (either on Level 4 legacy screencap startup or upon Chinese-ROM INJECT_EVENTS SecurityException).
+	OnTouchFallback func()
 
 	HandshakeTimeout    time.Duration
 	DialRetryInterval   time.Duration
@@ -213,14 +218,21 @@ type Session struct {
 	lastLegacyMeta   protocol.ScreenMeta
 	lastLegacyJPEG   []byte
 
-	touchFallback atomic.Bool
-	shellInputCh  chan string
-	qualityCh     chan protocol.QualityConfig
-	clipSeq       atomic.Uint64
+	touchFallback         atomic.Bool
+	touchFallbackNotified atomic.Bool
+	onTouchFallback       func()
+	shellInputCh          chan shellInputTask
+	qualityCh             chan protocol.QualityConfig
+	clipSeq               atomic.Uint64
 
 	stoppedByCaller atomic.Bool
 	closeOnce       sync.Once
 	sessionWG       sync.WaitGroup
+}
+
+type shellInputTask struct {
+	rawCmd       string
+	nonASCIIText string
 }
 
 type shellTouchTracker struct {
@@ -286,6 +298,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 		pipe:                cfg.Pipe,
 		serverJarPath:       jarPath,
 		onExit:              cfg.OnExit,
+		onTouchFallback:     cfg.OnTouchFallback,
 		handshakeTimeout:    hsTimeout,
 		dialRetryInterval:   retryInterval,
 		controlWriteTimeout: ctrlWriteTimeout,
@@ -293,7 +306,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 		ctx:                 sessCtx,
 		cancel:              sessCancel,
 		currentQuality:      quality,
-		shellInputCh:        make(chan string, 64),
+		shellInputCh:        make(chan shellInputTask, 64),
 		qualityCh:           make(chan protocol.QualityConfig, 1),
 	}
 
@@ -321,6 +334,9 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 
 	s.setActiveProc(proc, quality)
 	s.launchProcLoops(proc)
+	if s.touchFallback.Load() {
+		s.notifyTouchFallback()
+	}
 
 	s.sessionWG.Add(3)
 	go s.downstreamReadLoop()
@@ -334,6 +350,29 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 // (either due to Chinese-ROM INJECT_EVENTS SecurityException or Level 4 legacy screencap mode).
 func (s *Session) IsTouchFallback() bool {
 	return s.touchFallback.Load()
+}
+
+func (s *Session) enableTouchFallback() {
+	s.touchFallback.Store(true)
+	s.notifyTouchFallback()
+}
+
+func (s *Session) notifyTouchFallback() {
+	if s.touchFallbackNotified.CompareAndSwap(false, true) && s.onTouchFallback != nil {
+		go s.onTouchFallback()
+	}
+}
+
+// SetClipboard writes UTF-8 text to the Android clipboard via Scrcpy's Binder ClipboardManager
+// control channel (paste=false), which does not require INJECT_EVENTS permission.
+func (s *Session) SetClipboard(_ context.Context, text string) error {
+	proc := s.getActiveProc()
+	if proc == nil || proc.legacyMode || proc.stopping.Load() || proc.controlConn == nil {
+		return errors.New("scrcpy: control clipboard channel unavailable")
+	}
+	seq := s.clipSeq.Add(1)
+	pkt := EncodeScrcpySetClipboard(seq, false, text)
+	return s.writeControlBytes(pkt)
 }
 
 // ID returns the session identifier.
@@ -620,12 +659,22 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	if err := s.adb.PushFile(parentCtx, s.serial, s.serverJarPath, remoteJarPath, 0o644); err != nil {
 		return nil, fmt.Errorf("push server jar to %s: %w", s.serial, err)
 	}
+	removePreShellJar := func() {
+		rmCtx, rmCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer rmCancel()
+		if conn, rmErr := s.adb.OpenShellStream(rmCtx, s.serial, "rm -f "+remoteJarPath); rmErr == nil {
+			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			_, _ = io.Copy(io.Discard, conn)
+			_ = conn.Close()
+		}
+	}
 
 	directDialer, useDirectService := s.adb.(DeviceServiceDialer)
 	var localPort int
 	if !useDirectService {
 		localPort, err = s.allocateAndForwardPort(parentCtx, abstractName)
 		if err != nil {
+			removePreShellJar()
 			return nil, err
 		}
 	}
@@ -636,7 +685,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 
 	shellLog := &cappedLogBuffer{
 		onSecurityDenied: func() {
-			s.touchFallback.Store(true)
+			s.enableTouchFallback()
 		},
 	}
 	shellDone := make(chan struct{})
@@ -661,6 +710,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	hsRem := time.Until(hsDeadline)
 	if hsRem <= 0 {
 		cleanupFailed()
+		removePreShellJar()
 		return nil, fmt.Errorf("scrcpy handshake deadline exceeded before launch on %s", s.serial)
 	}
 	hsTimer := time.AfterFunc(hsRem+50*time.Millisecond, procCancel)
@@ -670,6 +720,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	shellConn, err := s.adb.OpenShellStream(procCtx, s.serial, launchCmd)
 	if err != nil {
 		cleanupFailed()
+		removePreShellJar()
 		return nil, fmt.Errorf("open app_process stream: %w", err)
 	}
 	proc.shellConn = shellConn
@@ -1308,8 +1359,15 @@ func (s *Session) downstreamReadLoop() {
 			text, err := protocol.DecodeTextInject(hdr, payload)
 			if err == nil && text != "" {
 				if s.touchFallback.Load() {
-					if cmd := buildFallbackShellTextCmd(text); cmd != "" {
-						s.enqueueShellInput(cmd)
+					clean := sanitizeAndroidShellText(text)
+					if clean != "" {
+						if isAllPrintableASCII(clean) {
+							s.enqueueShellInput(buildFallbackShellTextCmd(clean))
+						} else if s.SetClipboard(s.ctx, clean) == nil {
+							s.enqueueShellInput("input keyevent 279")
+						} else {
+							s.enqueueShellNonASCIIText(clean)
+						}
 					}
 				} else {
 					pkt := EncodeScrcpyTextInject(text)
@@ -1323,16 +1381,26 @@ func (s *Session) downstreamReadLoop() {
 			paste, text, err := protocol.DecodeSetClipboard(hdr, payload)
 			if err == nil {
 				if s.touchFallback.Load() {
-					// Still set device clipboard via Scrcpy control socket if active (without paste keycode injection),
-					// then inject text/paste via shell when paste=true.
-					if s.getActiveProc() != nil && !s.getActiveProc().legacyMode {
-						seq := s.clipSeq.Add(1)
-						pkt := EncodeScrcpySetClipboard(seq, false, text)
-						_ = s.writeControlBytes(pkt)
+					wroteClip := false
+					if proc := s.getActiveProc(); proc != nil && !proc.legacyMode {
+						if s.SetClipboard(s.ctx, text) == nil {
+							wroteClip = true
+						}
 					}
 					if paste && text != "" {
-						if cmd := buildFallbackShellTextCmd(text); cmd != "" {
-							s.enqueueShellInput(cmd)
+						clean := sanitizeAndroidShellText(text)
+						if clean != "" {
+							if wroteClip {
+								s.enqueueShellInput("input keyevent 279")
+							} else if isAllPrintableASCII(clean) {
+								s.enqueueShellInput(buildFallbackShellTextCmd(clean))
+							} else {
+								s.enqueueShellNonASCIIText(clean)
+							}
+						}
+					} else if !paste && !wroteClip && text != "" {
+						if clean := sanitizeAndroidShellText(text); clean != "" {
+							s.enqueueShellInput("cmd clipboard set-text " + shellQuoteSingle(clean) + " >/dev/null 2>&1")
 						}
 					}
 				} else {
@@ -1368,11 +1436,12 @@ func (s *Session) shellInputWorkerLoop() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case cmd := <-s.shellInputCh:
-			if cmd == "" {
-				continue
+		case task := <-s.shellInputCh:
+			if task.rawCmd != "" {
+				s.execFallbackShellCmd(task.rawCmd)
+			} else if task.nonASCIIText != "" {
+				s.execFallbackNonASCIIText(task.nonASCIIText)
 			}
-			s.execFallbackShellCmd(cmd)
 		}
 	}
 }
@@ -1383,9 +1452,51 @@ func (s *Session) enqueueShellInput(cmd string) {
 	}
 	select {
 	case <-s.ctx.Done():
-	case s.shellInputCh <- cmd:
+	case s.shellInputCh <- shellInputTask{rawCmd: cmd}:
 	default:
 	}
+}
+
+func (s *Session) enqueueShellNonASCIIText(text string) {
+	if text == "" {
+		return
+	}
+	select {
+	case <-s.ctx.Done():
+	case s.shellInputCh <- shellInputTask{nonASCIIText: text}:
+	default:
+	}
+}
+
+func (s *Session) execFallbackNonASCIIText(clean string) {
+	imeOut := s.readFallbackShellOutput("settings get secure default_input_method", 3*time.Second)
+	if strings.Contains(strings.ToLower(imeOut), "adbkeyboard") {
+		b64 := base64.StdEncoding.EncodeToString([]byte(clean))
+		s.execFallbackShellCmd("am broadcast -a ADB_INPUT_B64 --es msg " + shellQuoteSingle(b64))
+		return
+	}
+	s.execFallbackShellCmd(buildFallbackShellTextCmd(clean))
+}
+
+func (s *Session) readFallbackShellOutput(cmd string, timeout time.Duration) string {
+	cCtx, cancel := context.WithTimeout(s.ctx, timeout)
+	defer cancel()
+
+	conn, err := s.adb.OpenShellStream(cCtx, s.serial, cmd)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(cCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := cCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	out, _ := io.ReadAll(io.LimitReader(conn, 4096))
+	return strings.TrimSpace(string(out))
 }
 
 func (s *Session) execFallbackShellCmd(cmd string) {
@@ -1497,32 +1608,39 @@ func (s *Session) buildShellScrollCmd(ev protocol.ScrollEvent) string {
 	return fmt.Sprintf("input swipe %d %d %d %d 180", px, py, toX, toY)
 }
 
-func buildFallbackShellTextCmd(text string) string {
-	clean := strings.Map(func(r rune) rune {
+func sanitizeAndroidShellText(text string) string {
+	return strings.Map(func(r rune) rune {
 		if r == 0 || r == '\r' || r == '\n' {
 			return -1
 		}
 		return r
 	}, strings.ToValidUTF8(text, ""))
+}
+
+func isAllPrintableASCII(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func shellQuoteSingle(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+func buildFallbackShellTextCmd(text string) string {
+	clean := sanitizeAndroidShellText(text)
 	if clean == "" {
 		return ""
 	}
-	allASCII := true
-	for _, r := range clean {
-		if r < 0x20 || r > 0x7e {
-			allASCII = false
-			break
-		}
-	}
-	quote := func(v string) string {
-		return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
-	}
-	if allASCII {
+	if isAllPrintableASCII(clean) {
 		escaped := strings.ReplaceAll(clean, " ", "%s")
-		return "input text " + quote(escaped)
+		return "input text " + shellQuoteSingle(escaped)
 	}
-	q := quote(clean)
-	return fmt.Sprintf("am broadcast -a ADB_INPUT_TEXT --es msg %s >/dev/null 2>&1 || (cmd clipboard set-text %s >/dev/null 2>&1 && input keyevent 279)", q, q)
+	q := shellQuoteSingle(clean)
+	return fmt.Sprintf("cmd clipboard set-text %s >/dev/null 2>&1; input keyevent 279", q)
 }
 
 func buildFallbackDeviceCmd(cmd protocol.DeviceCommandType) string {
@@ -1643,6 +1761,8 @@ func buildScrcpyLaunchCommand(remoteJarPath, scidHex string, spec encoderAttempt
 		b.WriteString(" video_codec_options=")
 		b.WriteString(spec.VideoCodecOptions)
 	}
+	b.WriteString("; rm -f ")
+	b.WriteString(remoteJarPath)
 	return b.String()
 }
 
