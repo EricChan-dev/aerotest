@@ -49,10 +49,26 @@ export interface HudCapsuleProps {
   onExit: () => void;
 }
 
-const QUALITY_OPTIONS: Array<{ value: QualityPresetName; label: string }> = [
-  { value: "fluent", label: "流畅 540p" },
-  { value: "hd", label: "高清 720p" },
-  { value: "original", label: "原画 1080p" },
+const QUALITY_OPTIONS: Array<{
+  value: QualityPresetName;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "fluent",
+    label: "流畅 540p",
+    hint: "流畅 540p · 低带宽弱网省流模式",
+  },
+  {
+    value: "hd",
+    label: "高清 720p",
+    hint: "高清 720p · 60fps 日常研发远控推荐档位",
+  },
+  {
+    value: "original",
+    label: "原画 1080p",
+    hint: "原画 1080p · 像素级 UI 视觉验收模式",
+  },
 ];
 
 export function formatBitrate(kbps: number): string {
@@ -194,6 +210,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
               disabled={switchingTransport}
               onClick={() => onSwitchTransportMode("ws")}
               data-testid="hud-transport-ws-btn"
+              title="通过 WebSocket 二进制多路复用通道传输音视频与触控指令 (稳定穿透复杂内网防火墙)"
               className={`rounded-full px-2.5 py-0.5 font-semibold transition-all ${
                 effectiveTransport === "ws"
                   ? "bg-surface text-blue-600 shadow-sm dark:text-blue-400"
@@ -207,6 +224,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
               disabled={switchingTransport}
               onClick={() => onSwitchTransportMode("webrtc")}
               data-testid="hud-transport-webrtc-btn"
+              title="切换至纯 Go Pion WebRTC H.264 RTP + DataChannel 点对点低延迟传输"
               className={`rounded-full px-2.5 py-0.5 font-semibold transition-all ${
                 effectiveTransport === "webrtc"
                   ? "bg-emerald-600 text-white shadow-sm"
@@ -222,6 +240,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
           <button
             type="button"
             onClick={onOpenSyncPanel}
+            title="点击打开 1 控 N 跨平台控件语义群控面板"
             className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
           >
             <RadioTower className="h-3 w-3 animate-pulse" />
@@ -345,6 +364,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
             type="button"
             onClick={onQuickRecordAction}
             data-testid="hud-record-btn"
+            title="开启 12px 无阻塞控件语义动作录制，一键沉淀自动化回归用例"
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
               recorderMode === "recording"
                 ? "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-300"
@@ -383,6 +403,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
               <button
                 key={opt.value}
                 type="button"
+                title={opt.hint}
                 onClick={() => onSelectQuality(opt.value)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   active
@@ -414,6 +435,7 @@ export const HudCapsule: React.FC<HudCapsuleProps> = ({
         <button
           type="button"
           onClick={onExit}
+          title="释放当前设备独占租约并返回真机设备矩阵"
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-600 hover:text-white dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
         >
           <LogOut className="h-3.5 w-3.5" />

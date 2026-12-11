@@ -77,8 +77,17 @@ import {
   installDeviceApp,
   pushDeviceFile,
   releaseSession,
+  uploadDevicePreview,
 } from "../lib/api";
 import { useDeviceStore } from "../stores/deviceStore";
+
+const FINGER_TOUCH_CURSOR_HOVER = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none"><circle cx="10" cy="4.5" r="3.5" fill="#38bdf8" fill-opacity="0.22"/><path d="M10 3.2c1.16 0 2.1.94 2.1 2.1v6.25l.88-.32a2.1 2.1 0 0 1 2.52 1.07l.35.7.92-.22a2.05 2.05 0 0 1 2.42 1.42l.3.98.65-.1a1.95 1.95 0 0 1 2.22 1.72l.32 2.88c.26 2.38-1.36 5.12-4.18 5.68-2.98.58-5.94-.36-7.75-2.66l-2.88-3.68a1.95 1.95 0 0 1 .28-2.72 1.95 1.95 0 0 1 2.66.22l1.09 1.24V5.3c0-1.16.94-2.1 2.1-2.1Z" fill="#f8fafc" stroke="#0f172a" stroke-width="1.45" stroke-linejoin="round"/></svg>'
+)}") 10 4, pointer`;
+
+const FINGER_TOUCH_CURSOR_PRESSED = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none"><circle cx="10" cy="4.5" r="6.2" fill="#2563eb" fill-opacity="0.32" stroke="#38bdf8" stroke-width="1.35"/><path d="M10 3.8c1.1 0 2 .9 2 2v5.9l.86-.3a2.05 2.05 0 0 1 2.46 1.05l.34.68.9-.2a2 2 0 0 1 2.36 1.38l.28.94.64-.1a1.9 1.9 0 0 1 2.16 1.68l.3 2.78c.25 2.3-1.32 4.96-4.08 5.5-2.9.56-5.8-.35-7.56-2.58l-2.8-3.58a1.9 1.9 0 0 1 .28-2.64 1.9 1.9 0 0 1 2.58.22l1.08 1.2V5.8c0-1.1.9-2 2-2Z" fill="#e0f2fe" stroke="#0f172a" stroke-width="1.5" stroke-linejoin="round"/></svg>'
+)}") 10 4, pointer`;
 
 export interface RemoteStudioPageProps {
   activeSession: CreateSessionResponse;
@@ -164,9 +173,10 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   const [activeSyncGroup, setActiveSyncGroup] = useState<SyncGroup | null>(null);
   const [syncLogs, setSyncLogs] = useState<SyncActionLogEntry[]>([]);
 
-  // v0.2.0: Audio mute state, stage drag-and-drop file transfer & touchFallback compatibility banner
+  // v0.2.0: Audio mute state, stage drag-and-drop file transfer, security & touch visual feedback
   const [audioMuted, setAudioMuted] = useState(false);
   const [touchFallbackDismissed, setTouchFallbackDismissed] = useState(false);
+  const [flagSecureDismissed, setFlagSecureDismissed] = useState(false);
   const [stageDragActive, setStageDragActive] = useState(false);
   const [fileTransferState, setFileTransferState] = useState<{
     status: "uploading" | "done" | "error";
@@ -175,6 +185,24 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     progress: number;
     message: string;
   } | null>(null);
+  const [touchContact, setTouchContact] = useState<{
+    downX: number;
+    downY: number;
+    currX: number;
+    currY: number;
+    isPressed: boolean;
+  } | null>(null);
+  const [fadingRipple, setFadingRipple] = useState<{
+    id: number;
+    downX: number;
+    downY: number;
+    endX: number;
+    endY: number;
+    isSwipe: boolean;
+  } | null>(null);
+  const rippleFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchContactRef = useRef(touchContact);
+  touchContactRef.current = touchContact;
 
   const uiHierarchyRef = useRef<UIHierarchyResult | null>(null);
   uiHierarchyRef.current = uiHierarchy;
@@ -208,7 +236,10 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     setHoveredNodeId(null);
     setSelectedNodeId(null);
     setTouchFallbackDismissed(false);
+    setFlagSecureDismissed(false);
     setFileTransferState(null);
+    setTouchContact(null);
+    setFadingRipple(null);
   }, [device.serial]);
 
   const refreshHierarchySilently = useCallback(async () => {
@@ -245,6 +276,10 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       if (settleTimerRef.current) {
         clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
+      }
+      if (rippleFadeTimerRef.current) {
+        clearTimeout(rippleFadeTimerRef.current);
+        rippleFadeTimerRef.current = null;
       }
       if (activeSyncGroupRef.current) {
         const gid = activeSyncGroupRef.current.id;
@@ -626,7 +661,62 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     };
   }, [activeSession.sessionId, activeSession.qualityPreset]);
 
+  const captureAndUploadPreview = useCallback(async () => {
+    const targetSerial = device.serial;
+    if (!targetSerial || device.state === "OFFLINE" || device.flagSecure) {
+      return;
+    }
+    const isUnmockedJsdomCanvas =
+      typeof navigator !== "undefined" &&
+      /jsdom/i.test(navigator.userAgent || "") &&
+      typeof HTMLCanvasElement !== "undefined" &&
+      !(
+        HTMLCanvasElement.prototype.toBlob as unknown as {
+          mock?: unknown;
+        }
+      )?.mock;
+    if (isUnmockedJsdomCanvas) {
+      return;
+    }
+    try {
+      const blob = (await decoderRef.current?.capturePngBlob()) ?? null;
+      if (blob && blob.size > 0) {
+        await uploadDevicePreview(targetSerial, blob);
+      }
+    } catch {
+      // Best-effort Device Hub thumbnail refresh
+    }
+  }, [device.serial, device.state, device.flagSecure]);
+
+  useEffect(() => {
+    if (
+      !hasFirstFrame ||
+      connectionState !== "connected" ||
+      device.state === "OFFLINE"
+    ) {
+      return;
+    }
+    const initialTimer = setTimeout(() => {
+      void captureAndUploadPreview();
+    }, 1200);
+    const periodicTimer = setInterval(() => {
+      void captureAndUploadPreview();
+    }, 15000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(periodicTimer);
+    };
+  }, [
+    hasFirstFrame,
+    connectionState,
+    device.state,
+    captureAndUploadPreview,
+  ]);
+
   const handleExplicitExit = useCallback(() => {
+    if (hasFirstFrame) {
+      void captureAndUploadPreview();
+    }
     if (activeSyncGroupRef.current) {
       const gid = activeSyncGroupRef.current.id;
       activeSyncGroupRef.current = null;
@@ -641,7 +731,12 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
       void releaseSession(activeSession.sessionId).catch(() => {});
     }
     onExit();
-  }, [activeSession.sessionId, onExit]);
+  }, [
+    activeSession.sessionId,
+    captureAndUploadPreview,
+    hasFirstFrame,
+    onExit,
+  ]);
 
   const handleToggleAudioMute = useCallback(() => {
     const nextMuted = !audioMuted;
@@ -906,6 +1001,113 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
     hudStats.engineName === "WebCodecs GPU" ||
     hudStats.engineName === "MJPEG Canvas";
   const isInspectorTabActive = panelOpen && activeRightTab === "inspector";
+  const isInspectorPickCursor = isInspectorTabActive && inspectorPickMode;
+  const studioTakeoverReason = device.humanTakeoverReason?.trim() || "";
+
+  const resolveTouchSurfacePoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = touchSurfaceRef.current;
+      if (!el) {
+        return { x: clientX, y: clientY };
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return {
+          x: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+          y: Math.max(0, Math.min(rect.height, clientY - rect.top)),
+        };
+      }
+      return {
+        x: Math.max(0, Math.min(screenW, clientX - rect.left)),
+        y: Math.max(0, Math.min(screenH, clientY - rect.top)),
+      };
+    },
+    [screenW, screenH]
+  );
+
+  const startTouchVisualFeedback = useCallback(
+    (clientX: number, clientY: number) => {
+      touchSurfaceRef.current?.focus();
+      if (isInspectorPickCursor || isDeviceUnplugged) {
+        return;
+      }
+      if (rippleFadeTimerRef.current) {
+        clearTimeout(rippleFadeTimerRef.current);
+        rippleFadeTimerRef.current = null;
+      }
+      const pt = resolveTouchSurfacePoint(clientX, clientY);
+      setTouchContact({
+        downX: pt.x,
+        downY: pt.y,
+        currX: pt.x,
+        currY: pt.y,
+        isPressed: true,
+      });
+    },
+    [isInspectorPickCursor, isDeviceUnplugged, resolveTouchSurfacePoint]
+  );
+
+  const moveTouchVisualFeedback = useCallback(
+    (clientX: number, clientY: number) => {
+      const cur = touchContactRef.current;
+      if (!cur?.isPressed) {
+        return;
+      }
+      const pt = resolveTouchSurfacePoint(clientX, clientY);
+      setTouchContact((prev) =>
+        prev?.isPressed ? { ...prev, currX: pt.x, currY: pt.y } : prev
+      );
+    },
+    [resolveTouchSurfacePoint]
+  );
+
+  const finishTouchVisualFeedback = useCallback(
+    (clientX?: number, clientY?: number) => {
+      const cur = touchContactRef.current;
+      if (!cur?.isPressed) {
+        return;
+      }
+      const endPt =
+        typeof clientX === "number" && typeof clientY === "number"
+          ? resolveTouchSurfacePoint(clientX, clientY)
+          : { x: cur.currX, y: cur.currY };
+      const dist = Math.hypot(endPt.x - cur.downX, endPt.y - cur.downY);
+      setTouchContact(null);
+      setFadingRipple({
+        id: Date.now(),
+        downX: cur.downX,
+        downY: cur.downY,
+        endX: endPt.x,
+        endY: endPt.y,
+        isSwipe: dist > 12,
+      });
+      if (rippleFadeTimerRef.current) {
+        clearTimeout(rippleFadeTimerRef.current);
+      }
+      rippleFadeTimerRef.current = setTimeout(() => {
+        rippleFadeTimerRef.current = null;
+        setFadingRipple(null);
+      }, 380);
+    },
+    [resolveTouchSurfacePoint]
+  );
+
+  useEffect(() => {
+    if (!touchContact?.isPressed || typeof window === "undefined") {
+      return;
+    }
+    const onGlobalUp = (ev: MouseEvent | PointerEvent) => {
+      finishTouchVisualFeedback(ev.clientX, ev.clientY);
+    };
+    window.addEventListener("mouseup", onGlobalUp);
+    window.addEventListener("pointerup", onGlobalUp);
+    window.addEventListener("pointercancel", onGlobalUp);
+    return () => {
+      window.removeEventListener("mouseup", onGlobalUp);
+      window.removeEventListener("pointerup", onGlobalUp);
+      window.removeEventListener("pointercancel", onGlobalUp);
+    };
+  }, [touchContact?.isPressed, finishTouchVisualFeedback]);
 
   const handleSwitchTransportMode = useCallback(
     async (mode: SessionTransportMode) => {
@@ -1092,6 +1294,43 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
         onExit={handleExplicitExit}
       />
 
+      {/* AI MCP Human-in-the-Loop Live Takeover Request Banner */}
+      {studioTakeoverReason && (
+        <div
+          role="status"
+          data-testid="studio-mcp-takeover-banner"
+          className="flex items-center justify-between gap-3 border-b border-violet-500/45 bg-gradient-to-r from-violet-500/15 via-indigo-500/15 to-cyan-500/15 px-5 py-1.5 text-xs font-medium text-violet-900 dark:text-cyan-100"
+        >
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-cyan-400 ring-2 ring-violet-500/50" />
+            <span>🤖 AI Agent 正在请求人工协助：{studioTakeoverReason}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Financial Security FLAG_SECURE Detection & Blind Watermark Advisory Banner */}
+      {device.flagSecure && !flagSecureDismissed && (
+        <div
+          role="status"
+          data-testid="flag-secure-banner"
+          className="flex items-center justify-between gap-3 border-b border-indigo-500/40 bg-indigo-500/12 px-5 py-1.5 text-xs text-indigo-900 dark:text-indigo-200"
+        >
+          <div className="flex items-center gap-2">
+            <span className="leading-snug">
+              🔒 检测到当前窗口启用了系统防截屏保护 (FLAG_SECURE)，画面已被系统隐藏（触控与指令仍可交互）；内网测试包建议关闭该标志并开启 AeroTest 动态盲水印保护
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭防截屏保护提示"
+            onClick={() => setFlagSecureDismissed(true)}
+            className="shrink-0 rounded p-0.5 text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Automatic ADB Shell Touch Compatibility Banner */}
       {device.touchFallback && !touchFallbackDismissed && (
         <div
@@ -1268,17 +1507,58 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
                     ref={touchSurfaceRef}
                     tabIndex={0}
                     role="application"
+                    data-testid="remote-touch-surface"
+                    data-cursor-mode={
+                      isInspectorPickCursor
+                        ? "crosshair"
+                        : touchContact?.isPressed
+                          ? "finger-pressed"
+                          : "finger-hover"
+                    }
                     aria-label={`${formatDeviceDisplayName(device)} 远控触控画布`}
                     onFocus={() => setStageFocused(true)}
                     onBlur={() => setStageFocused(false)}
-                    onMouseDown={() => touchSurfaceRef.current?.focus()}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0 && e.pointerType === "mouse") {
+                        return;
+                      }
+                      startTouchVisualFeedback(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) =>
+                      moveTouchVisualFeedback(e.clientX, e.clientY)
+                    }
+                    onPointerUp={(e) =>
+                      finishTouchVisualFeedback(e.clientX, e.clientY)
+                    }
+                    onPointerCancel={() => finishTouchVisualFeedback()}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) {
+                        return;
+                      }
+                      if (!touchContactRef.current?.isPressed) {
+                        startTouchVisualFeedback(e.clientX, e.clientY);
+                      }
+                    }}
+                    onMouseMove={(e) =>
+                      moveTouchVisualFeedback(e.clientX, e.clientY)
+                    }
+                    onMouseUp={(e) =>
+                      finishTouchVisualFeedback(e.clientX, e.clientY)
+                    }
                     onKeyDown={handleStageKeyDown}
                     style={{
                       width: `${screenW}px`,
                       height: `${screenH}px`,
                       touchAction: "none",
+                      cursor: isInspectorPickCursor
+                        ? undefined
+                        : touchContact?.isPressed
+                          ? FINGER_TOUCH_CURSOR_PRESSED
+                          : FINGER_TOUCH_CURSOR_HOVER,
                     }}
-                    className="relative cursor-crosshair overflow-hidden rounded-[22px] bg-slate-950 outline-none select-none"
+                    className={`relative overflow-hidden rounded-[22px] bg-slate-950 outline-none select-none ${
+                      isInspectorPickCursor ? "cursor-crosshair" : ""
+                    }`}
                   >
                     <canvas
                       ref={canvasRef}
@@ -1314,6 +1594,114 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
 
                     {/* Dynamic Anti-Leakage Enterprise Screen Watermark */}
                     <WatermarkOverlay username={currentUser?.name} />
+
+                    {/* Live Touch Ripple & Directional Swipe Trail Feedback Overlay */}
+                    <div
+                      data-testid="touch-gesture-feedback-overlay"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-[22px]"
+                    >
+                      {((touchContact?.isPressed &&
+                        Math.hypot(
+                          touchContact.currX - touchContact.downX,
+                          touchContact.currY - touchContact.downY
+                        ) > 12) ||
+                        (!touchContact?.isPressed &&
+                          fadingRipple?.isSwipe)) && (
+                        <svg
+                          data-testid="touch-swipe-trail"
+                          width={screenW}
+                          height={screenH}
+                          viewBox={`0 0 ${screenW} ${screenH}`}
+                          className={`absolute inset-0 h-full w-full ${
+                            touchContact?.isPressed
+                              ? "opacity-95"
+                              : "opacity-60 transition-opacity duration-300"
+                          }`}
+                        >
+                          <defs>
+                            <marker
+                              id="aerotest-swipe-arrowhead"
+                              markerWidth="8"
+                              markerHeight="8"
+                              refX="6.5"
+                              refY="4"
+                              orient="auto"
+                            >
+                              <path
+                                d="M 1 1 L 7 4 L 1 7 z"
+                                fill="#38bdf8"
+                              />
+                            </marker>
+                          </defs>
+                          <circle
+                            cx={
+                              touchContact?.isPressed
+                                ? touchContact.downX
+                                : (fadingRipple?.downX ?? 0)
+                            }
+                            cy={
+                              touchContact?.isPressed
+                                ? touchContact.downY
+                                : (fadingRipple?.downY ?? 0)
+                            }
+                            r="4"
+                            fill="#38bdf8"
+                            fillOpacity="0.65"
+                          />
+                          <line
+                            x1={
+                              touchContact?.isPressed
+                                ? touchContact.downX
+                                : (fadingRipple?.downX ?? 0)
+                            }
+                            y1={
+                              touchContact?.isPressed
+                                ? touchContact.downY
+                                : (fadingRipple?.downY ?? 0)
+                            }
+                            x2={
+                              touchContact?.isPressed
+                                ? touchContact.currX
+                                : (fadingRipple?.endX ?? 0)
+                            }
+                            y2={
+                              touchContact?.isPressed
+                                ? touchContact.currY
+                                : (fadingRipple?.endY ?? 0)
+                            }
+                            stroke="#38bdf8"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                            strokeDasharray="1 0"
+                            markerEnd="url(#aerotest-swipe-arrowhead)"
+                          />
+                        </svg>
+                      )}
+
+                      {touchContact?.isPressed && (
+                        <div
+                          data-testid="touch-contact-indicator"
+                          style={{
+                            left: `${touchContact.currX}px`,
+                            top: `${touchContact.currY}px`,
+                          }}
+                          className="absolute h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-sky-300/90 bg-sky-400/25 shadow-[0_0_16px_rgba(56,189,248,0.55)]"
+                        />
+                      )}
+
+                      {!touchContact?.isPressed && fadingRipple && (
+                        <div
+                          key={fadingRipple.id}
+                          data-testid="touch-tap-ripple"
+                          style={{
+                            left: `${fadingRipple.endX}px`,
+                            top: `${fadingRipple.endY}px`,
+                          }}
+                          className="absolute h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-sky-300/80 bg-sky-400/20"
+                        />
+                      )}
+                    </div>
 
                     {/* First-frame handshake overlay */}
                     {!hasFirstFrame && !isStreamInterrupted && (

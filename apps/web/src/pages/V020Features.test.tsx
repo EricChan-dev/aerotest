@@ -192,6 +192,7 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     setAccessToken(null);
     setCachedAuthMode("loopback");
     setActiveWorkspaceId("default", false);
+    window.localStorage?.removeItem("aerotest.studioRightPanelWidth");
     useDeviceStore.getState().reset();
     useWorkspaceStore.getState().reset();
 
@@ -206,6 +207,7 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
       });
       root = null;
     }
+    window.localStorage?.removeItem("aerotest.studioRightPanelWidth");
     useDeviceStore.getState().reset();
     useWorkspaceStore.getState().reset();
     container.remove();
@@ -1343,5 +1345,411 @@ describe("AeroTest v0.2.0 Web Studio Full Capabilities", () => {
     });
     root = null;
     expect(revokeObjUrlSpy).toHaveBeenCalledWith("blob:v020-object-url-2");
+  });
+
+  it("renders DeviceCard live screen preview refresh with zero-leak ObjectURL cleanup, batteryTempC, high_temp & prolonged_full_charge health alerts, and MCP humanTakeoverReason callout", async () => {
+    setAccessToken("jwt_preview_tok");
+    setActiveWorkspaceId("ws_fintech_lab", false);
+
+    let previewUrlCounter = 0;
+    const createUrlSpy = vi.fn(
+      () => `blob:device-preview-${++previewUrlCounter}`
+    );
+    const revokeUrlSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    const previewFetchLog: Array<{
+      url: string;
+      auth: string | null;
+      ws: string | null;
+    }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const hdrs = new Headers(init?.headers);
+      previewFetchLog.push({
+        url,
+        auth: hdrs.get("Authorization"),
+        ws: hdrs.get(WORKSPACE_HEADER_NAME),
+      });
+      if (url.includes("/preview")) {
+        return new Response(new Blob(["jpeg-thumb-bytes"], { type: "image/jpeg" }), {
+          status: 200,
+          headers: { "Content-Type": "image/jpeg" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const hotTakeoverPhone = {
+      ...mate70HarmonyNext,
+      battery: 98,
+      batteryTempC: 44.3,
+      healthAlert: "high_temp" as const,
+      humanTakeoverReason: "请协助输入尼日利亚实体卡短信 OTP 验证码",
+    };
+
+    const fullChargeSwellingPhone = {
+      ...pixelAndroid,
+      battery: 100,
+      batteryTempC: 35.8,
+      healthAlert: "prolonged_full_charge" as const,
+    };
+
+    useDeviceStore.setState({
+      devices: {
+        [hotTakeoverPhone.serial]: hotTakeoverPhone,
+        [fullChargeSwellingPhone.serial]: fullChargeSwellingPhone,
+      },
+    });
+
+    const onStartRemoteSpy = vi.fn();
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <DeviceHubPage
+          currentUser={adminUser}
+          connectingSerial={null}
+          connectError={null}
+          onDismissError={() => {}}
+          onStartRemote={onStartRemoteSpy}
+        />
+      );
+    });
+    await flushUi();
+
+    // Without IntersectionObserver in default jsdom, no unsolicited preview fetches fire on mount
+    expect(previewFetchLog).toHaveLength(0);
+
+    // 1. Verify battery temperature, high_temp alert, prolonged_full_charge alert, and AI MCP takeover banner
+    expect(container.textContent).toContain("98%");
+    expect(container.textContent).toContain("44.3°C");
+    expect(container.textContent).toContain("100%");
+    expect(container.textContent).toContain("35.8°C");
+
+    expect(
+      container.querySelector(
+        `[data-testid="health-alert-${hotTakeoverPhone.serial}"]`
+      )?.textContent
+    ).toContain("🔥 电池高温告警 (44.3°C) · 请检查散热或断电");
+
+    expect(
+      container.querySelector(
+        `[data-testid="health-alert-${fullChargeSwellingPhone.serial}"]`
+      )?.textContent
+    ).toContain("⚠️ 连续满电 >72h · 建议放电防锂电池鼓包");
+
+    expect(
+      container.querySelector(
+        `[data-testid="mcp-takeover-alert-${hotTakeoverPhone.serial}"]`
+      )?.textContent
+    ).toContain(
+      "🤖 AI 请求人工热接管：请协助输入尼日利亚实体卡短信 OTP 验证码"
+    );
+
+    // 2. Verify miniature screen preview placeholder & manual refresh button (?refresh=1)
+    const previewBox = container.querySelector(
+      `[data-testid="device-preview-box-${hotTakeoverPhone.serial}"]`
+    ) as HTMLDivElement;
+    expect(previewBox).not.toBeNull();
+    expect(previewBox.textContent).toContain("点击抓取实时画面");
+
+    const refreshPreviewBtn = container.querySelector(
+      `[data-testid="refresh-preview-btn-${hotTakeoverPhone.serial}"]`
+    ) as HTMLButtonElement;
+    expect(refreshPreviewBtn).not.toBeNull();
+
+    await act(async () => {
+      refreshPreviewBtn.click();
+    });
+    await flushUi();
+
+    expect(previewFetchLog).toHaveLength(1);
+    expect(previewFetchLog[0]).toEqual({
+      url: `/api/v1/devices/${hotTakeoverPhone.serial}/preview?refresh=1`,
+      auth: "Bearer jwt_preview_tok",
+      ws: "ws_fintech_lab",
+    });
+
+    const previewImg = container.querySelector(
+      `[data-testid="device-preview-img-${hotTakeoverPhone.serial}"]`
+    ) as HTMLImageElement;
+    expect(previewImg).not.toBeNull();
+    expect(previewImg.getAttribute("src")).toBe("blob:device-preview-1");
+
+    // Refreshing a second time revokes previous ObjectURL before binding the new one
+    await act(async () => {
+      refreshPreviewBtn.click();
+    });
+    await flushUi();
+    expect(revokeUrlSpy).toHaveBeenCalledWith("blob:device-preview-1");
+    expect(previewImg.getAttribute("src")).toBe("blob:device-preview-2");
+
+    // Clicking the loaded preview box on an IDLE device connects directly
+    await act(async () => {
+      previewBox.click();
+    });
+    expect(onStartRemoteSpy).toHaveBeenCalledWith(hotTakeoverPhone, false);
+
+    // Unmounting revokes the active preview ObjectURL cleanly
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    expect(revokeUrlSpy).toHaveBeenCalledWith("blob:device-preview-2");
+  });
+
+  it("supports ControlPanel drag-to-resize & double-click reset, ergonomic finger cursor vs UI Inspector crosshair, touch ripple/swipe trail overlay, FLAG_SECURE & MCP banners, and instant DeviceDock popover tooltips", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
+      cb(new Blob(["\x89PNG\r\n\x1a\nframe"], { type: "image/png" }));
+    });
+
+    const studioRequests: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      studioRequests.push(`${method} ${url}`);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const secureTakeoverDevice = {
+      ...pixelAndroid,
+      state: "BUSY" as const,
+      flagSecure: true,
+      humanTakeoverReason: "请协助完成银行 App 3D 活体刷脸认证",
+    };
+
+    const sessionResp = {
+      sessionId: "ses_ux_polish_7b",
+      leaseId: "lease_ux_7b",
+      device: secureTakeoverDevice,
+      quality: { maxSize: 720, bitRate: 3_000_000, maxFps: 60 },
+      qualityPreset: "hd" as const,
+    };
+
+    const onExitSpy = vi.fn();
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <RemoteStudioPage
+          activeSession={sessionResp}
+          currentUser={adminUser}
+          onExit={onExitSpy}
+        />
+      );
+    });
+    await flushUi();
+
+    const streamWs = FakeV020WebSocket.instances[0]!;
+    await act(async () => {
+      streamWs.emitOpen();
+      const jpegFrame = encodeJpegFrame(
+        1000,
+        new Uint8Array([0xff, 0xd8, 0x01, 0xff, 0xd9])
+      );
+      streamWs.onmessage?.({
+        data: jpegFrame.buffer.slice(
+          jpegFrame.byteOffset,
+          jpegFrame.byteOffset + jpegFrame.byteLength
+        ),
+      } as MessageEvent);
+    });
+    await flushUi();
+
+    // 1. Verify FLAG_SECURE advisory banner & MCP takeover banner
+    const flagSecureBanner = container.querySelector(
+      '[data-testid="flag-secure-banner"]'
+    );
+    expect(flagSecureBanner?.textContent).toContain(
+      "检测到当前窗口启用了系统防截屏保护 (FLAG_SECURE)"
+    );
+    expect(flagSecureBanner?.textContent).toContain(
+      "开启 AeroTest 动态盲水印保护"
+    );
+    await act(async () => {
+      (
+        container.querySelector(
+          'button[aria-label="关闭防截屏保护提示"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(
+      container.querySelector('[data-testid="flag-secure-banner"]')
+    ).toBeNull();
+
+    expect(
+      container.querySelector('[data-testid="studio-mcp-takeover-banner"]')
+        ?.textContent
+    ).toContain(
+      "🤖 AI Agent 正在请求人工协助：请协助完成银行 App 3D 活体刷脸认证"
+    );
+
+    // 2. Verify DeviceDock instant glassmorphic popover tooltips for all 11 hardware buttons (no overflow-hidden clipping)
+    const dockAside = container.querySelector(
+      '[data-testid="studio-hardware-dock"]'
+    ) as HTMLElement;
+    expect(dockAside).not.toBeNull();
+    expect(dockAside.className).not.toContain("overflow-hidden");
+
+    const expectedDockTooltips: Array<[string, string, string]> = [
+      ["power", "电源锁屏键", "KEYCODE_POWER"],
+      ["wake", "唤醒点亮屏幕", "恢复物理显示"],
+      ["screen-mirror", "熄屏镜像", "关闭真机物理背光，省电防窥继续远控"],
+      ["volume-up", "音量 +", "调高真机系统媒体与通话音量"],
+      ["volume-down", "音量 -", "调低真机系统媒体与通话音量"],
+      ["rotate", "旋转屏幕方向", "⌘/Ctrl+R"],
+      ["notifications", "展开系统通知栏", "下拉查看推送消息"],
+      ["screenshot", "高清无损截图", "PNG"],
+      ["back", "返回上一级", "Esc"],
+      ["home", "返回桌面主页", "Home"],
+      ["recent-apps", "最近运行任务", "多任务"],
+    ];
+    for (const [id, titleText, subText] of expectedDockTooltips) {
+      const tipEl = container.querySelector(
+        `[data-testid="dock-tooltip-${id}"]`
+      );
+      expect(tipEl).not.toBeNull();
+      expect(tipEl?.textContent).toContain(titleText);
+      expect(tipEl?.textContent).toContain(subText);
+    }
+
+    // 3. Verify ControlPanel drag-to-resize splitter & double-click smart default reset
+    const rightPanel = container.querySelector(
+      '[data-testid="studio-right-panel"]'
+    ) as HTMLElement;
+    const resizer = container.querySelector(
+      '[data-testid="studio-panel-resizer"]'
+    ) as HTMLElement;
+    expect(rightPanel.style.width).toBe("340px");
+
+    await act(async () => {
+      resizer.dispatchEvent(
+        new MouseEvent("mousedown", {
+          clientX: 900,
+          button: 0,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      window.dispatchEvent(
+        new MouseEvent("mousemove", { clientX: 740, bubbles: true })
+      );
+      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(rightPanel.style.width).toBe("500px");
+    expect(
+      window.localStorage.getItem("aerotest.studioRightPanelWidth")
+    ).toBe("500");
+
+    // Double-click resets custom width back to smart default (340px on control tab)
+    await act(async () => {
+      resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(rightPanel.style.width).toBe("340px");
+    expect(
+      window.localStorage.getItem("aerotest.studioRightPanelWidth")
+    ).toBeNull();
+
+    // 4. Verify ergonomic finger cursor in normal mode, live touch contact + directional swipe trail + ripple, and cursor-crosshair ONLY in UI Inspector pick mode
+    const touchSurface = container.querySelector(
+      '[data-testid="remote-touch-surface"]'
+    ) as HTMLElement;
+    expect(touchSurface.className).not.toContain("cursor-crosshair");
+    expect(touchSurface.getAttribute("data-cursor-mode")).toBe("finger-hover");
+    expect(
+      container.querySelector('[data-testid="touch-gesture-feedback-overlay"]')
+    ).not.toBeNull();
+
+    // Press down & drag > 12px -> pressed finger cursor + contact circle + directional swipe trail SVG
+    await act(async () => {
+      touchSurface.dispatchEvent(
+        new MouseEvent("mousedown", {
+          clientX: 80,
+          clientY: 120,
+          button: 0,
+          bubbles: true,
+        })
+      );
+    });
+    expect(touchSurface.getAttribute("data-cursor-mode")).toBe(
+      "finger-pressed"
+    );
+    expect(
+      container.querySelector('[data-testid="touch-contact-indicator"]')
+    ).not.toBeNull();
+
+    await act(async () => {
+      touchSurface.dispatchEvent(
+        new MouseEvent("mousemove", {
+          clientX: 80,
+          clientY: 280,
+          bubbles: true,
+        })
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="touch-swipe-trail"]')
+    ).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent("mouseup", {
+          clientX: 80,
+          clientY: 280,
+          bubbles: true,
+        })
+      );
+    });
+    expect(touchSurface.getAttribute("data-cursor-mode")).toBe("finger-hover");
+    expect(
+      container.querySelector('[data-testid="touch-tap-ripple"]')
+    ).not.toBeNull();
+
+    // Switch right panel to "UI 检视" -> cursor becomes cursor-crosshair ONLY while pickMode is active
+    const inspectorTabBtn = Array.from(
+      rightPanel.querySelectorAll("button")
+    ).find((b) => b.textContent?.includes("UI 检视")) as HTMLButtonElement;
+    await act(async () => {
+      inspectorTabBtn.click();
+    });
+    await flushUi();
+    expect(rightPanel.style.width).toBe("440px");
+    expect(touchSurface.className).toContain("cursor-crosshair");
+    expect(touchSurface.getAttribute("data-cursor-mode")).toBe("crosshair");
+
+    // Re-render without flagSecure and trigger explicit exit -> uploads canvas preview thumbnail to POST /preview
+    useDeviceStore.setState({
+      devices: {
+        [pixelAndroid.serial]: {
+          ...pixelAndroid,
+          state: "BUSY",
+          flagSecure: false,
+        },
+      },
+    });
+    await flushUi();
+
+    const exitBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("退出远控")
+    ) as HTMLButtonElement;
+    await act(async () => {
+      exitBtn.click();
+    });
+    await flushUi();
+
+    expect(studioRequests).toContain(
+      `POST /api/v1/devices/${pixelAndroid.serial}/preview`
+    );
+    expect(onExitSpy).toHaveBeenCalledTimes(1);
   });
 });

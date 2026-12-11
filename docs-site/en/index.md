@@ -3,53 +3,53 @@ layout: home
 
 hero:
   name: "AeroTest"
-  text: "Zero-Dependency Tri-Platform Device Cloud & AI Test Studio"
-  tagline: "One ~17MB static Go binary unifying physical Android, iOS, and HarmonyOS NEXT remote control, real-time audio streaming, cross-platform semantic sync, Test Suites, and PostgreSQL + Redis Enterprise HA."
+  text: "Zero-Dependency Tri-Platform Device Cloud & Native AI MCP Runtime"
+  tagline: "One ~17–28MB static pure-Go binary (7.5MB agent, CGO_ENABLED=0) · 1-second Android / iOS / HarmonyOS NEXT device sharing · Native MCP Server for Claude Code, Cursor, Trae & Antigravity with 60fps Human-in-the-Loop hot takeover · Open-Core Enterprise Security & HA."
   actions:
     - theme: brand
       text: Get Started in 30s →
       link: /en/guide/getting-started
     - theme: alt
-      text: Architecture & Compatibility
-      link: /en/guide/architecture
+      text: Native MCP Server
+      link: /en/guide/mcp-server
     - theme: alt
-      text: API & Binary Protocol
-      link: /en/reference/api-protocol
+      text: Why AeroTest?
+      link: /en/guide/why-aerotest
     - theme: alt
-      text: GitHub Repository
-      link: https://github.com/EricChan-dev/aerotest
+      text: Hardware Lab BOM Guide
+      link: /en/guide/hardware-lab-bom
 
 features:
   - icon: ⚡
-    title: ~17MB Single Binary, Zero Dependencies
-    details: 100% CGO_ENABLED=0 static Go executable embedding a React 19 studio, pure-Go SQLite, and an in-process zero-copy memory bridge. No Java, Node.js, MySQL, or RethinkDB required.
+    title: ~17–28MB Single Binary, 7.5MB Agent, Zero Dependencies
+    details: 100% CGO_ENABLED=0 static Go executable embedding a React 19 studio, pure-Go SQLite, and an in-process zero-copy memory bridge. No Java, Node.js, MySQL, or RethinkDB—share physical devices in 1 second.
+  - icon: 🤖
+    title: Native MCP Server & 60fps Human-in-the-Loop Takeover
+    details: Built-in aerotest-server mcp (stdio) and /api/v1/mcp (Streamable HTTP) exposing 15 tools for Claude Code, Cursor, Trae & Antigravity—with live 60fps human takeover on OTP/biometric gates and 1-click zero-token TestCase export.
   - icon: 📱
     title: Android · iOS · HarmonyOS NEXT Unified
-    details: Native protocol stacks for Android ADB + Scrcpy 2.7, pure-Go iOS usbmuxd + WDA, and HarmonyOS NEXT hdc (.hap install, uitest layout dump, Hilog) plus HarmonyOS 2.0–4.2 dual-stack detection.
-  - icon: 🔊
-    title: Live Audio + WebCodecs / WebRTC Streaming
-    details: Unified 12-byte binary wire protocol (0x01..0x17) powering WebCodecs GPU decoding, Scrcpy 2.7 48kHz stereo audio forwarding, pure-Go Pion WebRTC P2P hot-switching, and 512MiB drag-and-drop file push.
+    details: Native protocol stacks for Android ADB + Scrcpy 2.7 (48kHz stereo audio), low-latency tuned pure-Go iOS usbmuxd + WDA, and HarmonyOS NEXT hdc (.hap install, uitest layout dump, Hilog).
   - icon: 🛡️
-    title: 4+1 Legacy & Chinese ROM Self-Healing
-    details: Automatic fallback from H.264 to Android 4.4+ screencap JPEG, instant adb shell input recovery on MIUI/vivo/OPPO SecurityException, legacy iOS WDA screenshot polling, and HTTP intranet/HiDPI resilience.
-  - icon: 🤖
-    title: Enterprise Test Suites & 3-Tier AI Healing
-    details: 12px non-blocking semantic recorder, Setup -> Cases -> Teardown suites, ${var} regex extraction, Popup Watchers, 1-to-N cross-platform semantic sync, YAML GitOps, and CI Webhook offline HTML matrix reports.
+    title: 4+1 Legacy Fallback & Battery Anti-Swelling Watchdog
+    details: Seamless fallback to Android 4.4+ screencap JPEG, MIUI/vivo/OPPO SecurityException hot-recovery, FLAG_SECURE detection banner, plus >=42°C thermal & >72h full-charge alerts with smart-plug power cutoff webhooks.
+  - icon: 🧪
+    title: Explore -> Standardize -> Self-Heal Loop
+    details: 12px non-blocking semantic recorder, Setup -> Cases -> Teardown TestSuites, ${var} regex capture, Popup Watchers, 1-to-N cross-OS semantic sync, YAML GitOps, and CI Webhook offline HTML matrix reports.
   - icon: 🏢
-    title: Pure-Go PostgreSQL + Redis Enterprise HA
-    details: Scale seamlessly to stateless multi-replica clusters with Redis Lua atomic device lease locks, Kubernetes Helm Charts, 5-tier RBAC, OIDC/LDAP SSO, borrowing approvals, and blind screen watermarks.
+    title: Financial Air-Gap Compliance & Pure-Go PG + Redis HA
+    details: Scale to stateless multi-replica clusters with dynamic anti-leakage blind screen watermarks, borrowing approvals, immutable audit logs, 5-tier RBAC, OIDC/LDAP SSO, and 30-minute air-gapped intranet delivery.
 ---
 
-## One-Line Quick Start
+## One-Line Quick Start (Including Native AI MCP)
 
-Plug in any physical Android, iOS, or HarmonyOS device and launch a complete remote lab in seconds—no external databases or microservice sprawl required:
+Plug in any physical Android, iOS, or HarmonyOS device and launch a complete remote lab and AI Agent runtime in seconds:
 
 ```bash
 # Option 1: Zero-config local single binary (opens http://127.0.0.1:8080 with loopback passwordless auth)
 ./bin/aerotest-server
 
-# Option 2: All-in-One Docker container (persists SQLite state in /data/aerotest.db)
-docker run -d --name aerotest -p 8080:8080 -v aerotest_data:/data ghcr.io/ericchan-dev/aerotest:v0.2.0
+# Option 2: Connect Claude Code / Cursor / Trae / Antigravity via built-in MCP stdio subcommand
+./bin/aerotest-server mcp --server http://127.0.0.1:8080 --workspace default
 
 # Option 3: Production multi-replica PostgreSQL + Redis + Nginx HA cluster
 docker compose -f docker-compose.ha.yml up -d
@@ -57,30 +57,44 @@ docker compose -f docker-compose.ha.yml up -d
 
 ---
 
-## Competitor Comparison Matrix (AeroTest v0.2.0 vs. Alternatives)
+## Open-Core Community vs. Enterprise Feature Matrix
 
-Engineering and QA teams building private mobile device farms often face an uncomfortable trade-off between heavyweight, unmaintained open-source stacks and closed-source consumer cloud phones lacking QA automation tooling. Here is how **AeroTest v0.2.0** compares technically:
+AeroTest delivers an uncrippled **100% Apache-2.0 Open-Source Community Core** for individual developers and agile squads, paired with **Enterprise Governance & High-Availability** capabilities for regulated financial institutions, global mobile teams, and large hardware labs:
 
-| Evaluation Dimension | **AeroTest v0.2.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **Legacy Consumer Cloud Phones (e.g., YunShuai / 云帅云手机)** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Deployment Footprint & Dependencies** | **Single ~17MB static binary** (`CGO_ENABLED=0`); built-in pure-Go SQLite & memory coordinator out of the box | Heavyweight (requires specific Node.js, RethinkDB, ZeroMQ, Protobuf, GraphicsMagick, ADB) | Multi-service stack (requires Java Spring Boot, MySQL, message broker/registry, separate Agents) | Proprietary SaaS or locked vendor ARM board appliances; no lightweight self-hosted binary |
-| **Tri-Platform Physical Devices**<br>*(Android + iOS + HarmonyOS)* | **Native Tri-Platform**: Android + pure-Go iOS (`usbmuxd` + `WDA`) + **HarmonyOS NEXT (`hdc` / `.hap` / `uitest` / `hilog`)** & HarmonyOS 2.0–4.2 | Android only (no unified native iOS or HarmonyOS NEXT architecture) | Android & iOS (via external driver bridges; lacks native HarmonyOS NEXT `hdc` + `uitest` unified UI tree) | Virtualized cloud ARM Android containers only; **cannot host physical iOS or HarmonyOS devices** |
-| **Legacy Android 4.4+ & Chinese ROM Compatibility** | **4+1 encoder fallback ladder + `screencap` JPEG floor**; auto-detects MIUI/HyperOS/vivo/OPPO `SecurityException` and hot-switches to `adb shell input` | Relies on precompiled NDK `minicap`/`minitouch` `.so` binaries that frequently break on newer OS releases and custom ROMs | Requires Scrcpy / companion APK permissions; headless IVI units, set-top boxes, or devices without HW H.264 encoders often fail | Fixed cloud AOSP ROM images; cannot reproduce real OEM ROM bugs, hardware sensors, or vendor permission dialogs |
-| **Live Audio & Streaming Latency** | **Scrcpy 2.7 48kHz stereo audio (`0x08`/`0x09`)** + **WebCodecs GPU / JMuxer MSE / Pion WebRTC P2P** (`<35ms` LAN latency) | MJPEG screenshot stream only; no audio forwarding; high CPU & bandwidth overhead | H.264 / Scrcpy video streaming (no embedded single-binary Pion WebRTC P2P hot-switch) | Cloud WebRTC streaming optimized for idle gaming; public WAN latency & bitrate throttled by subscription tier |
-| **1-to-N Multi-Device Sync** | **Element-Semantic 1-to-N Sync**: matches target business controls by `id / text / accessibilityId` across heterogeneous screen sizes and OSes, with optional normalized coordinate fallback | No built-in cross-resolution semantic sync (third-party forks only mirror raw coordinates) | Basic single-device remote control; lacks real-time cross-OS Android/iOS/HarmonyOS semantic control broadcast | **Raw pixel/percentage coordinate mirroring** (built for game farming; breaks immediately on differing aspect ratios or popups) |
-| **AI Self-Healing & Test Engineering** | **12px non-blocking recorder** + **Test Suites (`Setup/Cases/Teardown`)** + `${var}` regex capture + Popup Watchers + **3-Tier AI Self-Healing** + **YAML GitOps & CI Webhook HTML Matrix Reports** | None built-in (must integrate and maintain external Appium / Airtest frameworks) | Built-in step orchestration & suites, but lacks BYOK/Ollama 3-tier multimodal locator self-healing and single-file YAML GitOps bundles | No UI Hierarchy Inspector, no structured test suites, no assertions, and no CI/CD Webhook matrix reports |
-| **Enterprise HA & Security Governance** | **Pure-Go `pgx/v5` PostgreSQL + `go-redis/v9` Lua atomic lease locks**, `docker-compose.ha.yml`, **K8s Helm Chart**, 5-tier RBAC, OIDC/LDAP, Borrowing Approvals & Blind Watermarks | Single-cluster RethinkDB design; lacks modern workspace RBAC, borrowing approvals, and dynamic anti-leak blind watermarks | Supports distributed deployment & basic auth, without zero-dependency single-binary progressive scaling | Closed black-box hosting; uploading unreleased `.apk`/`.hap`/`.ipa` builds violates financial & enterprise air-gap policies |
-| **Open-Source License** | **100% Apache-2.0** (permissive, commercial-friendly, zero AGPL dependencies) | Apache-2.0 (upstream largely in maintenance-only status) | LGPL / slower community release cadence | Closed-source proprietary commercial subscription |
+| Dimension | Community Edition (`Apache-2.0`) | Enterprise / Self-Hosted Commercial (`Enterprise`) |
+| :--- | :--- | :--- |
+| **Primary Mission** | **Zero-friction setup, instant developer desktop & LAN sharing, and AI Agent mobile exploration** | **CISO security audit compliance, multi-site hardware fleet orchestration, and unattended CI gates** |
+| **Deployment & Store** | Single-binary `aerotest-server` + embedded pure-Go SQLite + Desktop `local` / `lan_share` | **PostgreSQL + Redis multi-replica stateless HA**, `docker-compose.ha.yml`, Kubernetes Helm Chart |
+| **Fleet Scale & Hardware Care** | Full Android + iOS + HarmonyOS NEXT (`hdc`) 60fps remote control, live audio, and full debug dock | Unlimited multi-site `7.5MB` `aerotest-agent` horizontal scale, **1-to-N cross-resolution semantic sync**, **Battery >=42°C / >72h anti-swelling watchdog & smart-plug power cutoff webhooks** |
+| **AI MCP & Automation** | **Native `MCP Server` (`stdio` + Streamable HTTP)**, 12px semantic recorder, standard test playback, BYOK AI assistant | High-concurrency multi-device `TestSuite` matrix execution, CI/CD Webhook gates, **on-premise private LLM (`vLLM` / `Ollama`) centralized self-healing gateway** |
+| **Security & Governance** | Loopback passwordless direct connect, LAN admin password protection | **Dynamic anti-leakage blind screen watermarks**, **immutable security audit logs**, **device borrowing approval workflows**, Enterprise SSO (`OIDC` / `LDAP`), multi-tenant workspaces & 5-tier RBAC |
 
 ---
 
-## Documentation Hub
+## Competitor Comparison Matrix (AeroTest v0.2.0 vs. Alternatives)
+
+| Evaluation Dimension | **AeroTest v0.2.0** | **OpenSTF / DeviceFarmer** | **Sonic Cloud** | **Legacy Consumer Cloud Phones** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Deployment Footprint & Runtime Stack** | **Single ~17–28MB static binary** (`CGO_ENABLED=0`, `7.5MB` Agent); built-in pure-Go SQLite, zero external runtimes | Heavy 4-runtime stack (pinned Node.js + RethinkDB + ZeroMQ + Protobuf + GraphicsMagick + `minicap.so`) | Multi-service stack (Java Spring Boot + MySQL + broker/registry + external driver dependencies) | Closed SaaS or locked proprietary ARM board appliances |
+| **Tri-Platform Physical Hardware**<br>*(Android + iOS + HarmonyOS)* | **Native Tri-Platform**: Android + pure-Go iOS (`usbmuxd` + `WDA`) + **HarmonyOS NEXT (`hdc` / `.hap` / `uitest` / `hilog`)** & HarmonyOS 2.0–4.2 | Android only (no unified native iOS or HarmonyOS NEXT architecture) | Android & iOS (lacks native HarmonyOS NEXT `hdc` + `uitest` unified UI hierarchy stack) | Virtualized cloud ARM Android containers only; **no iOS, no HarmonyOS, no local carrier SIMs** |
+| **Native AI Coding MCP & Human-in-the-Loop** | **Built-in 15-Tool MCP Server** + **60fps live browser observation & hot takeover** + **1-click zero-token `TestCase` crystallization** | No native MCP Server or human-AI handover workflow | No native MCP Server or live human-in-the-loop takeover | No MCP runtime, no UI accessibility tree, no CI test export |
+| **Legacy Android 4.4+ & Custom ROM Resilience** | **4+1 encoder fallback ladder + `screencap` floor**; auto-detects MIUI/vivo/OPPO `SecurityException` and hot-switches to `adb shell input` | Precompiled NDK `minicap.so` hooks private C++ symbols that segfault on newer Android versions | Headless IVI / set-top boxes without HW H.264 encoders frequently fail | Fixed cloud AOSP images; cannot reproduce OEM ROM bugs or hardware peripherals |
+| **Backpressure & Live Audio** | **Scrcpy 2.7 48kHz stereo audio** + **WebCodecs GPU / Pion WebRTC P2P** + **constant-memory slow-consumer frame dropper** | MJPEG image flood (`15–30 Mbps/device`), no audio, unbounded queues risk server OOM | H.264 video stream without single-binary embedded Pion WebRTC P2P hot-switch | WAN WebRTC throttled by subscription tier |
+| **Financial Security & Hardware Protection** | **`FLAG_SECURE` auto-detection + blind watermarks + borrowing approvals + audit logs** + **battery thermal/swelling watchdog** | No blind watermarks, no borrowing approvals, no battery thermal watchdog | Basic auth; lacks `FLAG_SECURE` CISO workflow and anti-swelling power webhooks | Uploading unreleased builds to public cloud violates financial air-gap policies |
+
+---
+
+## Strategic Playbooks & Documentation Hub
 
 | Guide | Audience | Highlights |
 | :--- | :--- | :--- |
+| **[Why AeroTest? (Architectural Gap)](/en/guide/why-aerotest)** | VPs of Eng, Architects & QA Leads | Zero-VM static binary vs. 4-runtime Jenga stack, `context.Context` cascade cleanup vs. 6-hop zombies, constant-memory H.264 backpressure vs. MJPEG OOM, and the Explore -> Standardize -> Self-Heal loop. |
+| **[Native MCP Server Guide](/en/guide/mcp-server)** | DevEx & AI Mobile Engineers | Copy-paste `mcpServers` configs (`stdio` & Streamable HTTP) for Claude Code, Cursor, Trae & Antigravity, full 15-tool table, 60fps Human-in-the-Loop takeover, and zero-token CI crystallization. |
+| **[Device Lab Hardware BOM & Anti-Swelling](/en/guide/hardware-lab-bom)** | Lab Admins & Engineering Managers | 1–15 device desktop pod, 15–50 device industrial 12V USB hub rack BOM (~¥3k–5k saving ¥300k+ cabinets), multi-host `7.5MB` Agents avoiding xHCI endpoint limits, dummy batteries & thermal webhooks. |
+| **[Financial & High-Security App Testing](/en/guide/financial-security)** | Fintech / Banking QA & CISO Teams | SIT/UAT `FLAG_SECURE` disable + dynamic blind watermarks & immutable audit logs, 3-tier facial liveness/QR testing, 30-minute air-gapped delivery, and on-premise `vLLM`/`Ollama` self-healing. |
 | **[Getting Started (4 Run Modes)](/en/guide/getting-started)** | Developers & QA | Single binary, Desktop Client (`AeroTest.app` / `.exe` / `.AppImage`), Docker Compose, and distributed multi-site Agent nodes. |
-| **[Zero-CGO Architecture & Compatibility](/en/guide/architecture)** | Architects & Core Engineers | In-process zero-copy memory bridge vs. reverse WS mux tunnel, 12-byte wire protocol, 4+1 compatibility ladder, and WebCodecs/WebRTC pipeline. |
-| **[Tri-Platform Device Setup](/en/guide/devices)** | QA & Lab Admins | Step-by-step physical setup for Android (including MIUI/vivo/OPPO tips), iOS (`usbmuxd` + `WDA` + `DDI`), and **HarmonyOS NEXT (`hdc` + `.hap` + `uitest`)**. |
+| **[Zero-CGO Architecture & Compatibility](/en/guide/architecture)** | Core Systems Engineers | In-process zero-copy memory bridge vs. reverse WS mux tunnel, 12-byte wire protocol, 4+1 compatibility ladder, and WebCodecs/WebRTC pipeline. |
+| **[Tri-Platform Device Setup](/en/guide/devices)** | QA Engineers | Physical setup for Android (including MIUI/vivo/OPPO tips), low-latency iOS (`usbmuxd` + `WDA` + `DDI`), and **HarmonyOS NEXT (`hdc` + `.hap` + `uitest`)**. |
 | **[AI Self-Healing & Test Suites](/en/guide/automation-ai)** | SDETs & DevOps | 12px recorder, `TestSuite` lifecycle, `${var}` & `extractText`, Popup Watchers, YAML GitOps, CI Webhooks, 1-to-N sync, and 3-tier AI healing. |
 | **[Enterprise HA & Security](/en/guide/enterprise-ha)** | SRE & SecOps | PostgreSQL + Redis Lua lease locks, `docker-compose.ha.yml`, Kubernetes Helm Chart, 5-tier RBAC, OIDC/LDAP SSO, approvals, and blind watermarks. |
-| **[REST API & Binary Protocol Reference](/en/reference/api-protocol)** | Platform Integrators | Complete `/api/v1/*` endpoint catalog, Webhook trigger payloads, and byte-level `0x01..0x17` Big-Endian frame layouts. |
+| **[REST API & Binary Protocol Reference](/en/reference/api-protocol)** | Platform Integrators | Complete `/api/v1/*` endpoint catalog, live preview thumbnail cache endpoints, Webhook payloads, and byte-level `0x01..0x17` frame layouts. |

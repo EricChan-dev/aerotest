@@ -306,6 +306,75 @@ export async function updateDeviceAlias(
   );
 }
 
+export async function fetchDevicePreviewBlob(
+  serial: string,
+  refresh = false
+): Promise<Blob | null> {
+  const trimmed = serial.trim();
+  if (!trimmed || typeof fetch !== "function") {
+    return null;
+  }
+  const headers = new Headers();
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
+  try {
+    const res = await fetch(
+      `/api/v1/devices/${encodeURIComponent(trimmed)}/preview${
+        refresh ? "?refresh=1" : ""
+      }`,
+      {
+        method: "GET",
+        credentials: "include",
+        headers,
+      }
+    );
+    if (!res.ok) {
+      return null;
+    }
+    const blob = await res.blob();
+    return blob && blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadDevicePreview(
+  serial: string,
+  imageBlob: Blob
+): Promise<void> {
+  const trimmed = serial.trim();
+  if (
+    !trimmed ||
+    !imageBlob ||
+    imageBlob.size <= 0 ||
+    typeof fetch !== "function"
+  ) {
+    return;
+  }
+  const headers = new Headers();
+  headers.set("Content-Type", imageBlob.type || "image/jpeg");
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  }
+  if (activeWorkspaceId) {
+    headers.set(WORKSPACE_HEADER_NAME, activeWorkspaceId);
+  }
+  try {
+    await fetch(`/api/v1/devices/${encodeURIComponent(trimmed)}/preview`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: imageBlob,
+    });
+  } catch {
+    // Best-effort thumbnail upload; swallow transient errors
+  }
+}
+
 export async function createSession(
   req: CreateSessionRequest
 ): Promise<CreateSessionResponse> {

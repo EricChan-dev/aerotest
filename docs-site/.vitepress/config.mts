@@ -44,14 +44,30 @@ export default defineConfig({
       lang: "zh-CN",
       title: "AeroTest",
       description:
-        "单文件零依赖的 Android · iOS · HarmonyOS NEXT 三端真机云测、语义群控与 AI 自愈自动化平台",
+        "单文件零依赖的 Android · iOS · HarmonyOS NEXT 物理真机共享、原生 AI MCP Server 与企业级安全自动化平台",
       themeConfig: {
         nav: [
           { text: "首页", link: "/" },
+          { text: "为什么选 AeroTest", link: "/guide/why-aerotest" },
           { text: "快速上手", link: "/guide/getting-started" },
-          { text: "三端真机", link: "/guide/devices" },
-          { text: "AI 与测试套件", link: "/guide/automation-ai" },
-          { text: "企业高可用", link: "/guide/enterprise-ha" },
+          { text: "原生 MCP Server", link: "/guide/mcp-server" },
+          {
+            text: "企业实战方案",
+            items: [
+              {
+                text: "千元级真机实验室 BOM 与防鼓包指南",
+                link: "/guide/hardware-lab-bom",
+              },
+              {
+                text: "金融高安全 App (FLAG_SECURE / 盲水印 / 内网合规)",
+                link: "/guide/financial-security",
+              },
+              {
+                text: "PostgreSQL + Redis 多副本高可用运维",
+                link: "/guide/enterprise-ha",
+              },
+            ],
+          },
           { text: "API 与协议", link: "/reference/api-protocol" },
           {
             text: "v0.2.0",
@@ -69,12 +85,38 @@ export default defineConfig({
         ],
         sidebar: [
           {
-            text: "核心指南",
+            text: "架构定位与快速开始",
             items: [
+              {
+                text: "为什么选择 AeroTest？(架构代差)",
+                link: "/guide/why-aerotest",
+              },
               { text: "快速上手 (4 种部署模式)", link: "/guide/getting-started" },
               { text: "零 CGO 架构与全栈兼容", link: "/guide/architecture" },
               { text: "三端真机接入 (Android/iOS/鸿蒙)", link: "/guide/devices" },
+            ],
+          },
+          {
+            text: "AI Agent 与测试工程",
+            items: [
+              {
+                text: "原生 MCP Server 接入指南 (Claude/Cursor)",
+                link: "/guide/mcp-server",
+              },
               { text: "AI 自愈与企业测试套件", link: "/guide/automation-ai" },
+            ],
+          },
+          {
+            text: "企业实验室与安全合规",
+            items: [
+              {
+                text: "真机实验室硬件 BOM 与防鼓包指南",
+                link: "/guide/hardware-lab-bom",
+              },
+              {
+                text: "金融与高安全 App 测试最佳实践",
+                link: "/guide/financial-security",
+              },
               { text: "PostgreSQL + Redis 高可用运维", link: "/guide/enterprise-ha" },
             ],
           },
@@ -108,14 +150,30 @@ export default defineConfig({
       link: "/en/",
       title: "AeroTest",
       description:
-        "Zero-dependency single-binary device cloud, semantic multi-device sync, and AI self-healing test suite for Android, iOS, and HarmonyOS NEXT",
+        "Zero-dependency single-binary physical device runtime, Native MCP Server for AI Coding Agents, and Open-Core Enterprise QA Studio for Android, iOS, and HarmonyOS NEXT",
       themeConfig: {
         nav: [
           { text: "Home", link: "/en/" },
+          { text: "Why AeroTest", link: "/en/guide/why-aerotest" },
           { text: "Getting Started", link: "/en/guide/getting-started" },
-          { text: "Tri-Platform Devices", link: "/en/guide/devices" },
-          { text: "AI & Test Suites", link: "/en/guide/automation-ai" },
-          { text: "Enterprise HA", link: "/en/guide/enterprise-ha" },
+          { text: "Native MCP Server", link: "/en/guide/mcp-server" },
+          {
+            text: "Enterprise Playbooks",
+            items: [
+              {
+                text: "Device Lab Hardware BOM & Anti-Swelling",
+                link: "/en/guide/hardware-lab-bom",
+              },
+              {
+                text: "Financial Security (FLAG_SECURE & Blind Watermarks)",
+                link: "/en/guide/financial-security",
+              },
+              {
+                text: "PostgreSQL + Redis Enterprise HA",
+                link: "/en/guide/enterprise-ha",
+              },
+            ],
+          },
           { text: "API & Protocol", link: "/en/reference/api-protocol" },
           {
             text: "v0.2.0",
@@ -133,12 +191,38 @@ export default defineConfig({
         ],
         sidebar: [
           {
-            text: "Core Guides",
+            text: "Strategy & Core Setup",
             items: [
+              {
+                text: "Why AeroTest? (Architecture Gap)",
+                link: "/en/guide/why-aerotest",
+              },
               { text: "Getting Started (4 Run Modes)", link: "/en/guide/getting-started" },
               { text: "Zero-CGO Architecture & Compatibility", link: "/en/guide/architecture" },
               { text: "Tri-Platform Setup (Android/iOS/HarmonyOS)", link: "/en/guide/devices" },
+            ],
+          },
+          {
+            text: "AI Agents & Test Engineering",
+            items: [
+              {
+                text: "Native MCP Server (Claude/Cursor/Trae)",
+                link: "/en/guide/mcp-server",
+              },
               { text: "AI Self-Healing & Test Suites", link: "/en/guide/automation-ai" },
+            ],
+          },
+          {
+            text: "Enterprise Lab & Security",
+            items: [
+              {
+                text: "Hardware Lab BOM & Anti-Swelling",
+                link: "/en/guide/hardware-lab-bom",
+              },
+              {
+                text: "Financial & High-Security Best Practices",
+                link: "/en/guide/financial-security",
+              },
               { text: "PostgreSQL + Redis Enterprise HA", link: "/en/guide/enterprise-ha" },
             ],
           },

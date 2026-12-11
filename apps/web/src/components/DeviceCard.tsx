@@ -10,18 +10,22 @@ import {
   BatteryLow,
   BatteryMedium,
   Cable,
+  Camera,
   Check,
   ClipboardSignature,
   Copy,
   Cpu,
+  Loader2,
   MonitorPlay,
   Pencil,
+  RefreshCw,
   Settings2,
   ShieldAlert,
   Smartphone,
   Wifi,
 } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { fetchDevicePreviewBlob } from "../lib/api";
 import { safeCopyText } from "../lib/clipboard";
 
 export interface DeviceCardProps {
@@ -65,8 +69,116 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   const [aliasDraft, setAliasDraft] = useState(device.alias || "");
   const [savingAlias, setSavingAlias] = useState(false);
   const [copiedSerial, setCopiedSerial] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewCapturedAt, setPreviewCapturedAt] = useState<number | null>(
+    null
+  );
+
   const inputRef = useRef<HTMLInputElement | null>(null);
   const skipBlurSaveRef = useRef(false);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
+  const autoFetchedSerialRef = useRef<string | null>(null);
+  const currentSerialRef = useRef(device.serial);
+  currentSerialRef.current = device.serial;
+  const mountedRef = useRef(true);
+
+  const replacePreviewObjectUrl = useCallback((nextUrl: string | null) => {
+    const prev = previewObjectUrlRef.current;
+    if (
+      prev &&
+      prev !== nextUrl &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(prev);
+    }
+    previewObjectUrlRef.current = nextUrl;
+    setPreviewUrl(nextUrl);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const activeUrl = previewObjectUrlRef.current;
+      previewObjectUrlRef.current = null;
+      if (
+        activeUrl &&
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        URL.revokeObjectURL(activeUrl);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    autoFetchedSerialRef.current = null;
+    setPreviewCapturedAt(null);
+    replacePreviewObjectUrl(null);
+  }, [device.serial, replacePreviewObjectUrl]);
+
+  const loadPreview = useCallback(
+    async (refresh: boolean) => {
+      const targetSerial = device.serial;
+      if (!targetSerial || device.state === "OFFLINE") {
+        return;
+      }
+      setPreviewLoading(true);
+      try {
+        const blob = await fetchDevicePreviewBlob(targetSerial, refresh);
+        if (!mountedRef.current || currentSerialRef.current !== targetSerial) {
+          return;
+        }
+        if (
+          blob &&
+          typeof URL !== "undefined" &&
+          typeof URL.createObjectURL === "function"
+        ) {
+          const objUrl = URL.createObjectURL(blob);
+          replacePreviewObjectUrl(objUrl);
+          setPreviewCapturedAt(Date.now());
+        }
+      } finally {
+        if (mountedRef.current && currentSerialRef.current === targetSerial) {
+          setPreviewLoading(false);
+        }
+      }
+    },
+    [device.serial, device.state, replacePreviewObjectUrl]
+  );
+
+  useEffect(() => {
+    if (
+      device.state === "OFFLINE" ||
+      typeof IntersectionObserver !== "function" ||
+      autoFetchedSerialRef.current === device.serial
+    ) {
+      return;
+    }
+    const el = previewBoxRef.current;
+    if (!el) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          entries.some(
+            (entry) => entry.isIntersecting || entry.intersectionRatio > 0
+          )
+        ) {
+          autoFetchedSerialRef.current = device.serial;
+          observer.disconnect();
+          void loadPreview(false);
+        }
+      },
+      { rootMargin: "80px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [device.serial, device.state, loadPreview]);
 
   useEffect(() => {
     if (!editingAlias) {
@@ -152,28 +264,70 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
         </span>
       );
     }
+    const tempC =
+      typeof device.batteryTempC === "number" && device.batteryTempC > 0
+        ? device.batteryTempC
+        : null;
+    const tempBadge =
+      tempC !== null ? (
+        <>
+          <span className="text-[var(--text-muted)]">·</span>
+          <span
+            className={
+              tempC >= 42
+                ? "font-semibold text-rose-600 dark:text-rose-400"
+                : "text-[var(--text-secondary)]"
+            }
+          >
+            {tempC.toFixed(1)}°C
+          </span>
+        </>
+      ) : null;
+
     if (pct >= 65) {
       return (
-        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 tabular-nums">
-          <BatteryCharging className="h-3.5 w-3.5" />
-          {pct}%
+        <span className="inline-flex flex-wrap items-center gap-1 text-emerald-600 dark:text-emerald-400 tabular-nums">
+          <BatteryCharging className="h-3.5 w-3.5 shrink-0" />
+          <span>{pct}%</span>
+          {tempBadge}
         </span>
       );
     }
     if (pct >= 25) {
       return (
-        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 tabular-nums">
-          <BatteryMedium className="h-3.5 w-3.5" />
-          {pct}%
+        <span className="inline-flex flex-wrap items-center gap-1 text-amber-600 dark:text-amber-400 tabular-nums">
+          <BatteryMedium className="h-3.5 w-3.5 shrink-0" />
+          <span>{pct}%</span>
+          {tempBadge}
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 tabular-nums">
-        <BatteryLow className="h-3.5 w-3.5" />
-        {pct}%
+      <span className="inline-flex flex-wrap items-center gap-1 text-rose-600 dark:text-rose-400 tabular-nums">
+        <BatteryLow className="h-3.5 w-3.5 shrink-0" />
+        <span>{pct}%</span>
+        {tempBadge}
       </span>
     );
+  };
+
+  const takeoverReason = device.humanTakeoverReason?.trim() || "";
+  const resolutionLabel =
+    device.width > 0 && device.height > 0
+      ? `${device.width}×${device.height}`
+      : "576×1440";
+
+  const handlePreviewViewportClick = () => {
+    if (isOffline) {
+      return;
+    }
+    if (previewUrl && isIdle && !connecting) {
+      onConnect(device, false);
+      return;
+    }
+    if (!previewLoading) {
+      void loadPreview(true);
+    }
   };
 
   return (
@@ -181,9 +335,13 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
       className={`group relative flex flex-col justify-between rounded-xl border bg-surface p-4 shadow-sm transition-all ${
         isOffline
           ? "border-subtle opacity-75"
-          : isBusy
-            ? "border-amber-500/35 hover:border-amber-500/60"
-            : "border-subtle hover:border-blue-500/45 hover:shadow-md"
+          : takeoverReason
+            ? "border-violet-500/55 ring-1 ring-cyan-500/30 hover:border-violet-500/80"
+            : device.healthAlert === "high_temp"
+              ? "border-rose-500/50 hover:border-rose-500/75"
+              : isBusy
+                ? "border-amber-500/35 hover:border-amber-500/60"
+                : "border-subtle hover:border-blue-500/45 hover:shadow-md"
       }`}
     >
       {/* Top Row: Model & Alias + Live State Badge */}
@@ -318,6 +476,132 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
               <Copy className="h-3 w-3" />
             )}
           </button>
+        </div>
+
+        {/* AI MCP Human-Takeover Callout Banner */}
+        {takeoverReason && (
+          <div
+            role="status"
+            data-testid={`mcp-takeover-alert-${device.serial}`}
+            className="mt-2.5 flex items-start gap-2 rounded-lg border border-violet-500/45 bg-gradient-to-r from-violet-500/15 via-indigo-500/15 to-cyan-500/15 px-2.5 py-2 text-xs font-medium text-violet-800 shadow-sm dark:text-cyan-200"
+          >
+            <span className="mt-0.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-cyan-400 ring-2 ring-violet-500/50" />
+            <span className="leading-snug">
+              🤖 AI 请求人工热接管：{takeoverReason}
+            </span>
+          </div>
+        )}
+
+        {/* Battery Thermal & Anti-Swelling Health Watchdog Alerts */}
+        {device.healthAlert === "high_temp" && (
+          <div
+            role="alert"
+            data-testid={`health-alert-${device.serial}`}
+            className="mt-2 flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300"
+          >
+            <span>
+              🔥 电池高温告警 ({(device.batteryTempC ?? 42).toFixed(1)}°C) · 请检查散热或断电
+            </span>
+          </div>
+        )}
+
+        {device.healthAlert === "prolonged_full_charge" && (
+          <div
+            role="status"
+            data-testid={`health-alert-${device.serial}`}
+            className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+          >
+            <span>⚠️ 连续满电 &gt;72h · 建议放电防锂电池鼓包</span>
+          </div>
+        )}
+
+        {/* Phone Screen Live Thumbnail Viewport */}
+        <div
+          ref={previewBoxRef}
+          data-testid={`device-preview-box-${device.serial}`}
+          onClick={handlePreviewViewportClick}
+          className={`relative mt-2.5 flex h-44 w-full items-center justify-center overflow-hidden rounded-xl border bg-slate-950 px-3 py-2.5 select-none ${
+            isOffline
+              ? "border-slate-800/70 opacity-75"
+              : isIdle && previewUrl
+                ? "cursor-pointer border-slate-800/90 hover:border-blue-500/60"
+                : "cursor-pointer border-slate-800/90 hover:border-slate-700"
+          }`}
+        >
+          {/* Subtle Studio Ambient Backlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(37,99,235,0.14),transparent_72%)]"
+          />
+
+          {/* Miniature Hardware Phone Bezel */}
+          <div className="relative flex h-full w-[96px] flex-col items-center overflow-hidden rounded-[14px] border-2 border-slate-800 bg-slate-900/95 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+            {/* Top Speaker / Dynamic Pill Notch */}
+            <div
+              aria-hidden="true"
+              className="mt-1 mb-0.5 h-1 w-7 shrink-0 rounded-full bg-slate-800"
+            />
+            <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-b-[11px] bg-black">
+              {previewUrl ? (
+                <img
+                  src={previewUrl}
+                  alt={`${hardwareName} 实时屏幕预览`}
+                  data-testid={`device-preview-img-${device.serial}`}
+                  className={`h-full w-full object-contain ${
+                    isOffline ? "opacity-40 grayscale" : ""
+                  }`}
+                />
+              ) : isOffline ? (
+                <div className="flex flex-col items-center justify-center gap-1 px-1.5 text-center text-[10px] text-slate-500">
+                  <Smartphone className="h-4 w-4 opacity-50" />
+                  <span>设备已熄屏离线</span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-1 px-1.5 text-center">
+                  {previewLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                  ) : (
+                    <Camera className="h-4 w-4 text-slate-400 transition-colors group-hover:text-blue-400" />
+                  )}
+                  <span className="font-mono text-[9px] text-slate-400 tabular-nums">
+                    {resolutionLabel}
+                  </span>
+                  <span className="text-[9px] font-medium leading-tight text-blue-400/90">
+                    {previewLoading ? "抓取画面中..." : "点击抓取实时画面"}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Captured Timestamp Subtle Pill */}
+          {previewCapturedAt && (
+            <span className="pointer-events-none absolute bottom-2 left-2.5 rounded-md border border-slate-800/90 bg-slate-900/85 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 backdrop-blur-sm tabular-nums">
+              {new Date(previewCapturedAt).toLocaleTimeString("zh-CN", {
+                hour12: false,
+              })}
+            </span>
+          )}
+
+          {/* Top-Right Crisp Refresh Preview Overlay Button */}
+          {!isOffline && (
+            <button
+              type="button"
+              disabled={previewLoading}
+              data-testid={`refresh-preview-btn-${device.serial}`}
+              title="刷新真机屏幕预览"
+              aria-label={`刷新设备 ${device.serial} 屏幕预览`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void loadPreview(true);
+              }}
+              className="absolute right-2 top-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-md backdrop-blur-sm transition-all hover:border-blue-500/60 hover:bg-blue-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${previewLoading ? "animate-spin" : ""}`}
+              />
+            </button>
+          )}
         </div>
 
         {/* High-Density Hardware Specs Grid */}

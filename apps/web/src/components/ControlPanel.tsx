@@ -14,7 +14,7 @@ import {
   Send,
   Type,
 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { RemoteSessionController } from "../features/remote/sessionController";
 import {
   DEFAULT_STUDIO_EXTENSION_SLOTS,
@@ -23,6 +23,40 @@ import {
 } from "../features/workspace/studioTabs";
 import { safeCopyText } from "../lib/clipboard";
 import { formatDeviceDisplayName } from "./DeviceCard";
+
+export const STUDIO_PANEL_WIDTH_STORAGE_KEY = "aerotest.studioRightPanelWidth";
+export const STUDIO_PANEL_MIN_WIDTH = 280;
+export const STUDIO_PANEL_MAX_WIDTH = 760;
+
+function clampPanelWidth(width: number): number {
+  return Math.min(
+    STUDIO_PANEL_MAX_WIDTH,
+    Math.max(STUDIO_PANEL_MIN_WIDTH, Math.round(width))
+  );
+}
+
+function readStoredPanelWidth(): number | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.localStorage?.getItem(STUDIO_PANEL_WIDTH_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (
+      Number.isFinite(parsed) &&
+      parsed >= STUDIO_PANEL_MIN_WIDTH &&
+      parsed <= STUDIO_PANEL_MAX_WIDTH
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return null;
+}
 
 export interface ControlPanelProps {
   device: DeviceSnapshot;
@@ -112,13 +146,134 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     activeTab === "recorder" ||
     activeTab === "sync";
 
+  const smartDefaultWidth = isWideInspector ? 440 : 340;
+  const [customWidth, setCustomWidth] = useState<number | null>(() =>
+    readStoredPanelWidth()
+  );
+  const [isDragging, setIsDragging] = useState(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const effectiveWidth = customWidth ?? smartDefaultWidth;
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const startResizeDrag = useCallback(
+    (startX: number) => {
+      if (activeDragCleanupRef.current || typeof window === "undefined") {
+        return;
+      }
+      const startWidth = effectiveWidth;
+      let latestWidth = startWidth;
+      const prevBodyCursor = document.body?.style.cursor ?? "";
+      const prevBodyUserSelect = document.body?.style.userSelect ?? "";
+
+      setIsDragging(true);
+      if (document.body) {
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      }
+
+      const handleMove = (ev: MouseEvent | PointerEvent) => {
+        const nextWidth = clampPanelWidth(startWidth + (startX - ev.clientX));
+        latestWidth = nextWidth;
+        setCustomWidth(nextWidth);
+      };
+
+      const finishDrag = () => {
+        cleanup();
+        try {
+          window.localStorage?.setItem(
+            STUDIO_PANEL_WIDTH_STORAGE_KEY,
+            String(latestWidth)
+          );
+        } catch {
+          // Ignore storage write errors
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", handleMove);
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("mouseup", finishDrag);
+        window.removeEventListener("pointerup", finishDrag);
+        window.removeEventListener("pointercancel", finishDrag);
+        if (document.body) {
+          document.body.style.cursor = prevBodyCursor;
+          document.body.style.userSelect = prevBodyUserSelect;
+        }
+        activeDragCleanupRef.current = null;
+        setIsDragging(false);
+      };
+
+      activeDragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", handleMove);
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("mouseup", finishDrag);
+      window.addEventListener("pointerup", finishDrag);
+      window.addEventListener("pointercancel", finishDrag);
+    },
+    [effectiveWidth]
+  );
+
+  const handleResetDefaultWidth = useCallback(() => {
+    activeDragCleanupRef.current?.();
+    setCustomWidth(null);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage?.removeItem(STUDIO_PANEL_WIDTH_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
   return (
     <aside
       data-testid="studio-right-panel"
-      className={`flex h-full shrink-0 flex-col border-l border-subtle bg-surface transition-[width] duration-150 ${
-        isWideInspector ? "w-[440px]" : "w-80"
-      }`}
+      style={{ width: `${effectiveWidth}px` }}
+      className={`relative flex h-full shrink-0 flex-col border-l border-subtle bg-surface ${
+        isDragging ? "" : "transition-[width] duration-150"
+      } ${customWidth !== null ? "" : isWideInspector ? "w-[440px]" : "w-80"}`}
     >
+      {/* Interactive Drag-to-Resize Splitter Handle */}
+      <div
+        data-testid="studio-panel-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整右侧面板宽度"
+        aria-valuemin={STUDIO_PANEL_MIN_WIDTH}
+        aria-valuemax={STUDIO_PANEL_MAX_WIDTH}
+        aria-valuenow={effectiveWidth}
+        title="拖拽调整右侧面板宽度（双击恢复默认宽度）"
+        onMouseDown={(e) => {
+          if (e.button !== 0) {
+            return;
+          }
+          e.preventDefault();
+          startResizeDrag(e.clientX);
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 && e.pointerType === "mouse") {
+            return;
+          }
+          startResizeDrag(e.clientX);
+        }}
+        onDoubleClick={handleResetDefaultWidth}
+        className="group/resizer absolute inset-y-0 left-0 z-20 -ml-1 flex w-2 cursor-col-resize items-center justify-center select-none touch-none"
+      >
+        <div
+          className={`h-10 w-1 rounded-full transition-colors ${
+            isDragging
+              ? "bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.65)]"
+              : "bg-slate-400/35 group-hover/resizer:bg-blue-500/85"
+          }`}
+        />
+      </div>
+
       {/* Extensible Studio Module Tab Strip (M1 Control + M2 Apps / UI Inspector + Phase 2/3 Hooks) */}
       <div className="flex items-center gap-1 border-b border-subtle bg-canvas/60 px-2.5 py-1.5 overflow-x-auto">
         {extensionTabs.map((tab) => {

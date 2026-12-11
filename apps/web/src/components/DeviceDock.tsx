@@ -23,6 +23,67 @@ export interface DeviceDockProps {
   onScreenshot: () => Promise<boolean>;
 }
 
+interface DockButtonWithTooltipProps {
+  id: string;
+  ariaLabel: string;
+  tooltipTitle: string;
+  tooltipSubtitle: string;
+  shortcut?: string;
+  disabled?: boolean;
+  extraClassName?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}
+
+const DockButtonWithTooltip: React.FC<DockButtonWithTooltipProps> = ({
+  id,
+  ariaLabel,
+  tooltipTitle,
+  tooltipSubtitle,
+  shortcut,
+  disabled = false,
+  extraClassName = "",
+  onClick,
+  children,
+}) => {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      data-testid={`dock-btn-${id}`}
+      className={`group relative flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--text-secondary)] transition-all hover:border-subtle hover:bg-canvas hover:text-[var(--text-primary)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 ${extraClassName}`}
+    >
+      {children}
+
+      {/* Instant <50ms Left-Popping Glassmorphic Hardware Popover Tooltip */}
+      <span
+        role="tooltip"
+        data-testid={`dock-tooltip-${id}`}
+        className="pointer-events-none absolute right-full top-1/2 mr-3 -translate-y-1/2 z-50 whitespace-nowrap rounded-lg border border-slate-700/90 bg-slate-900/95 px-2.5 py-1.5 text-left opacity-0 scale-95 shadow-xl backdrop-blur-md transition-all duration-75 group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+      >
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+          <span>{tooltipTitle}</span>
+          {shortcut && (
+            <kbd className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.2 font-mono text-[10px] font-medium text-sky-300">
+              {shortcut}
+            </kbd>
+          )}
+        </span>
+        <span className="mt-0.5 block text-[11px] font-normal text-slate-300">
+          {tooltipSubtitle}
+        </span>
+        {/* Right-pointing caret diamond */}
+        <span
+          aria-hidden="true"
+          className="absolute -right-1 top-1/2 h-2 w-2 -translate-y-1/2 rotate-45 border-r border-t border-slate-700/90 bg-slate-900/95"
+        />
+      </span>
+    </button>
+  );
+};
+
 export const DeviceDock: React.FC<DeviceDockProps> = ({
   disabled = false,
   onSendKey,
@@ -67,165 +128,173 @@ export const DeviceDock: React.FC<DeviceDockProps> = ({
     }
   };
 
-  const btnBase =
-    "group relative flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--text-secondary)] transition-all hover:border-subtle hover:bg-canvas hover:text-[var(--text-primary)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-45";
-
   return (
     <aside
       aria-label="真机硬件按键坞"
-      className="flex flex-col items-center justify-between gap-2 rounded-2xl border border-subtle bg-surface/95 p-2 shadow-lg backdrop-blur-sm select-none"
+      data-testid="studio-hardware-dock"
+      className="relative z-30 flex flex-col items-center justify-between gap-2 rounded-2xl border border-subtle bg-surface/95 p-2 shadow-lg backdrop-blur-sm select-none"
     >
       {/* Top Hardware & Utility Controls */}
       <div className="flex flex-col items-center gap-1">
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="power"
           disabled={disabled}
+          ariaLabel="电源键"
+          tooltipTitle="电源锁屏键"
+          tooltipSubtitle="短按锁屏或亮屏 (KEYCODE_POWER)"
           onClick={() => onSendKey(AndroidKeyCode.Power)}
-          title="电源键 (KEYCODE_POWER)"
-          aria-label="电源键"
-          className={`${btnBase} hover:text-rose-600 dark:hover:text-rose-400`}
+          extraClassName="hover:text-rose-600 dark:hover:text-rose-400"
         >
           <Power className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="wake"
           disabled={disabled}
+          ariaLabel="唤醒屏幕"
+          tooltipTitle="唤醒点亮屏幕"
+          tooltipSubtitle="点亮真机屏幕并恢复物理显示"
           onClick={handleWakeScreen}
-          title="唤醒点亮屏幕 (KEYCODE_WAKEUP)"
-          aria-label="唤醒屏幕"
-          className={btnBase}
         >
           <Sun className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="screen-mirror"
           disabled={disabled}
-          onClick={handleToggleScreenPower}
-          title={
+          ariaLabel="熄屏镜像"
+          tooltipTitle={screenOffMirrored ? "恢复物理屏幕" : "熄屏镜像"}
+          tooltipSubtitle={
             screenOffMirrored
-              ? "恢复真机物理屏幕显示"
-              : "熄屏镜像 (关闭物理屏幕背光但继续远控)"
+              ? "重新点亮真机物理屏幕背光"
+              : "关闭真机物理背光，省电防窥继续远控"
           }
-          aria-label="熄屏镜像"
-          className={`${btnBase} ${
+          onClick={handleToggleScreenPower}
+          extraClassName={
             screenOffMirrored
               ? "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300"
               : ""
-          }`}
+          }
         >
           {screenOffMirrored ? (
             <EyeOff className="h-4 w-4" />
           ) : (
             <Eye className="h-4 w-4" />
           )}
-        </button>
+        </DockButtonWithTooltip>
 
         <div className="my-0.5 h-px w-6 bg-[var(--border-subtle)]" />
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="volume-up"
           disabled={disabled}
+          ariaLabel="音量加"
+          tooltipTitle="音量 +"
+          tooltipSubtitle="调高真机系统媒体与通话音量"
           onClick={() => onSendKey(AndroidKeyCode.VolumeUp)}
-          title="音量 + (KEYCODE_VOLUME_UP)"
-          aria-label="音量加"
-          className={btnBase}
         >
           <Volume2 className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="volume-down"
           disabled={disabled}
+          ariaLabel="音量减"
+          tooltipTitle="音量 -"
+          tooltipSubtitle="调低真机系统媒体与通话音量"
           onClick={() => onSendKey(AndroidKeyCode.VolumeDown)}
-          title="音量 - (KEYCODE_VOLUME_DOWN)"
-          aria-label="音量减"
-          className={btnBase}
         >
           <Volume1 className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
         <div className="my-0.5 h-px w-6 bg-[var(--border-subtle)]" />
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="rotate"
           disabled={disabled}
+          ariaLabel="旋转屏幕"
+          tooltipTitle="旋转屏幕方向"
+          shortcut="⌘/Ctrl+R"
+          tooltipSubtitle="一键切换真机横屏与竖屏视窗"
           onClick={() => onSendDeviceCommand(DeviceCommandType.Rotate)}
-          title="旋转屏幕方向"
-          aria-label="旋转屏幕"
-          className={btnBase}
         >
           <RotateCw className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="notifications"
           disabled={disabled}
+          ariaLabel="展开通知栏"
+          tooltipTitle="展开系统通知栏"
+          tooltipSubtitle="下拉查看推送消息、验证码与快捷开关"
           onClick={() =>
             onSendDeviceCommand(DeviceCommandType.ExpandNotifications)
           }
-          title="展开系统通知栏"
-          aria-label="展开通知栏"
-          className={btnBase}
         >
           <Bell className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="screenshot"
           disabled={disabled || capturing}
+          ariaLabel="高清截图"
+          tooltipTitle={capturedOk ? "截图已下载" : "高清无损截图"}
+          shortcut="PNG"
+          tooltipSubtitle={
+            capturedOk
+              ? "已保存原始分辨率 PNG 至本机"
+              : "抓取 100% 原始分辨率无损画面并下载"
+          }
           onClick={() => void handleScreenshotClick()}
-          title="高清无损截图 (PNG)"
-          aria-label="高清截图"
-          className={`${btnBase} ${
+          extraClassName={
             capturedOk
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
               : "text-blue-600 dark:text-blue-400"
-          }`}
+          }
         >
           {capturedOk ? (
             <Check className="h-4 w-4" />
           ) : (
             <Camera className="h-4 w-4" />
           )}
-        </button>
+        </DockButtonWithTooltip>
       </div>
 
       {/* Bottom Android Navigation Triad */}
       <div className="flex flex-col items-center gap-1 border-t border-subtle pt-2">
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="back"
           disabled={disabled}
+          ariaLabel="返回键"
+          tooltipTitle="返回上一级"
+          shortcut="Esc"
+          tooltipSubtitle="触发系统导航返回键 (Back)"
           onClick={() => onSendKey(AndroidKeyCode.Back)}
-          title="返回 (Back)"
-          aria-label="返回键"
-          className={btnBase}
         >
           <CornerUpLeft className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="home"
           disabled={disabled}
+          ariaLabel="主页键"
+          tooltipTitle="返回桌面主页"
+          tooltipSubtitle="回到系统主屏幕桌面 (Home)"
           onClick={() => onSendKey(AndroidKeyCode.Home)}
-          title="桌面主页 (Home)"
-          aria-label="主页键"
-          className={btnBase}
         >
           <Circle className="h-4 w-4" />
-        </button>
+        </DockButtonWithTooltip>
 
-        <button
-          type="button"
+        <DockButtonWithTooltip
+          id="recent-apps"
           disabled={disabled}
+          ariaLabel="多任务键"
+          tooltipTitle="最近运行任务"
+          tooltipSubtitle="呼出后台多任务卡片切换或清理应用"
           onClick={() => onSendKey(AndroidKeyCode.AppSwitch)}
-          title="最近任务 (AppSwitch)"
-          aria-label="多任务键"
-          className={btnBase}
         >
           <Square className="h-3.5 w-3.5" />
-        </button>
+        </DockButtonWithTooltip>
       </div>
     </aside>
   );

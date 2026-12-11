@@ -1,4 +1,4 @@
-# AeroTest · 下一代零依赖三端真机云测与 AI 自动化工作台
+# AeroTest · 单文件零依赖三端真机云测、原生 AI MCP 运行时与企业级自动化平台
 
 [![CI](https://github.com/EricChan-dev/aerotest/actions/workflows/ci.yml/badge.svg)](https://github.com/EricChan-dev/aerotest/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/Docs-Official%20Site%20(ZH%2FEN)-10b981.svg)](https://ericchan-dev.github.io/aerotest/)
@@ -6,11 +6,17 @@
 [![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2Fericchan--dev%2Faerotest-0ea5e9.svg)](https://github.com/EricChan-dev/aerotest/pkgs/container/aerotest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
 [![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B%20Zero--CGO-00ADD8.svg)](./go.work)
-[![React 19](https://img.shields.io/badge/Web-React%2019%20%2B%20TypeScript-61DAFB.svg)](./apps/web)
+[![MCP Ready](https://img.shields.io/badge/MCP-Stdio%20%26%20Streamable%20HTTP-8b5cf6.svg)](https://ericchan-dev.github.io/aerotest/guide/mcp-server)
 
-> **官方文档站 (简体中文 & English)**：**[https://ericchan-dev.github.io/aerotest/](https://ericchan-dev.github.io/aerotest/)** · **[English Documentation](https://ericchan-dev.github.io/aerotest/en/)**
+> **官方双语文档站 (简体中文 & English)**：**[https://ericchan-dev.github.io/aerotest/](https://ericchan-dev.github.io/aerotest/)** · **[English Documentation](https://ericchan-dev.github.io/aerotest/en/)**
+>
+> **核心专题精读**：[为什么选择 AeroTest？（对比 OpenSTF / Sonic / Appium 底层架构代差）](https://ericchan-dev.github.io/aerotest/guide/why-aerotest) · [原生 MCP Server 接入指南（Claude Code / Cursor / Trae / Antigravity）](https://ericchan-dev.github.io/aerotest/guide/mcp-server) · [千元级企业真机实验室硬件 BOM 与防鼓包指南](https://ericchan-dev.github.io/aerotest/guide/hardware-lab-bom) · [金融与高安全 App 测试最佳实践（`FLAG_SECURE` 盲水印替代与内网合规）](https://ericchan-dev.github.io/aerotest/guide/financial-security)
 
-**AeroTest**（Open Core 架构，100% Apache-2.0 许可）是一套面向个人开发者、移动 QA 团队与大型政企/金融机构打造的**单文件零依赖三端真机远控、跨平台语义群控、测试套件编排与 AI 智能自愈云测平台**。默认无需安装 Java、Node.js、MySQL、Redis 或 RethinkDB，单个 `CGO_ENABLED=0` 静态二进制即可同时承载控制平面、内嵌 React 19 Web 工作台、纯 Go SQLite 存储与 **Android · iOS · HarmonyOS NEXT (`hdc`)** 三端物理真机采集节点；面对企业大规模并发需求时，更可通过一行参数无缝升级为 **纯 Go PostgreSQL + Redis 多副本高可用集群**。
+**AeroTest**（Open-Core 架构，核心 100% Apache-2.0 许可）是一套兼具**「单文件零依赖 1 秒启动」**与**「金融级私有化安全高可用扩展」**的物理真机基础设施：
+
+- **OpenSTF / Sonic 的单文件零依赖现代替代品**：`~17–28 MB` 纯 Go 静态二进制（`CGO_ENABLED=0`，独立采集节点 `aerotest-agent` 仅 `~7.5 MB`），**无需安装 Java、Node.js、MySQL、RethinkDB 或 `libimobiledevice`**，1 秒开启 **Android + iOS + HarmonyOS NEXT (`hdc`)** 局域网真机共享与 60fps 音画同传远控调试；
+- **AI Coding Agents 的物理真机运行时（Native MCP Server）**：单二进制原生内置 `aerotest-server mcp`（`stdio`）与 `/api/v1/mcp`（Streamable HTTP）共 15 个标准工具，让 **Claude Code、Cursor、Trae、Antigravity** 直接观测并操控物理三端手机，支持 **60fps Human-in-the-Loop 浏览器实时观摩与一键人工热接管**，并将 AI 跑通的探索轨迹一键固化为零 Token CI 回归用例；
+- **企业级私有化真机矩阵与安全合规门禁**：支持一行参数无缝升级 **纯 Go PostgreSQL + Redis 多副本无状态高可用集群**，内置动态防泄密屏幕盲水印、`FLAG_SECURE` 自动嗅探合规引导、电池高温（`>= 42°C`）与 72h 满电防鼓包看门狗、保密样机借用审批流、5 级 RBAC 与不可篡改安全审计日志。
 
 ---
 
@@ -18,107 +24,103 @@
 
 | 核心交付产物 | 体积 / 形态 | 关键技术特性 |
 | :--- | :--- | :--- |
-| **`bin/aerotest-server`** | **~17 MB** 单文件静态二进制 | `CGO_ENABLED=0` 纯 Go 编译；`go:embed` 内嵌 React 19 前端、纯 Go SQLite / `pgx/v5` PostgreSQL 双引擎、内存 / `go-redis/v9` 分布式租约协调器与同进程 `agentcore` 零拷贝内存桥 |
-| **`bin/aerotest-agent`** | **~7.3 MB** 独立采集节点 | 支持多机房 / 多宿主机分布式横向扩展；通过反向二进制复用 WebSocket 隧道主动注册至中心 Server（天然穿透企业 NAT） |
-| **原生桌面客户端** | **macOS / Windows / Linux** | Electron 跨平台宿主（`.dmg` / NSIS `.exe` / `.AppImage` / `.deb`）；内置 `adb`/`hdc` 自动寻址、高 DPI 自适应、内网代理绕过及「本地自用 / 局域网共享 / 汇入集群」三角色热切换 |
+| **`bin/aerotest-server`** | **~17–28 MB** 单文件静态二进制 | `CGO_ENABLED=0` 纯 Go 编译（`-ldflags="-s -w"`）；`go:embed` 内嵌 React 19 前端、纯 Go SQLite / `pgx/v5` PostgreSQL 双引擎、内存 / `go-redis/v9` 分布式租约协调器、**原生 MCP Server** 与同进程 `agentcore` 零拷贝内存桥 |
+| **`bin/aerotest-agent`** | **~7.5 MB** 独立采集节点 | 支持多宿主机（每台迷你主机挂 12~15 台手机规避 xHCI 端点上限）与跨国异地办公室横向扩展；通过反向二进制复用 WebSocket 隧道主动注册至中心 Server（天然穿透企业 NAT） |
+| **原生桌面客户端** | **macOS / Windows / Linux** | Electron 跨平台宿主（`.dmg` / NSIS `.exe` / `.AppImage` / `.deb`）；内置 `adb`/`hdc` 自动寻址、高 DPI 自适应、企业代理环回绕过及「本地自用 / 局域网共享 / 汇入集群」三角色热切换 |
 | **Docker / HA / Helm** | **单容器 · Compose HA · K8s** | 提供 `ghcr.io/ericchan-dev/aerotest` 多架构镜像、双副本 `docker-compose.ha.yml` 以及官方 Kubernetes Helm Chart (`deploy/helm/aerotest`) |
 
 ```text
 +---------------------------------------------------------------------------------------------------+
-|                       React 19 Web Studio / Native Desktop Client (mac/win/linux)                 |
-|  WebCodecs GPU / JMuxer MSE / WebRTC P2P + WebAudio  |  Inspector & CDP  |  Suites, AI & EE Admin |
-+-------------------------------------------------+-------------------------------------------------+
-                                                  | HTTP REST + 12-Byte Binary WS (0x01..0x17) / RTP
+|      React 19 Web Studio / Desktop Client          |     AI Coding Agents (Claude/Cursor/Trae)    |
+|  WebCodecs GPU / MSE / WebRTC P2P + 48kHz Audio    |  Native MCP Server (stdio & /api/v1/mcp)     |
+|  60fps Human-in-the-Loop Hot Takeover & Previews   |  15 Tools + Zero-Token TestCase Export       |
++-------------------------------------------------+--+----------------------------------------------+
+                                                  | HTTP REST + JSON-RPC 2.0 + 12-Byte WS / RTP
 +-------------------------------------------------v-------------------------------------------------+
-|                         aerotest-server (~17MB, 100% Zero-CGO, Stateless-Ready)                   |
+|                      aerotest-server (~17-28MB, 100% Zero-CGO, Stateless-Ready)                   |
 |  Auth (Loopback/JWT/OIDC/LDAP) | Multi-Tenant 5-Tier RBAC & Approvals | 3-Tier AI Healing Engine  |
-|  Storage: SQLite / PostgreSQL  | Lease Hub: Memory / Redis Lua Locks  | Suite & Webhook Runner    |
+|  Storage: SQLite / PostgreSQL  | Lease Hub: Memory / Redis Lua Locks  | Battery Thermal Watchdog  |
 +----------------------+-----------------------------------------------------+----------------------+
                        | In-Process Zero-Copy Bridge                         | Reverse WS Mux Tunnel
             +----------v--------------+                           +----------v--------------+
             |   Embedded agentcore    |                           |     aerotest-agent      |
-            |     (Default Local)     |                           |   (~7.3MB Distributed)  |
+            |     (Default Local)     |                           |   (~7.5MB Distributed)  |
             +--+---------+---------+--+                           +--+---------+---------+--+
                |         |         |                                 |         |         |
           Android ADB   iOS    HarmonyOS                        Android ADB   iOS    HarmonyOS
           Scrcpy 2.7  usbmuxd  NEXT hdc                         Scrcpy 2.7  usbmuxd  NEXT hdc
-          + Audio/FB   + WDA   + uitest                         + Audio/FB   + WDA   + uitest
+          + 4-Lvl FB   + WDA   + uitest                         + 4-Lvl FB   + WDA   + uitest
 ```
 
 ---
 
-## 二、v0.2.0 核心升级亮点 (What's New in v0.2.0)
+## 二、v0.2.0 核心能力亮点 (What's New in v0.2.0)
 
-1. **Android · iOS · HarmonyOS NEXT 三端真机大一统**：
-   - 新增纯血鸿蒙 **HarmonyOS NEXT (`hdc`)** 原生驱动栈：自动寻址 DevEco Studio `hdc` 工具链，支持流式远控、`uitest uiInput` 触控按键注入、`.hap` 上传安装与启停、`uitest dumpLayout` 统一 `UINode` 控件树抓取、实时 **Hilog** 日志流与交互式 **HDC Shell**；
-   - 智能识别 **HarmonyOS 2.0 – 4.2** 双框架机型系统指纹，点亮鸿蒙专属徽标的同时完整保留 60fps Scrcpy 硬解与音频同传能力。
-2. **全栈兼容性终极加固（老旧设备 + 国产 ROM + 桌面/内网环境）**：
-   - **4+1 级老安卓保底投屏**：当 `SDKInt < 21`（Android 4.4）或车机/机顶盒无硬件 H.264 编码器时，自动降级至 **Level 4 `screencap` JPEG 流兜底**，100% 保底出画面；
-   - **国产 ROM 触控 `SecurityException` 秒级自愈**：实时检测小米 MIUI/HyperOS、vivo、OPPO 未开「安全设置」导致的 `INJECT_EVENTS` 拒绝异常，毫秒级自动无感切换至异步 `adb shell input` 触控通道；老款 iOS WDA MJPEG 断流自动回退自适应截图轮询；
-   - **桌面与内网细节加固**：Windows 1080p@150% 高 DPI 窗口防截断、企业代理环回自动绕过、非 HTTPS 内网 IP 剪贴板回退、Firefox/Safari 滚轮手势归一化及 Wi-Fi 闪断 10 秒自动重连追帧。
-3. **Scrcpy 2.7 实时音频同传与增强远控工作台**：
-   - 扩展 12 字节二进制帧协议支持 `0x08 FrameAudioConfig` 与 `0x09 FrameAudioPacket`（Android 11+ 48kHz 双声道实时内录音频 WebAudio 播放，低版本或禁用内录机型无损静默回退纯视频）；
-   - 支持 **最大 512 MiB 任意文件 / `.apk` / `.hap` 拖拽直传真机目录**，新增一键横竖屏旋转、音量加/减/静音控制（`0x17`）与高清截屏下载。
-4. **企业级测试工程管理、Test Suite 套件与 CI/CD GitOps**：
-   - **Test Suite 测试套件**：支持编排 `Setup（全局前置）-> Cases（有序业务用例集）-> Teardown（全局后置）` 并在多台 Android / iOS / 鸿蒙真机上并发矩阵执行；
-   - **动态参数化与防脆弱机制**：支持项目环境变量 `${var}`、`extractText` 正则提取运行时变量、`includeCase` 公共子用例嵌套复用、`ifExistsTap` 可选点击与 **Popup Watcher 异常权限/广告弹窗自动消除**；
-   - **YAML/JSON 工程导入导出 & CI Webhook & 独立 HTML 矩阵报告**：一键导出脱敏 `aerotest.project.v1` 单文件 YAML 纳入 Git 管理；提供免 JWT 的 `POST /api/v1/webhooks/suites/{id}/trigger` 供 CI 流水线一行 `curl` 触发，并直出零外部依赖的离线可视化 HTML 矩阵报告。
-5. **纯 Go PostgreSQL + Redis 多副本高可用与 K8s Helm**：
-   - 基于纯 Go `jackc/pgx/v5` 与 `redis/go-redis/v9` 实现无状态多副本横向扩展，通过 Redis Lua 脚本保证跨副本设备独占租约原子互斥与 `aerotest:events` 实时广播，随附 `docker-compose.ha.yml` 与 `deploy/helm/aerotest` 标准 Helm Chart。
+1. **原生 `AeroTest MCP Server` 与 60fps 人机热接管闭环**：
+   - 零外部依赖内置 `aerotest-server mcp`（`stdio`）与 `POST /api/v1/mcp`（Streamable HTTP），完整提供 `list_devices`、`acquire_device_lease`、`capture_screenshot`、`dump_ui_hierarchy`（LLM Token 剪枝优化）、`read_device_logs`、`install_app`、`tap`（支持语义定位器与坐标）、`request_human_takeover` 与 `export_session_to_testcase` 等 **15 个标准 MCP 工具**；
+   - 独创 **「AI 探索一次 -> `export_session_to_testcase` 沉淀标准脚本 -> CI 零 Token 确定性回归 -> UI 改版三级 AI 自愈」** 黄金闭环。
+2. **Android · iOS · HarmonyOS NEXT 三端真机大一统与极速体验**：
+   - 新增纯血鸿蒙 **HarmonyOS NEXT (`hdc`)** 原生驱动栈（`.hap` 安装、`uitest dumpLayout` 统一控件树、实时 **Hilog** 与 **HDC Shell**），并自动识别 **HarmonyOS 2.0–4.2** 双栈机型；
+   - **iOS WDA 延迟直降 40%~50%**：自动注入 `waitForIdleTimeout: 0` 消除动态动画页面点击阻塞，并针对 Retina 高分屏优化实时流缩放比，帧率稳定跑满 30~40fps；
+   - **工作台交互精雕**：设备大厅真机屏幕实时缩略预览视窗、远控右侧面板无级拖拽调宽、拟真手指触控光标与点击/滑动轨迹涟漪反馈、硬件按键坞 `<50ms` 零延迟毛玻璃悬浮提示气泡。
+3. **金融安全合规嗅探、电池防鼓包看门狗与 4+1 级老设备自愈**：
+   - **金融 `FLAG_SECURE` 自动嗅探**：实时检测焦点窗口防截屏标志并弹出内网盲水印替代合规引导横幅，彻底消除“误以为断流黑屏”困扰；
+   - **电池高温（`>= 42°C`）与 72h 满电防鼓包健康看门狗**：实时采集 `batteryTempC` 并在卡片高亮预警，支持配置 `AEROTEST_THERMAL_WEBHOOK_URL` 联动智能 PDU 插座自动断电降温放电；
+   - **4+1 级老安卓与国产 ROM 保底**：Android 4.4+ `screencap` JPEG 保底出画面；小米/vivo/OPPO `INJECT_EVENTS SecurityException` 毫秒级不断流热切换 `adb shell input`。
+4. **企业级 Test Suite 套件、GitOps 与纯 Go PostgreSQL + Redis 高可用**：
+   - 支持 `Setup -> Cases -> Teardown` 测试套件多机矩阵并发执行、`${var}` 与 `extractText` 正则提取、Popup Watcher 自动消弹窗、单文件 YAML 导入导出、CI Webhook 触发与离线独立 HTML 矩阵报告；
+   - 纯 Go `pgx/v5` + `go-redis/v9` Lua 原子分布式租约锁，随附 `docker-compose.ha.yml` 与 `deploy/helm/aerotest` 标准 Helm Chart。
 
 ---
 
-## 三、快速启动指南 (Quick Start)
+## 三、Open-Core 开源社区版与企业版功能矩阵
 
-> **前置准备**：
-> - **Android / 鸿蒙 2.0–4.2**：开启「开发者选项 -> USB 调试」，确保 `adb devices` 可识别设备。
-> - **HarmonyOS NEXT (5.0+)**：开启「开发者选项 -> USB 调试」，安装 DevEco Studio 或 `hdc` 工具链，确保 `hdc list targets` 在线。
-> - **iOS 真机**（macOS / Linux）：连接 USB 并信任电脑，确保系统 `usbmuxd` 运行且设备已启动 WebDriverAgent (`WDA`)。
+| 维度 | 开源社区版 (`Community` · Apache-2.0) | 企业商业版 / 私有化授权 (`Enterprise`) |
+| :--- | :--- | :--- |
+| **核心定位** | **零门槛传播、一线工程师桌面与小团队真机联调及 AI Agent 探索** | **金融/政企安全内审合规、大规模异构真机集群纳管与自动化门禁** |
+| **部署与存储** | 单文件 `aerotest-server` + 内嵌纯 Go SQLite + 桌面端 `local` / `lan_share` | **PostgreSQL + Redis 多副本高可用集群**、Docker Compose HA、Kubernetes Helm |
+| **设备规模与护机** | Android + iOS + HarmonyOS (`hdc`) 三端全功能远控、音频同传、全套调试坞 | 无限跨机房 `7.5MB` `aerotest-agent` 横向扩展、**1 控 N 跨分辨率语义群控**、**电池防鼓包健康看门狗与智能断电 Webhook** |
+| **AI MCP 与自动化** | **原生 `MCP Server` 接入**、12px 语义录制、标准自动化回放、BYOK AI 助手 | 多机矩阵大规模 `TestSuite` 并发回归、CI/CD Webhook 门禁、**企业内网私有大模型 (`vLLM` / `Ollama`) 集中自愈网关** |
+| **安全合规与组织** | 本机环回免密直连、局域网基础管理员密码保护 | **动态防泄密屏幕盲水印**、**不可篡改安全操作审计日志**、**设备借用审批流**、企业 SSO (`OIDC` / `LDAP`)、多租户工作区隔离与 5 级细粒度 RBAC |
 
-### 1. 本机单文件一键体验（免登录零配置）
+---
+
+## 四、30 秒快速启动与 MCP 配置指南 (Quick Start)
+
+### 1. 本机单文件一键启动（免登录零配置）
 
 ```bash
 ./bin/aerotest-server
 ```
 
-默认监听 `127.0.0.1:8080` 并启用同进程零拷贝采集节点与环回免密直连，浏览器打开 `http://127.0.0.1:8080` 即可秒级操控真机。
+默认监听 `127.0.0.1:8080` 并启用同进程零拷贝采集节点与环回免密直连，浏览器打开 `http://127.0.0.1:8080` 即可秒级操控 Android / iOS / HarmonyOS 真机。
 
-### 2. 原生桌面客户端体验（三角色热切换）
+### 2. 接入 Claude Code / Cursor / Trae / Antigravity (`mcpServers`)
 
-从 [GitHub Releases](https://github.com/EricChan-dev/aerotest/releases) 下载对应平台安装包（macOS `AeroTest.app`、Windows `.exe`、Linux `.AppImage`/`.deb`），点击顶部状态栏 **「桌面引擎 · 已就绪」** 即可在 **本地极速自用 (`local`)**、**局域网密码共享 (`lan_share`)** 与 **接入企业集中 Server (`cluster_agent`)** 三种角色间一键热切换。
+```json
+{
+  "mcpServers": {
+    "aerotest": {
+      "command": "/path/to/aerotest-server",
+      "args": ["mcp", "--server", "http://127.0.0.1:8080", "--workspace", "default"]
+    }
+  }
+}
+```
+*(亦支持直接配置 Streamable HTTP 端点：`http://127.0.0.1:8080/api/v1/mcp`，详见 [原生 MCP Server 接入指南](https://ericchan-dev.github.io/aerotest/guide/mcp-server)。)*
 
-### 3. Docker 单机与企业级 PostgreSQL + Redis 高可用集群
+### 3. 分布式多节点集群与 PostgreSQL + Redis 高可用部署
 
 ```bash
-# 单机极简容器部署（macOS/Windows 宿主机请先运行 `adb -a nodaemon server start`）：
-docker compose up -d
+# 分布式采集机汇入中心 Server（每台迷你主机推荐挂载 12~15 台真机 + 12V 工业供电 USB Hub）：
+./bin/aerotest-agent --server http://<server-ip>:8080 --token <your-agent-token> --name "QA-Lab-Node-01"
 
-# 企业级 PostgreSQL 16 + Redis 7 + 双 Server 副本 + Nginx WebSocket 负载均衡集群：
+# 企业级 PostgreSQL 16 + Redis 7 + 双 Server 副本 + Nginx 负载均衡高可用集群：
 docker compose -f docker-compose.ha.yml up -d
 
 # Kubernetes Helm Chart 生产集群部署：
 helm upgrade --install aerotest ./deploy/helm/aerotest --namespace aerotest --create-namespace
 ```
-
-### 4. 分布式多节点集群接入（中心 Server + 多机房异地 Agent）
-
-```bash
-# 1. 中心控制平面（非环回监听自动强制开启 JWT 鉴权与 AgentToken 校验）
-./bin/aerotest-server --listen 0.0.0.0:8080 --mode=server --embed-agent=false --agent-token <your-agent-token>
-
-# 2. 任意挂载了 Android / iOS / HarmonyOS 真机的 Mac / Linux / Windows 采集机汇入设备池
-./bin/aerotest-agent --server http://<server-ip>:8080 --token <your-agent-token> --name "QA-Lab-Node-01"
-```
-
----
-
-## 四、全栈能力矩阵 (Feature Overview)
-
-- **极速真机远控与研发调试基座**：12 字节二进制复用帧（`0x01..0x17`），`WebCodecs GPU 硬解 -> JMuxer MSE -> MJPEG Canvas` 自动适配 + 纯 Go `pion/webrtc` P2P 一键热切；内置 `.apk`/`.hap` 应用管理、任意文件拖拽直传、跨三端统一 UI 控件树检查器、WebView/WKWebView CDP 远程调试、实时彩色 Logcat/Hilog 与交互式 ADB/HDC Shell。
-- **测试工程化、1 控 N 语义群控与三级 AI 自愈**：12px 极窄无遮挡动作优先录制；支持 Test Suite 前后置套件、`${var}` 与 `extractText` 正则提取、`includeCase` 子用例复用、Popup Watcher 自动消弹窗、YAML/JSON GitOps、CI Webhook 与离线单文件 HTML 报告；支持跨 Android/iOS/鸿蒙异构分辨率的 **控件语义级 1 控 N 群控**；支持 BYOK / 内网 **Ollama** / 离线启发式引擎驱动的自然语言生成用例、**`DOM 语义相似度 -> LLM 控件树推理 -> Vision 多模态视觉坐标` 三级回放自愈** 与失败日志 AI 根因诊断。
-- **企业多租户安全合规与运维**：多工作区硬隔离与 5 级细粒度 RBAC（`super_admin` / `workspace_admin` / `qa_engineer` / `developer` / `viewer`）、`OIDC` / `LDAP` 企业单点登录、保密样机借用审批门禁、叠加真实源 IP 的动态防泄密屏幕盲水印、不可篡改安全审计日志、Cloud 并发/分钟数/AI Credits 计量看板、SHA-256 签名热更新与一键自动脱敏诊断包导出。
-
-完整架构解析、竞品对比矩阵与字节级 API 手册请查阅 **[AeroTest 官方双语文档站](https://ericchan-dev.github.io/aerotest/)**。
 
 ---
 
@@ -136,9 +138,8 @@ make build
 # 3. 打包原生桌面客户端
 make pack-desktop
 
-# 4. 本地预览或构建独立双语官网文档站（与主工程 workspace 完全物理隔离）
-pnpm --dir docs-site --ignore-workspace install
-pnpm --dir docs-site --ignore-workspace run build
+# 4. 构建独立双语官网文档站（与主工程 workspace 完全物理隔离）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --dir docs-site --ignore-workspace run build
 ```
 
 ---
