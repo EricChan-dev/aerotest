@@ -293,9 +293,10 @@ func (s *Server) registerRoutes() {
 	s.apiMux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.apiMux.HandleFunc("POST /api/v1/auth/ws-ticket", s.handleAuthWSTicket)
 
-	// Device inventory & alias management
+	// Device inventory, alias management & direct streaming file push
 	s.apiMux.HandleFunc("GET /api/v1/devices", s.handleListDevices)
 	s.apiMux.HandleFunc("PATCH /api/v1/devices/{serial}", s.handleUpdateDeviceAlias)
+	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/files", s.handlePushDeviceFile)
 
 	// Exclusive session lease lifecycle
 	s.apiMux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)

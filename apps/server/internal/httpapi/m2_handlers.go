@@ -8,7 +8,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,15 +23,16 @@ import (
 )
 
 const (
-	maxAPKUploadBytes     = 512 << 20 // 512 MiB
-	maxAPKEnvelopeSlack   = 1 << 20   // 1 MiB multipart framing slack
-	apkTransferTTL        = 5 * time.Minute
-	m2AppsListTimeout     = 15 * time.Second
-	m2AppActionTimeout    = 20 * time.Second
-	m2AppInstallTimeout   = 95 * time.Second
-	m2UIDumpTimeout       = 18 * time.Second
-	m2LogcatClearTimeout  = 10 * time.Second
-	m2StreamStartTimeout  = 10 * time.Second
+	maxAPKUploadBytes    = 512 << 20 // 512 MiB
+	maxAPKEnvelopeSlack  = 1 << 20   // 1 MiB multipart framing slack
+	apkTransferTTL       = 5 * time.Minute
+	m2AppsListTimeout    = 15 * time.Second
+	m2AppActionTimeout   = 20 * time.Second
+	m2AppInstallTimeout  = 95 * time.Second
+	m2FilePushTimeout    = 95 * time.Second
+	m2UIDumpTimeout      = 18 * time.Second
+	m2LogcatClearTimeout = 10 * time.Second
+	m2StreamStartTimeout = 10 * time.Second
 )
 
 type apkTransferEntry struct {
@@ -39,14 +42,15 @@ type apkTransferEntry struct {
 }
 
 func (s *Server) registerM2Routes() {
-	// Android App Manager
+	// Android & HarmonyOS App Manager (.apk / .hap)
 	s.apiMux.HandleFunc("GET /api/v1/devices/{serial}/apps", s.handleListDeviceApps)
+	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/apps", s.handleInstallDeviceApp)
 	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/apps/install", s.handleInstallDeviceApp)
 	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/apps/{pkg}/launch", s.handleLaunchDeviceApp)
 	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/apps/{pkg}/stop", s.handleStopDeviceApp)
 	s.apiMux.HandleFunc("DELETE /api/v1/devices/{serial}/apps/{pkg}", s.handleUninstallDeviceApp)
 
-	// Agent-only single-use APK streaming download
+	// Agent-only single-use package & file streaming download
 	s.apiMux.HandleFunc("GET /api/v1/agent/transfers/{transferId}", s.handleAgentDownloadTransfer)
 
 	// Dual-engine UI Hierarchy Inspector
@@ -250,7 +254,93 @@ func (s *Server) handleInstallDeviceApp(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	tmpFile, err := os.CreateTemp("", "aerotest-server-upload-*.apk")
+	defaultExt := ".apk"
+	switch dev.EffectivePlatform() {
+	case protocol.PlatformHarmonyOS:
+		defaultExt = ".hap"
+	case protocol.PlatformIOS:
+		defaultExt = ".ipa"
+	}
+
+	tmpPath, fileName, writtenBytes, streamErr := streamMultipartAppPackageToTemp(mr, defaultExt)
+	var transferID string
+	defer func() {
+		if transferID != "" {
+			s.deleteTransfer(transferID)
+		}
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if streamErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(streamErr, &maxBytesErr) || errors.Is(streamErr, errUploadTooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "app package exceeds maximum 512 MiB limit")
+			return
+		}
+		if errors.Is(streamErr, errTempAllocFailed) {
+			writeError(w, http.StatusInternalServerError, "failed to allocate temporary upload file")
+			return
+		}
+		writeError(w, http.StatusBadRequest, streamErr.Error())
+		return
+	}
+	if writtenBytes == 0 {
+		writeError(w, http.StatusBadRequest, "uploaded app package file must not be empty")
+		return
+	}
+
+	transferID, err = s.registerTransfer(tmpPath, fileName, apkTransferTTL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to register package transfer token")
+		return
+	}
+
+	installPayload := protocol.AppInstallPayload{
+		Serial:     dev.Serial,
+		FileName:   fileName,
+		TransferID: transferID,
+	}
+	if agInfo, hasInfo := s.hub.AgentInfo(dev.AgentID); hasInfo && agInfo.Embedded {
+		installPayload.LocalPath = tmpPath
+	}
+
+	ack, sendErr := s.sendDeviceControlCommand(r.Context(), ctrlSender, m2AppInstallTimeout, protocol.CtrlAppInstall, installPayload)
+	if sendErr != nil || !ack.OK {
+		writeAgentCommandError(w, ack, sendErr, "failed to install app package on device")
+		return
+	}
+
+	if dev.Lease != nil && dev.Lease.SessionID != "" {
+		s.hub.TouchLease(dev.Lease.SessionID)
+	}
+	s.recordAudit(r, principal, "app.install", "device", dev.Serial, fmt.Sprintf("fileName=%s", fileName))
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"fileName": fileName,
+	})
+}
+
+func (s *Server) handlePushDeviceFile(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	dev, ctrlSender, ok := s.authorizeDeviceControl(w, r, principal, r.PathValue("serial"))
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxAPKUploadBytes+maxAPKEnvelopeSlack)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "expected multipart/form-data upload with field 'file'")
+		return
+	}
+
+	tmpFile, err := os.CreateTemp("", "aerotest-server-filepush-*")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to allocate temporary upload file")
 		return
@@ -266,67 +356,201 @@ func (s *Server) handleInstallDeviceApp(w http.ResponseWriter, r *http.Request) 
 		_ = os.Remove(tmpPath)
 	}()
 
-	fileName, writtenBytes, streamErr := streamMultipartAPKToFile(mr, tmpFile)
-	if streamErr != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(streamErr, &maxBytesErr) || errors.Is(streamErr, errAPKTooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "APK file exceeds maximum 512 MiB limit")
+	var (
+		rawFileName string
+		targetDir   string
+		gotFilePart bool
+	)
+	if r.URL != nil {
+		targetDir = strings.TrimSpace(r.URL.Query().Get("targetDir"))
+	}
+
+	for {
+		part, partErr := mr.NextPart()
+		if errors.Is(partErr, io.EOF) {
+			break
+		}
+		if partErr != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(partErr, &maxBytesErr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds maximum 512 MiB limit")
+				return
+			}
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("read multipart upload: %v", partErr))
 			return
 		}
-		writeError(w, http.StatusBadRequest, streamErr.Error())
+
+		switch part.FormName() {
+		case "targetDir":
+			dirBytes, rErr := io.ReadAll(io.LimitReader(part, 1024))
+			_ = part.Close()
+			if rErr != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(rErr, &maxBytesErr) {
+					writeError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds maximum 512 MiB limit")
+					return
+				}
+				writeError(w, http.StatusBadRequest, "failed to read targetDir field")
+				return
+			}
+			if v := strings.TrimSpace(string(dirBytes)); v != "" {
+				targetDir = v
+			}
+
+		case "file":
+			if gotFilePart {
+				_ = part.Close()
+				writeError(w, http.StatusBadRequest, "only one 'file' upload field is supported per request")
+				return
+			}
+			gotFilePart = true
+			rawFileName = part.FileName()
+			n, copyErr := io.Copy(tmpFile, io.LimitReader(part, maxAPKUploadBytes+1))
+			_ = part.Close()
+			if copyErr != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(copyErr, &maxBytesErr) {
+					writeError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds maximum 512 MiB limit")
+					return
+				}
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("stream uploaded file: %v", copyErr))
+				return
+			}
+			if n > maxAPKUploadBytes {
+				writeError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds maximum 512 MiB limit")
+				return
+			}
+
+		default:
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 4096))
+			_ = part.Close()
+		}
+	}
+
+	if !gotFilePart {
+		writeError(w, http.StatusBadRequest, "multipart field 'file' is required")
 		return
 	}
-	if writtenBytes == 0 {
-		writeError(w, http.StatusBadRequest, "uploaded APK file must not be empty")
+
+	safeName, nameErr := sanitizeUploadedFileName(rawFileName)
+	if nameErr != nil {
+		writeError(w, http.StatusBadRequest, nameErr.Error())
 		return
 	}
+
+	if targetDir != "" {
+		cleanedDir, dirErr := validateHTTPPushTargetDir(targetDir)
+		if dirErr != nil {
+			writeError(w, http.StatusBadRequest, dirErr.Error())
+			return
+		}
+		targetDir = cleanedDir
+	}
+
 	if err := tmpFile.Close(); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to finalize uploaded APK file")
+		writeError(w, http.StatusInternalServerError, "failed to finalize uploaded file")
 		return
 	}
 
-	transferID, err = s.registerTransfer(tmpPath, fileName, apkTransferTTL)
+	transferID, err = s.registerTransfer(tmpPath, safeName, apkTransferTTL)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to register APK transfer token")
+		writeError(w, http.StatusInternalServerError, "failed to register file transfer token")
 		return
 	}
 
-	installPayload := protocol.AppInstallPayload{
+	pushPayload := protocol.FilePushPayload{
 		Serial:     dev.Serial,
-		FileName:   fileName,
+		FileName:   safeName,
+		TargetDir:  targetDir,
 		TransferID: transferID,
 	}
 	if agInfo, hasInfo := s.hub.AgentInfo(dev.AgentID); hasInfo && agInfo.Embedded {
-		installPayload.LocalPath = tmpPath
+		pushPayload.LocalPath = tmpPath
 	}
 
-	ack, sendErr := s.sendDeviceControlCommand(r.Context(), ctrlSender, m2AppInstallTimeout, protocol.CtrlAppInstall, installPayload)
+	ack, sendErr := s.sendDeviceControlCommand(r.Context(), ctrlSender, m2FilePushTimeout, protocol.CtrlFilePush, pushPayload)
 	if sendErr != nil || !ack.OK {
-		writeAgentCommandError(w, ack, sendErr, "failed to install APK on device")
+		writeAgentCommandError(w, ack, sendErr, "failed to push file to device")
+		return
+	}
+
+	res, decErr := protocol.DecodeControlAckData[protocol.FilePushResult](ack)
+	if decErr != nil {
+		writeError(w, http.StatusBadGateway, "invalid file push result returned by agent")
 		return
 	}
 
 	if dev.Lease != nil && dev.Lease.SessionID != "" {
 		s.hub.TouchLease(dev.Lease.SessionID)
 	}
-	s.recordAudit(r, principal, "app.install", "device", dev.Serial, fmt.Sprintf("fileName=%s", fileName))
+	s.recordAudit(r, principal, "file.push", "device", dev.Serial, fmt.Sprintf("fileName=%s remotePath=%s size=%d", safeName, res.RemotePath, res.SizeBytes))
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"fileName": fileName,
+		"ok":         true,
+		"fileName":   safeName,
+		"remotePath": res.RemotePath,
+		"sizeBytes":  res.SizeBytes,
 	})
 }
 
-var errAPKTooLarge = errors.New("APK file exceeds 512 MiB")
+var (
+	errUploadTooLarge  = errors.New("uploaded file exceeds 512 MiB")
+	errTempAllocFailed = errors.New("temporary file allocation failed")
+	httpPushDirRe      = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,240}$`)
+)
 
-func streamMultipartAPKToFile(mr *multipart.Reader, dst *os.File) (string, int64, error) {
+func sanitizeUploadedFileName(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	trimmed = filepath.Base(trimmed)
+	if trimmed == "" || trimmed == "." || trimmed == ".." || trimmed == "/" || trimmed == `\` {
+		return "", fmt.Errorf("invalid file name %q", raw)
+	}
+
+	var b strings.Builder
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			continue
+		}
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			r == '.' || r == '_' || r == '-' || r >= 0x80:
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('_')
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return "", fmt.Errorf("invalid file name %q", raw)
+	}
+	return out, nil
+}
+
+func validateHTTPPushTargetDir(raw string) (string, error) {
+	d := strings.TrimSpace(raw)
+	cleaned := path.Clean(d)
+	if !strings.HasPrefix(cleaned, "/") || strings.Contains(d, "..") || !httpPushDirRe.MatchString(cleaned) {
+		return "", fmt.Errorf("invalid targetDir %q", raw)
+	}
+	for _, root := range []string{"/sdcard", "/storage/emulated/0", "/data/local/tmp"} {
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return cleaned, nil
+		}
+	}
+	return "", fmt.Errorf("invalid targetDir %q: must be under /sdcard or /data/local/tmp", raw)
+}
+
+func streamMultipartAppPackageToTemp(mr *multipart.Reader, defaultExt string) (string, string, int64, error) {
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
-			return "", 0, errors.New("multipart field 'file' is required")
+			return "", "", 0, errors.New("multipart field 'file' is required")
 		}
 		if err != nil {
-			return "", 0, fmt.Errorf("read multipart upload: %w", err)
+			return "", "", 0, fmt.Errorf("read multipart upload: %w", err)
 		}
 
 		if part.FormName() != "file" {
@@ -335,21 +559,55 @@ func streamMultipartAPKToFile(mr *multipart.Reader, dst *os.File) (string, int64
 			continue
 		}
 
-		fileName := filepath.Base(strings.TrimSpace(part.FileName()))
-		if fileName == "" || fileName == "." || fileName == "/" {
-			fileName = "upload.apk"
+		rawName := strings.TrimSpace(part.FileName())
+		var fileName string
+		if rawName == "" || rawName == "." || rawName == "/" {
+			fileName = "upload" + defaultExt
+		} else {
+			sanitized, sErr := sanitizeUploadedFileName(rawName)
+			if sErr != nil {
+				_ = part.Close()
+				return "", "", 0, sErr
+			}
+			fileName = sanitized
 		}
 
+		ext := strings.ToLower(filepath.Ext(fileName))
+		if ext == "" {
+			ext = defaultExt
+			fileName += ext
+		}
+		switch ext {
+		case ".apk", ".hap", ".hsp", ".ipa":
+		default:
+			_ = part.Close()
+			return "", "", 0, fmt.Errorf("unsupported app package extension %q (expected .apk, .hap, or .ipa)", ext)
+		}
+
+		tmpFile, tErr := os.CreateTemp("", "aerotest-server-upload-*"+ext)
+		if tErr != nil {
+			_ = part.Close()
+			return "", "", 0, fmt.Errorf("%w: %v", errTempAllocFailed, tErr)
+		}
+		tmpPath := tmpFile.Name()
+
 		limited := io.LimitReader(part, maxAPKUploadBytes+1)
-		n, copyErr := io.Copy(dst, limited)
+		n, copyErr := io.Copy(tmpFile, limited)
 		_ = part.Close()
+		closeErr := tmpFile.Close()
 		if copyErr != nil {
-			return "", n, fmt.Errorf("stream uploaded APK: %w", copyErr)
+			_ = os.Remove(tmpPath)
+			return "", "", n, fmt.Errorf("stream uploaded app package: %w", copyErr)
 		}
 		if n > maxAPKUploadBytes {
-			return "", n, errAPKTooLarge
+			_ = os.Remove(tmpPath)
+			return "", "", n, errUploadTooLarge
 		}
-		return fileName, n, nil
+		if closeErr != nil {
+			_ = os.Remove(tmpPath)
+			return "", "", n, fmt.Errorf("finalize uploaded app package: %w", closeErr)
+		}
+		return tmpPath, fileName, n, nil
 	}
 }
 
@@ -419,7 +677,11 @@ func (s *Server) handleAgentDownloadTransfer(w http.ResponseWriter, r *http.Requ
 	}
 	defer f.Close()
 
-	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+	contentType := "application/octet-stream"
+	if strings.EqualFold(filepath.Ext(entry.fileName), ".apk") {
+		contentType = "application/vnd.android.package-archive"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
 }

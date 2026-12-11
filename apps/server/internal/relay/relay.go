@@ -89,9 +89,9 @@ func (v *viewerSlot) pop() ([]byte, bool) {
 	return frame, true
 }
 
-// drainStaleVideoFramesLocked filters out queued 0x02/0x03 video slices in-place under v.mu
-// while strictly preserving the FIFO order of pending critical metadata/control frames
-// (0x04 SCREEN_META, 0x01 VIDEO_CONFIG, 0x05 CLIPBOARD_EVENT, 0x06 PONG).
+// drainStaleVideoFramesLocked filters out queued 0x02/0x03/0x07 video frames and 0x09 audio packets
+// in-place under v.mu while strictly preserving the FIFO order of pending critical metadata/control frames
+// (0x04 SCREEN_META, 0x01 VIDEO_CONFIG, 0x08 AUDIO_CONFIG, 0x05 CLIPBOARD_EVENT, 0x06 PONG).
 func (v *viewerSlot) drainStaleVideoFramesLocked() {
 	keepIdx := 0
 	removedVideo := false
@@ -102,6 +102,9 @@ func (v *viewerSlot) drainStaleVideoFramesLocked() {
 		}
 		if hdr.Type == protocol.FrameVideoPFrame || hdr.Type == protocol.FrameVideoKeyframe || hdr.Type == protocol.FrameVideoJPEG {
 			removedVideo = true
+			continue
+		}
+		if hdr.Type == protocol.FrameAudioPacket {
 			continue
 		}
 		v.queue[keepIdx] = item
@@ -132,6 +135,13 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 			v.staleQueue = true
 		}
 
+	case protocol.FrameAudioPacket:
+		if v.droppingPFrames || len(v.queue) >= v.maxDepth {
+			return
+		}
+		v.queue = append(v.queue, frame)
+		v.signalWakeLocked()
+
 	case protocol.FrameVideoKeyframe, protocol.FrameVideoJPEG:
 		if v.staleQueue || len(v.queue) >= v.maxDepth {
 			v.drainStaleVideoFramesLocked()
@@ -146,7 +156,7 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 			v.staleQueue = true
 		}
 
-	case protocol.FrameScreenMeta, protocol.FrameVideoConfig:
+	case protocol.FrameScreenMeta, protocol.FrameVideoConfig, protocol.FrameAudioConfig:
 		if len(v.queue) >= v.maxDepth {
 			v.drainStaleVideoFramesLocked()
 			v.staleQueue = false
@@ -169,7 +179,7 @@ func (v *viewerSlot) enqueue(frameType protocol.FrameType, frame []byte) {
 	}
 }
 
-// RelaySession caches the latest 0x04 SCREEN_META, 0x01 VIDEO_CONFIG (SPS/PPS), and current H.264 GOP
+// RelaySession caches the latest 0x04 SCREEN_META, 0x01 VIDEO_CONFIG (SPS/PPS), 0x08 AUDIO_CONFIG, and current H.264 GOP
 // (starting at the latest 0x02 VIDEO_KEYFRAME up to 60 frames / 2 MiB) for instant viewer first-frame replay,
 // fans out live frames with slow-consumer keyframe jumping, and forwards downstream 0x10..0x17 control frames.
 type RelaySession struct {
@@ -191,6 +201,7 @@ type RelaySession struct {
 
 	lastScreenMeta  []byte
 	lastVideoConfig []byte
+	lastAudioConfig []byte
 	lastJPEGFrame   []byte
 	gopCache        [][]byte
 	gopBytes        int
@@ -346,14 +357,14 @@ func (s *RelaySession) runAgentReadLoop(ctx context.Context, pipe protocol.Strea
 	}
 }
 
-// IngestUpstreamFrame copies raw into an immutable slice, updates ScreenMeta / SPS+PPS / GOP / JPEG caches,
+// IngestUpstreamFrame copies raw into an immutable slice, updates ScreenMeta / SPS+PPS / AudioConfig / GOP / JPEG caches,
 // and fans the frame out to all attached viewers with slow-consumer keyframe jumping.
 func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 	hdr, _, err := protocol.DecodeFrame(raw)
 	if err != nil {
 		return
 	}
-	if hdr.Type < protocol.FrameVideoConfig || hdr.Type > protocol.FrameVideoJPEG {
+	if hdr.Type < protocol.FrameVideoConfig || hdr.Type > protocol.FrameAudioPacket {
 		return
 	}
 
@@ -378,6 +389,9 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 		s.gopCache = s.gopCache[:0]
 		s.gopBytes = 0
 		s.gopComplete = false
+
+	case protocol.FrameAudioConfig:
+		s.lastAudioConfig = frame
 
 	case protocol.FrameVideoKeyframe:
 		s.lastJPEGFrame = nil
@@ -410,7 +424,7 @@ func (s *RelaySession) IngestUpstreamFrame(raw []byte) {
 	s.mu.Unlock()
 }
 
-// AttachViewer attaches a Web viewer StreamPipe, immediately replays lastScreenMeta -> lastVideoConfig -> gopCache
+// AttachViewer attaches a Web viewer StreamPipe, immediately replays lastScreenMeta -> lastVideoConfig -> lastAudioConfig -> gopCache
 // in strict order before live frames, and forwards downstream 0x10..0x17 control frames to the Agent StreamPipe.
 func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.StreamPipe) error {
 	if viewerPipe == nil {
@@ -426,7 +440,7 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 		return ErrSessionClosed
 	}
 
-	// Atomically enqueue cached ScreenMeta -> VideoConfig -> GOP frames under s.mu before registering
+	// Atomically enqueue cached ScreenMeta -> VideoConfig -> AudioConfig -> GOP frames under s.mu before registering
 	// in s.viewers so zero frames are duplicated, reordered, or missed between cache replay and live stream.
 	vSlot.mu.Lock()
 	if s.lastScreenMeta != nil && len(vSlot.queue) < vSlot.maxDepth {
@@ -434,6 +448,9 @@ func (s *RelaySession) AttachViewer(ctx context.Context, viewerPipe protocol.Str
 	}
 	if s.lastVideoConfig != nil && len(vSlot.queue) < vSlot.maxDepth {
 		vSlot.queue = append(vSlot.queue, s.lastVideoConfig)
+	}
+	if s.lastAudioConfig != nil && len(vSlot.queue) < vSlot.maxDepth {
+		vSlot.queue = append(vSlot.queue, s.lastAudioConfig)
 	}
 	for _, gopFrame := range s.gopCache {
 		if len(vSlot.queue) < vSlot.maxDepth {
@@ -628,6 +645,7 @@ func (s *RelaySession) Close() error {
 		}
 		s.lastScreenMeta = nil
 		s.lastVideoConfig = nil
+		s.lastAudioConfig = nil
 		s.lastJPEGFrame = nil
 		clear(s.gopCache)
 		s.gopCache = nil

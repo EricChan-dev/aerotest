@@ -109,9 +109,12 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 		return ee.PermCaseDelete
 
 	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.Contains(cleanPath, "/apps"):
-		if strings.HasSuffix(cleanPath, "/install") || method == http.MethodDelete {
+		if strings.HasSuffix(cleanPath, "/apps") || strings.HasSuffix(cleanPath, "/install") || method == http.MethodDelete {
 			return ee.PermAppManage
 		}
+		return ee.PermDeviceControl
+
+	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/files"):
 		return ee.PermDeviceControl
 
 	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/webviews/eval"):

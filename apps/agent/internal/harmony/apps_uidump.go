@@ -249,7 +249,8 @@ func SanitizeRemoteFileName(name string) (string, error) {
 	return out, nil
 }
 
-// ValidateRemoteTargetDir validates a POSIX device directory path, rejecting `..` traversal and shell metacharacters.
+// ValidateRemoteTargetDir validates a POSIX device directory path, rejecting `..` traversal,
+// shell metacharacters, and directories outside `/sdcard`, `/storage/emulated/0`, or `/data/local/tmp`.
 func ValidateRemoteTargetDir(dir, defaultDir string) (string, error) {
 	d := strings.TrimSpace(dir)
 	if d == "" {
@@ -259,7 +260,19 @@ func ValidateRemoteTargetDir(dir, defaultDir string) (string, error) {
 	if !strings.HasPrefix(cleaned, "/") || strings.Contains(d, "..") || !safeRemoteDirRe.MatchString(cleaned) {
 		return "", fmt.Errorf("invalid remote target directory %q", dir)
 	}
+	if !isAllowedRemotePushRoot(cleaned) {
+		return "", fmt.Errorf("invalid remote target directory %q: must be under /sdcard or /data/local/tmp", dir)
+	}
 	return cleaned, nil
+}
+
+func isAllowedRemotePushRoot(cleaned string) bool {
+	for _, root := range []string{"/sdcard", "/storage/emulated/0", "/data/local/tmp"} {
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // PushFile creates `remoteDir` and pushes `localPath` to `<remoteDir>/<safeFileName>` via `hdc file send`.

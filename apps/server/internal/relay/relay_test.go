@@ -1070,4 +1070,161 @@ func TestRelaySession_JPEGFirstFrameReplayAndSlowConsumerDrop(t *testing.T) {
 	}
 }
 
+func TestRelaySession_AudioConfigReplayAndSlowConsumerAudioDropPreservingFIFO(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
+	// 1. Late-joining viewer replay: ScreenMeta -> VideoConfig -> AudioConfig -> GOP (and ScreenMeta -> AudioConfig when VideoConfig is nil)
+	sessNoVideoCfg := NewRelaySession("ses_audio_only_meta", SessionOptions{})
+	defer sessNoVideoCfg.Close()
+
+	meta := protocol.EncodeScreenMetaFrame(10, protocol.ScreenMeta{
+		CodedWidth: 540, CodedHeight: 1200, PhysicalWidth: 1080, PhysicalHeight: 2400,
+	})
+	audioCfg := protocol.EncodeAudioConfigFrame(11, protocol.AudioConfig{
+		SampleRate: 48000,
+		Channels:   2,
+		Codec:      protocol.AudioCodecPCMS16LE,
+	})
+	jpegFrame := protocol.EncodeJPEGFrame(12, []byte{0xff, 0xd8, 0x01, 0xff, 0xd9})
+
+	reusedBuf := bytes.Clone(audioCfg)
+	sessNoVideoCfg.IngestUpstreamFrame(meta)
+	sessNoVideoCfg.IngestUpstreamFrame(reusedBuf)
+	for i := range reusedBuf {
+		reusedBuf[i] ^= 0xff
+	}
+	sessNoVideoCfg.IngestUpstreamFrame(jpegFrame)
+
+	v0Client, v0Server := NewMemoryStreamPipePair("ses_audio_only_meta", 32)
+	defer v0Client.Close()
+	go func() { _ = sessNoVideoCfg.AttachViewer(ctx, v0Server) }()
+
+	for idx, want := range [][]byte{meta, audioCfg, jpegFrame} {
+		rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+		got, err := v0Client.RecvBinaryFrame(rCtx)
+		rCancel()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("no-videoConfig replay[%d] mismatch: err=%v got=%x want=%x", idx, err, got, want)
+		}
+	}
+
+	// H.264 + Audio late-viewer replay: ScreenMeta -> VideoConfig -> AudioConfig -> KF -> P1, plus live 0x09 AudioPacket
+	sess := NewRelaySession("ses_audio_h264", SessionOptions{})
+	defer sess.Close()
+
+	videoCfg := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 0, 20, []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e})
+	kf1 := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 1000, []byte("KF1"))
+	p1 := protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, 2000, []byte("P1"))
+	stalePreAttachAudio := protocol.EncodeAudioPacketFrame(1500, []byte("PRE_ATTACH_AUDIO_NOT_REPLAYED"))
+
+	sess.IngestUpstreamFrame(meta)
+	sess.IngestUpstreamFrame(videoCfg)
+	sess.IngestUpstreamFrame(audioCfg)
+	sess.IngestUpstreamFrame(kf1)
+	sess.IngestUpstreamFrame(stalePreAttachAudio)
+	sess.IngestUpstreamFrame(p1)
+
+	v1Client, v1Server := NewMemoryStreamPipePair("ses_audio_h264", 64)
+	defer v1Client.Close()
+	go func() { _ = sess.AttachViewer(ctx, v1Server) }()
+	waitForCondition(t, time.Second, func() bool { return sess.ViewerCount() == 1 })
+
+	for idx, want := range [][]byte{meta, videoCfg, audioCfg, kf1, p1} {
+		rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+		got, err := v1Client.RecvBinaryFrame(rCtx)
+		rCancel()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("H.264+audio replay[%d] mismatch: err=%v got=%x want=%x", idx, err, got, want)
+		}
+	}
+
+	liveAudio := protocol.EncodeAudioPacketFrame(3000, []byte("LIVE_PCM_STEREO"))
+	sess.IngestUpstreamFrame(liveAudio)
+	rCtx, rCancel := context.WithTimeout(ctx, time.Second)
+	gotLiveAudio, err := v1Client.RecvBinaryFrame(rCtx)
+	rCancel()
+	if err != nil || !bytes.Equal(gotLiveAudio, liveAudio) {
+		t.Fatalf("expected live 0x09 AudioPacket delivery, err=%v got=%x", err, gotLiveAudio)
+	}
+
+	// 2. Slow-consumer backpressure: 0x09 AudioPackets must be dropped/evicted under backpressure
+	// while strictly preserving FIFO order of 0x04, 0x01, 0x08, 0x05, 0x06!
+	slowSess := NewRelaySession("ses_audio_slow_fifo", SessionOptions{
+		ViewerQueueSize: 10,
+	})
+	defer slowSess.Close()
+
+	releaseGate := make(chan struct{})
+	writerBlocked := make(chan struct{})
+	deliveredCh := make(chan []byte, 64)
+	slowPipe := &gatedViewerPipe{
+		sessionID: "ses_audio_slow_fifo",
+		gate:      releaseGate,
+		blockedCh: writerBlocked,
+		outCh:     deliveredCh,
+		blockInCh: make(chan struct{}),
+	}
+
+	go func() { _ = slowSess.AttachViewer(ctx, slowPipe) }()
+	waitForCondition(t, time.Second, func() bool { return slowSess.ViewerCount() == 1 })
+
+	meta1 := protocol.EncodeScreenMetaFrame(100, protocol.ScreenMeta{CodedWidth: 540, CodedHeight: 1200, PhysicalWidth: 1080, PhysicalHeight: 2400})
+	vCfg1 := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 0, 101, []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e})
+	aCfg1 := protocol.EncodeAudioConfigFrame(102, protocol.AudioConfig{SampleRate: 48000, Channels: 2, Codec: protocol.AudioCodecPCMS16LE})
+	clip1 := protocol.EncodeClipboardEventFrame(103, "clip-before-overflow")
+	pong1 := protocol.EncodePongFrame(104)
+	aCfg2 := protocol.EncodeAudioConfigFrame(200, protocol.AudioConfig{SampleRate: 48000, Channels: 1, Codec: protocol.AudioCodecPCMS16LE})
+	meta2 := protocol.EncodeScreenMetaFrame(201, protocol.ScreenMeta{Rotation: 90, CodedWidth: 1200, CodedHeight: 540, PhysicalWidth: 1080, PhysicalHeight: 2400})
+	vCfg2 := protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 90, 202, []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f})
+	pong2 := protocol.EncodePongFrame(203)
+	kfFinal := protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 300, []byte("FINAL_IDR"))
+	audioFinal := protocol.EncodeAudioPacketFrame(301, []byte("FRESH_POST_CATCHUP_PCM"))
+
+	// Block writer on meta1
+	slowSess.IngestUpstreamFrame(meta1)
+	select {
+	case <-writerBlocked:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for slow viewer to block on meta1")
+	}
+
+	slowSess.IngestUpstreamFrame(vCfg1)
+	slowSess.IngestUpstreamFrame(aCfg1)
+	slowSess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoKeyframe, 1, 110, []byte("OLD_KF")))
+	// Flood queued 0x09 audio packets and 0x03 P-frames overflowing maxDepth=8
+	for i := 0; i < 20; i++ {
+		slowSess.IngestUpstreamFrame(protocol.EncodeAudioPacketFrame(uint64(111+i), []byte("STALE_PCM")))
+		slowSess.IngestUpstreamFrame(protocol.EncodeVideoFrame(protocol.FrameVideoPFrame, 0, uint64(131+i), []byte("STALE_P")))
+	}
+	slowSess.IngestUpstreamFrame(clip1)
+	slowSess.IngestUpstreamFrame(pong1)
+	for i := 0; i < 15; i++ {
+		slowSess.IngestUpstreamFrame(protocol.EncodeAudioPacketFrame(uint64(160+i), []byte("DROPPED_PCM")))
+	}
+	slowSess.IngestUpstreamFrame(aCfg2)
+	slowSess.IngestUpstreamFrame(meta2)
+	slowSess.IngestUpstreamFrame(vCfg2)
+	slowSess.IngestUpstreamFrame(pong2)
+	slowSess.IngestUpstreamFrame(kfFinal)
+	slowSess.IngestUpstreamFrame(audioFinal)
+
+	close(releaseGate)
+
+	wantStrictSequence := [][]byte{
+		meta1, vCfg1, aCfg1, clip1, pong1, aCfg2, meta2, vCfg2, pong2, kfFinal, audioFinal,
+	}
+	for idx, want := range wantStrictSequence {
+		select {
+		case got := <-deliveredCh:
+			if !bytes.Equal(got, want) {
+				gotHdr, _, _ := protocol.DecodeFrame(got)
+				wantHdr, _, _ := protocol.DecodeFrame(want)
+				t.Fatalf("FIFO frame[%d] mismatch: got (type=0x%02x ts=%d), want (type=0x%02x ts=%d)",
+					idx, gotHdr.Type, gotHdr.TimestampUs, wantHdr.Type, wantHdr.TimestampUs)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for FIFO frame[%d]", idx)
+		}
+	}
+}

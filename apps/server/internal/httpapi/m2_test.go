@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,14 +32,28 @@ import (
 
 type m2MockAgentADB struct {
 	*mockAgentADB
-	apps            []protocol.AppPackageInfo
-	installedBytes  []byte
-	launchedPkg     string
-	stoppedPkg      string
-	uninstalledPkg  string
-	clearedLogcat   atomic.Bool
-	uiTree          protocol.UIHierarchyResult
-	shellStreamFunc func(cmd string) (net.Conn, error)
+	apps             []protocol.AppPackageInfo
+	installedBytes   []byte
+	pushedRemotePath string
+	pushedBytes      []byte
+	launchedPkg      string
+	stoppedPkg       string
+	uninstalledPkg   string
+	clearedLogcat    atomic.Bool
+	uiTree           protocol.UIHierarchyResult
+	shellStreamFunc  func(cmd string) (net.Conn, error)
+}
+
+func (m *m2MockAgentADB) PushFile(_ context.Context, _ string, localPath string, remotePath string, _ uint32) error {
+	raw, err := os.ReadFile(localPath)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.pushedRemotePath = remotePath
+	m.pushedBytes = raw
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *m2MockAgentADB) ListPackages(_ context.Context, _ string, includeSystem bool) ([]protocol.AppPackageInfo, error) {
@@ -136,11 +152,11 @@ type noopActiveSession struct {
 	serial string
 }
 
-func (s *noopActiveSession) ID() string                                              { return s.id }
-func (s *noopActiveSession) Serial() string                                          { return s.serial }
+func (s *noopActiveSession) ID() string                                                  { return s.id }
+func (s *noopActiveSession) Serial() string                                              { return s.serial }
 func (s *noopActiveSession) UpdateQuality(context.Context, protocol.QualityConfig) error { return nil }
-func (s *noopActiveSession) RequestKeyframe(context.Context) error                   { return nil }
-func (s *noopActiveSession) Stop() error                                             { return nil }
+func (s *noopActiveSession) RequestKeyframe(context.Context) error                       { return nil }
+func (s *noopActiveSession) Stop() error                                                 { return nil }
 
 func TestM2_DistributedAgent_AppsUIHierarchyLogcatShellAndLeaseConflict(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -749,4 +765,429 @@ func TestM2_RealHardware_Qin2Pro_AppsUIHierarchyLogcatAndShell(t *testing.T) {
 
 	_ = shellWS.Close(websocket.StatusNormalClosure, "done")
 	_ = logcatWS.Close(websocket.StatusNormalClosure, "done")
+}
+
+type m2MockHarmonyProvider struct {
+	mu               sync.Mutex
+	devices          []protocol.DeviceSnapshot
+	installedHAPExt  string
+	installedHAPData []byte
+	pushedRemotePath string
+	pushedBytes      []byte
+}
+
+func (h *m2MockHarmonyProvider) DiscoverDevices(context.Context) ([]protocol.DeviceSnapshot, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]protocol.DeviceSnapshot, len(h.devices))
+	copy(out, h.devices)
+	return out, nil
+}
+
+func (h *m2MockHarmonyProvider) ListApps(context.Context, string, bool) ([]protocol.AppPackageInfo, error) {
+	return []protocol.AppPackageInfo{{PackageName: "com.example.harmonyapp", IsSystem: false}}, nil
+}
+
+func (h *m2MockHarmonyProvider) InstallHAP(_ context.Context, _ string, localPath string) error {
+	raw, err := os.ReadFile(localPath)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.installedHAPExt = strings.ToLower(filepath.Ext(localPath))
+	h.installedHAPData = raw
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *m2MockHarmonyProvider) LaunchApp(context.Context, string, string) error    { return nil }
+func (h *m2MockHarmonyProvider) StopApp(context.Context, string, string) error      { return nil }
+func (h *m2MockHarmonyProvider) UninstallApp(context.Context, string, string) error { return nil }
+
+func (h *m2MockHarmonyProvider) PushFile(_ context.Context, _ string, localPath, remoteDir, fileName string) (protocol.FilePushResult, error) {
+	raw, err := os.ReadFile(localPath)
+	if err != nil {
+		return protocol.FilePushResult{}, err
+	}
+	dir := strings.TrimSpace(remoteDir)
+	if dir == "" {
+		dir = "/data/local/tmp/Download"
+	}
+	remotePath := path.Join(dir, fileName)
+	h.mu.Lock()
+	h.pushedRemotePath = remotePath
+	h.pushedBytes = raw
+	h.mu.Unlock()
+	return protocol.FilePushResult{
+		RemotePath: remotePath,
+		SizeBytes:  int64(len(raw)),
+	}, nil
+}
+
+func (h *m2MockHarmonyProvider) DumpUIHierarchy(_ context.Context, udid string, w, ht int) (protocol.UIHierarchyResult, error) {
+	return protocol.UIHierarchyResult{Serial: udid, Width: w, Height: ht, DumpSource: protocol.UIDumpSourceHarmonyUITest}, nil
+}
+
+func (h *m2MockHarmonyProvider) ClearHilog(context.Context, string) error { return nil }
+func (h *m2MockHarmonyProvider) OpenHilogStream(context.Context, string, string) (io.ReadWriteCloser, error) {
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+func (h *m2MockHarmonyProvider) OpenShellStream(context.Context, string) (io.ReadWriteCloser, error) {
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+func (h *m2MockHarmonyProvider) ExecShellAction(context.Context, string, string) error { return nil }
+func (h *m2MockHarmonyProvider) CaptureScreenJPEG(context.Context, string, string) ([]byte, error) {
+	return nil, nil
+}
+
+func TestM2_StreamingFilePushAndHarmonyHAPInstall_EmbeddedAndDistributed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	const (
+		embeddedAndroid = "EmbeddedAndroid_01"
+		embeddedHarmony = "HM_EMBEDDED_NEXT_01"
+		remoteAndroid   = "RemoteAndroid_02"
+		remoteHarmony   = "HM_REMOTE_NEXT_02"
+		agentToken      = "m2-filepush-hap-token"
+	)
+
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "aerotest-filepush-hap.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	authProv, err := auth.NewDefaultProvider(ctx, auth.Config{
+		Store:      st,
+		Mode:       auth.ModeServer,
+		AgentToken: agentToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := hub.NewHub(ctx, hub.Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMgr := relay.NewManager(relay.ManagerConfig{OnActivity: h.TouchLease})
+	defer rMgr.Close()
+
+	apiSrv, err := httpapi.NewServer(httpapi.Config{
+		Version: "0.2.0",
+		Auth:    authProv,
+		Hub:     h,
+		Relay:   rMgr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer apiSrv.Close()
+
+	ts := httptest.NewServer(apiSrv)
+	defer ts.Close()
+	httpClient := ts.Client()
+
+	aliceTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_alice",
+		Username:    "alice",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_bob",
+		Username:    "bob",
+		Role:        "member",
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewerTok, err := authProv.IssueToken(auth.Principal{
+		UserID:      "usr_viewer",
+		Username:    "viewer_user",
+		Role:        string(protocol.RoleViewer),
+		WorkspaceID: protocol.DefaultWorkspaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Start Embedded Local Agent (Android + HarmonyOS)
+	embBaseADB := newMockAgentADB()
+	embBaseADB.devices[embeddedAndroid] = "device"
+	embBaseADB.snapshots[embeddedAndroid] = protocol.DeviceSnapshot{
+		Serial:   embeddedAndroid,
+		Platform: protocol.PlatformAndroid,
+		Brand:    "Pixel",
+		Model:    "Pixel 7",
+		SDKInt:   33,
+		Width:    1080,
+		Height:   2400,
+	}
+	embADB := &m2MockAgentADB{mockAgentADB: embBaseADB}
+	embHarmony := &m2MockHarmonyProvider{
+		devices: []protocol.DeviceSnapshot{
+			{
+				Serial:    embeddedHarmony,
+				Platform:  protocol.PlatformHarmonyOS,
+				Brand:     "HUAWEI",
+				Model:     "Mate 60 Pro",
+				OSVersion: "HarmonyOS NEXT 5.0.0",
+				Width:     1260,
+				Height:    2720,
+			},
+		},
+	}
+
+	localBridge := relay.NewLocalMemoryBridge(h, rMgr)
+	defer localBridge.Close()
+
+	embRT, err := agentcore.NewRuntime(agentcore.Config{
+		AgentID:             "local-agent",
+		Embedded:            true,
+		Bridge:              localBridge,
+		ADB:                 embADB,
+		Harmony:             embHarmony,
+		HarmonyPollInterval: 50 * time.Millisecond,
+		SessionStarter: func(_ context.Context, params agentcore.SessionStartParams) (agentcore.ActiveSession, error) {
+			return &noopActiveSession{id: params.SessionID, serial: params.Serial}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer embRT.Close()
+	go func() { _ = embRT.Run(ctx) }()
+
+	// 2. Start Distributed Remote WS Agent (Android + HarmonyOS)
+	remBaseADB := newMockAgentADB()
+	remBaseADB.devices[remoteAndroid] = "device"
+	remBaseADB.snapshots[remoteAndroid] = protocol.DeviceSnapshot{
+		Serial:   remoteAndroid,
+		Platform: protocol.PlatformAndroid,
+		Brand:    "Xiaomi",
+		Model:    "Xiaomi 14",
+		SDKInt:   34,
+		Width:    1080,
+		Height:   2400,
+	}
+	remADB := &m2MockAgentADB{mockAgentADB: remBaseADB}
+	remHarmony := &m2MockHarmonyProvider{
+		devices: []protocol.DeviceSnapshot{
+			{
+				Serial:    remoteHarmony,
+				Platform:  protocol.PlatformHarmonyOS,
+				Brand:     "HUAWEI",
+				Model:     "Pura 70 Ultra",
+				OSVersion: "HarmonyOS NEXT 5.0.0",
+				Width:     1260,
+				Height:    2720,
+			},
+		},
+	}
+
+	wsBridge := &m2TestWSAgentBridge{
+		testWSAgentBridge: newTestWSAgentBridge(ts.URL, agentToken),
+		httpServerURL:     ts.URL,
+		httpClient:        httpClient,
+	}
+	defer wsBridge.Close()
+
+	remRT, err := agentcore.NewRuntime(agentcore.Config{
+		AgentID:             "remote-ws-agent-02",
+		Embedded:            false,
+		Bridge:              wsBridge,
+		ADB:                 remADB,
+		Harmony:             remHarmony,
+		HarmonyPollInterval: 50 * time.Millisecond,
+		SessionStarter: func(_ context.Context, params agentcore.SessionStartParams) (agentcore.ActiveSession, error) {
+			return &noopActiveSession{id: params.SessionID, serial: params.Serial}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remRT.Close()
+	go func() { _ = remRT.Run(ctx) }()
+
+	// Wait for all 4 devices to register IDLE in Hub
+	for _, wantSerial := range []string{embeddedAndroid, embeddedHarmony, remoteAndroid, remoteHarmony} {
+		dl := time.Now().Add(4 * time.Second)
+		for {
+			if d, ok := h.GetDevice(protocol.DefaultWorkspaceID, wantSerial); ok && d.State == protocol.DeviceStateIdle {
+				break
+			}
+			if time.Now().After(dl) {
+				t.Fatalf("timed out waiting for device %s to register", wantSerial)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	doMultipartPost := func(endpoint, token, fileName string, content []byte, extraFields map[string]string) (int, []byte) {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for k, v := range extraFields {
+			if err := mw.WriteField(k, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fw, err := mw.CreateFormFile("file", fileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatal(err)
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+endpoint, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s error: %v", endpoint, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, body
+	}
+
+	// A. Embedded Local Agent: POST /api/v1/devices/{serial}/files with path traversal "../../evil.txt" -> sanitized "evil.txt"
+	embContent := []byte("EMBEDDED_DIRECT_PUSH_PAYLOAD_12345")
+	code, raw := doMultipartPost("/api/v1/devices/"+embeddedAndroid+"/files", aliceTok, "../../evil.txt", embContent, nil)
+	if code != http.StatusOK {
+		t.Fatalf("embedded POST /files status=%d body=%s", code, raw)
+	}
+	var pushResp struct {
+		OK         bool   `json:"ok"`
+		FileName   string `json:"fileName"`
+		RemotePath string `json:"remotePath"`
+		SizeBytes  int64  `json:"sizeBytes"`
+	}
+	if err := json.Unmarshal(raw, &pushResp); err != nil {
+		t.Fatalf("decode embedded file push response: %v (%s)", err, raw)
+	}
+	if !pushResp.OK || pushResp.FileName != "evil.txt" || pushResp.RemotePath != "/sdcard/Download/evil.txt" || pushResp.SizeBytes != int64(len(embContent)) {
+		t.Fatalf("unexpected embedded file push response: %+v", pushResp)
+	}
+	embADB.mu.Lock()
+	if embADB.pushedRemotePath != "/sdcard/Download/evil.txt" || !bytes.Equal(embADB.pushedBytes, embContent) {
+		t.Fatalf("embedded ADB received path=%q len=%d", embADB.pushedRemotePath, len(embADB.pushedBytes))
+	}
+	embADB.mu.Unlock()
+
+	// B. Distributed WS Agent: POST /api/v1/devices/{serial}/files via TransferID streaming download + custom targetDir!
+	distContent := bytes.Repeat([]byte("DISTRIBUTED_STREAM_CHUNK_"), 4096)
+	wsBridge.lastTransferID.Store("")
+	code, raw = doMultipartPost(
+		"/api/v1/devices/"+remoteAndroid+"/files",
+		aliceTok,
+		`..\..\nested\qa_bundle.zip`,
+		distContent,
+		map[string]string{"targetDir": "/sdcard/Download/qa"},
+	)
+	if code != http.StatusOK {
+		t.Fatalf("distributed POST /files status=%d body=%s", code, raw)
+	}
+	if err := json.Unmarshal(raw, &pushResp); err != nil {
+		t.Fatal(err)
+	}
+	if !pushResp.OK || pushResp.FileName != "qa_bundle.zip" || pushResp.RemotePath != "/sdcard/Download/qa/qa_bundle.zip" || pushResp.SizeBytes != int64(len(distContent)) {
+		t.Fatalf("unexpected distributed file push response: %+v", pushResp)
+	}
+	if trID, _ := wsBridge.lastTransferID.Load().(string); !strings.HasPrefix(trID, "tr_") {
+		t.Fatalf("expected distributed WS Agent to stream file via tr_* TransferID, got %q", trID)
+	}
+	remADB.mu.Lock()
+	if remADB.pushedRemotePath != "/sdcard/Download/qa/qa_bundle.zip" || !bytes.Equal(remADB.pushedBytes, distContent) {
+		t.Fatalf("distributed ADB received path=%q len=%d, want %d", remADB.pushedRemotePath, len(remADB.pushedBytes), len(distContent))
+	}
+	remADB.mu.Unlock()
+
+	// HarmonyOS distributed file push defaults to /data/local/tmp/Download/<safeName>
+	hmFileBytes := []byte("HARMONY_NEXT_TEST_DATA")
+	code, raw = doMultipartPost("/api/v1/devices/"+remoteHarmony+"/files", aliceTok, "../hm_asset.bin", hmFileBytes, nil)
+	if code != http.StatusOK {
+		t.Fatalf("Harmony POST /files status=%d body=%s", code, raw)
+	}
+	_ = json.Unmarshal(raw, &pushResp)
+	if pushResp.RemotePath != "/data/local/tmp/Download/hm_asset.bin" {
+		t.Fatalf("unexpected Harmony remotePath: %+v", pushResp)
+	}
+
+	// Reject unsafe targetDir outside /sdcard or /data/local/tmp with 400 Bad Request, and reject viewer role with 403 Forbidden
+	badDirCode, _ := doMultipartPost("/api/v1/devices/"+remoteAndroid+"/files", aliceTok, "note.txt", []byte("x"), map[string]string{"targetDir": "/etc"})
+	if badDirCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for targetDir=/etc, got %d", badDirCode)
+	}
+	viewerCode, _ := doMultipartPost("/api/v1/devices/"+remoteAndroid+"/files", viewerTok, "note.txt", []byte("x"), nil)
+	if viewerCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for viewer role on POST /files, got %d", viewerCode)
+	}
+
+	// C. HarmonyOS .hap bundle upload via POST /api/v1/devices/{serial}/apps (both Embedded .hap temp suffix & Distributed TransferID)
+	hapPayload := bytes.Repeat([]byte("PK\x03\x04HARMONY_HAP_BUNDLE_"), 1024)
+	code, raw = doMultipartPost("/api/v1/devices/"+embeddedHarmony+"/apps", aliceTok, "demo.hap", hapPayload, nil)
+	if code != http.StatusOK {
+		t.Fatalf("embedded Harmony POST /apps (.hap) status=%d body=%s", code, raw)
+	}
+	embHarmony.mu.Lock()
+	if embHarmony.installedHAPExt != ".hap" || !bytes.Equal(embHarmony.installedHAPData, hapPayload) {
+		t.Fatalf("embedded Harmony InstallHAP got ext=%q len=%d, want .hap and %d bytes",
+			embHarmony.installedHAPExt, len(embHarmony.installedHAPData), len(hapPayload))
+	}
+	embHarmony.mu.Unlock()
+
+	wsBridge.lastTransferID.Store("")
+	code, raw = doMultipartPost("/api/v1/devices/"+remoteHarmony+"/apps", aliceTok, "entry-signed.hap", hapPayload, nil)
+	if code != http.StatusOK {
+		t.Fatalf("distributed Harmony POST /apps (.hap) status=%d body=%s", code, raw)
+	}
+	if trID, _ := wsBridge.lastTransferID.Load().(string); !strings.HasPrefix(trID, "tr_") {
+		t.Fatalf("expected distributed Harmony .hap install to stream via TransferID, got %q", trID)
+	}
+	remHarmony.mu.Lock()
+	if remHarmony.installedHAPExt != ".hap" || !bytes.Equal(remHarmony.installedHAPData, hapPayload) {
+		t.Fatalf("distributed Harmony InstallHAP got ext=%q len=%d", remHarmony.installedHAPExt, len(remHarmony.installedHAPData))
+	}
+	remHarmony.mu.Unlock()
+
+	// D. Lease conflict: Alice acquires exclusive session on remoteAndroid -> Bob MUST receive 409 Conflict on POST /files and POST /apps!
+	sessResp, sessRaw := doJSON(t, httpClient, http.MethodPost, ts.URL+"/api/v1/sessions", aliceTok, map[string]any{
+		"serial":        remoteAndroid,
+		"qualityPreset": "hd",
+	})
+	if sessResp.StatusCode != http.StatusCreated {
+		t.Fatalf("Alice acquire lease failed: %d %s", sessResp.StatusCode, sessRaw)
+	}
+
+	bobPushCode, bobPushBody := doMultipartPost("/api/v1/devices/"+remoteAndroid+"/files", bobTok, "conflict.txt", []byte("blocked"), nil)
+	if bobPushCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when Bob pushes file to Alice's leased device, got %d (%s)", bobPushCode, bobPushBody)
+	}
+	bobAppCode, bobAppBody := doMultipartPost("/api/v1/devices/"+remoteAndroid+"/apps", bobTok, "conflict.apk", []byte("PK\x03\x04"), nil)
+	if bobAppCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when Bob installs app on Alice's leased device, got %d (%s)", bobAppCode, bobAppBody)
+	}
+
+	// Lease owner Alice still succeeds pushing a file while holding the lease
+	aliceOwnerCode, _ := doMultipartPost("/api/v1/devices/"+remoteAndroid+"/files", aliceTok, "owner_ok.txt", []byte("allowed"), nil)
+	if aliceOwnerCode != http.StatusOK {
+		t.Fatalf("expected 200 OK for lease owner Alice on POST /files, got %d", aliceOwnerCode)
+	}
 }

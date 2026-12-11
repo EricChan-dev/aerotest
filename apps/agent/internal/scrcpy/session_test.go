@@ -1460,3 +1460,410 @@ func TestSession_ChineseROMSecurityExceptionTouchSelfHealing(t *testing.T) {
 	mockADB.mu.Unlock()
 	t.Fatalf("expected `; rm -f`, `input tap 540 1200`, `input keyevent 3`, and `input keyevent 279` in:\n%s", joined)
 }
+
+func TestSession_AudioThreeSocketHandshake_RawPCMAndMidSessionAudioEOF(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wantPCM1 := bytes.Repeat([]byte{0x10, 0x00, 0xf0, 0xff}, 240) // 240 stereo s16le frames (960 bytes)
+	wantPCM2 := bytes.Repeat([]byte{0x20, 0x01, 0xe0, 0xfe}, 240)
+	ctrlReceived := make(chan []byte, 8)
+	closeAudioNow := make(chan struct{})
+
+	mockADB := newMockScrcpyADB(func(_ int, cmd string, ln net.Listener, shellServer net.Conn) {
+		defer shellServer.Close()
+
+		// 1. Accept videoConn (sends 0x00 dummy byte ONLY on videoConn)
+		videoConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer videoConn.Close()
+		if _, err := videoConn.Write([]byte{0x00}); err != nil {
+			return
+		}
+
+		// 2. Accept audioConn (no dummy byte)
+		audioConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer audioConn.Close()
+
+		// 3. Accept controlConn (no dummy byte)
+		controlConn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer controlConn.Close()
+
+		// Write 64B device meta + 12B video codec meta on videoConn
+		var devMeta [64]byte
+		copy(devMeta[:], "Pixel 8 Pro Android 14")
+		_, _ = videoConn.Write(devMeta[:])
+
+		var codecMeta [12]byte
+		binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634) // 'h264'
+		binary.BigEndian.PutUint32(codecMeta[4:8], 540)
+		binary.BigEndian.PutUint32(codecMeta[8:12], 1200)
+		_, _ = videoConn.Write(codecMeta[:])
+
+		// Write 4B audio codec meta ('raw ' = 0x72617720) on audioConn
+		var audioCodecHdr [4]byte
+		binary.BigEndian.PutUint32(audioCodecHdr[:], 0x72617720)
+		_, _ = audioConn.Write(audioCodecHdr[:])
+
+		// Emit video SPS/PPS + IDR + P-frame
+		_ = writeMockScrcpyFrame(videoConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+		_ = writeMockScrcpyFrame(videoConn, false, true, 16_666, []byte{0x00, 0x00, 0x00, 0x01, 0x65, 0x88})
+		_ = writeMockScrcpyFrame(videoConn, false, false, 33_333, []byte{0x00, 0x00, 0x00, 0x01, 0x41, 0x9a})
+
+		// Emit config packet (skipped), empty packet (skipped), and 2 raw PCM audio packets on audioConn
+		_ = writeMockScrcpyFrame(audioConn, true, false, 0, []byte{0xAA, 0xBB})
+		_ = writeMockScrcpyFrame(audioConn, false, false, 10_000, nil)
+		_ = writeMockScrcpyFrame(audioConn, false, false, 20_000, wantPCM1)
+		_ = writeMockScrcpyFrame(audioConn, false, false, 40_000, wantPCM2)
+
+		go func() {
+			<-closeAudioNow
+			_ = audioConn.Close()
+		}()
+
+		buf := make([]byte, 256)
+		for {
+			n, rErr := controlConn.Read(buf)
+			if n > 0 {
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				ctrlReceived <- cp
+			}
+			if rErr != nil {
+				return
+			}
+		}
+	})
+
+	var unexpectedExit atomic.Bool
+	pipe := newMemStreamPipe("ses_audio_raw")
+	sess, err := StartSession(context.Background(), SessionConfig{
+		SessionID:         "ses_audio_raw",
+		Serial:            "Pixel8Pro_SDK34",
+		SDKInt:            34,
+		PhysicalWidth:     1080,
+		PhysicalHeight:    2400,
+		ADB:               mockADB,
+		Pipe:              pipe,
+		ServerJarPath:     tmpJar,
+		OnExit:            func(error) { unexpectedExit.Store(true) },
+		DialRetryInterval: 5 * time.Millisecond,
+		HandshakeTimeout:  2 * time.Second,
+		FirstFrameWait:    80 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("StartSession(SDKInt=34 audio=true) error: %v", err)
+	}
+	defer sess.Stop()
+
+	if !sess.AudioActive() {
+		t.Fatal("expected AudioActive() == true after 'raw ' 0x72617720 handshake")
+	}
+
+	mockADB.mu.Lock()
+	cmds := append([]string(nil), mockADB.commands...)
+	mockADB.mu.Unlock()
+	if len(cmds) != 1 || !strings.Contains(cmds[0], "audio=true audio_codec=raw") {
+		t.Fatalf("expected single launch with 'audio=true audio_codec=raw', got cmds=%v", cmds)
+	}
+
+	var (
+		firstType    protocol.FrameType
+		gotVideoCfg  bool
+		gotKeyframe  bool
+		gotPFrame    bool
+		gotAudioCfg  *protocol.AudioConfig
+		gotAudioPkts [][]byte
+		gotAudioPTS  []uint64
+	)
+
+	deadline := time.After(2 * time.Second)
+	for !gotVideoCfg || !gotKeyframe || !gotPFrame || gotAudioCfg == nil || len(gotAudioPkts) < 2 {
+		select {
+		case raw := <-pipe.upCh:
+			hdr, pl, decErr := protocol.DecodeFrame(raw)
+			if decErr != nil {
+				t.Fatalf("DecodeFrame: %v", decErr)
+			}
+			if firstType == 0 {
+				firstType = hdr.Type
+			}
+			switch hdr.Type {
+			case protocol.FrameVideoConfig:
+				gotVideoCfg = true
+			case protocol.FrameVideoKeyframe:
+				gotKeyframe = true
+			case protocol.FrameVideoPFrame:
+				gotPFrame = true
+			case protocol.FrameAudioConfig:
+				ac, err := protocol.DecodeAudioConfig(hdr, pl)
+				if err != nil {
+					t.Fatalf("DecodeAudioConfig: %v", err)
+				}
+				gotAudioCfg = &ac
+			case protocol.FrameAudioPacket:
+				gotAudioPkts = append(gotAudioPkts, bytes.Clone(pl))
+				gotAudioPTS = append(gotAudioPTS, hdr.TimestampUs)
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for video+audio frames (vCfg=%v kf=%v pf=%v aCfg=%+v aPkts=%d)",
+				gotVideoCfg, gotKeyframe, gotPFrame, gotAudioCfg, len(gotAudioPkts))
+		}
+	}
+
+	if firstType != protocol.FrameScreenMeta {
+		t.Fatalf("first frame type = 0x%02x, want 0x04 FrameScreenMeta", firstType)
+	}
+	if gotAudioCfg.SampleRate != 48000 || gotAudioCfg.Channels != 2 || gotAudioCfg.Codec != protocol.AudioCodecPCMS16LE {
+		t.Fatalf("unexpected AudioConfig: %+v", *gotAudioCfg)
+	}
+	if gotAudioPTS[0] != 20_000 || !bytes.Equal(gotAudioPkts[0], wantPCM1) ||
+		gotAudioPTS[1] != 40_000 || !bytes.Equal(gotAudioPkts[1], wantPCM2) {
+		t.Fatalf("unexpected AudioPacket payloads/PTS: pts=%v", gotAudioPTS)
+	}
+
+	// Simulate mid-session audioConn EOF -> audio loop must exit cleanly WITHOUT killing video/control!
+	close(closeAudioNow)
+	waitAudioExit := time.Now().Add(time.Second)
+	for sess.AudioActive() && time.Now().Before(waitAudioExit) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sess.AudioActive() {
+		t.Fatal("expected AudioActive() == false after audioConn EOF")
+	}
+	if unexpectedExit.Load() {
+		t.Fatal("mid-session audioConn EOF must NOT kill the active video/control session")
+	}
+
+	// Verify session PING/PONG and controlConn are still 100% alive after audioConn closed
+	pipe.downCh <- protocol.EncodePingFrame(987654)
+	pipe.downCh <- protocol.EncodeKeyFrame(987655, protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 3})
+
+	select {
+	case raw := <-pipe.upCh:
+		hdr, _, _ := protocol.DecodeFrame(raw)
+		if hdr.Type != protocol.FramePong || hdr.TimestampUs != 987654 {
+			t.Fatalf("expected PONG after audio EOF, got %+v", hdr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for PONG after mid-session audio EOF")
+	}
+	select {
+	case pkt := <-ctrlReceived:
+		if len(pkt) != 28 {
+			t.Fatalf("unexpected control packet len=%d after audio EOF", len(pkt))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for controlConn packet after mid-session audio EOF")
+	}
+}
+
+func TestSession_AudioDisabledByDeviceOS_ZeroImpactVideoControl(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sentinel := range []uint32{0x00000000, 0x00000001} {
+		t.Run(fmt.Sprintf("sentinel_0x%08x", sentinel), func(t *testing.T) {
+			ctrlCh := make(chan []byte, 4)
+			mockADB := newMockScrcpyADB(func(_ int, _ string, ln net.Listener, shellServer net.Conn) {
+				defer shellServer.Close()
+
+				videoConn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer videoConn.Close()
+				_, _ = videoConn.Write([]byte{0x00})
+
+				audioConn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer audioConn.Close()
+
+				controlConn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer controlConn.Close()
+
+				var devMeta [64]byte
+				copy(devMeta[:], "RestrictedAudioPhone")
+				_, _ = videoConn.Write(devMeta[:])
+
+				var codecMeta [12]byte
+				binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+				binary.BigEndian.PutUint32(codecMeta[4:8], 540)
+				binary.BigEndian.PutUint32(codecMeta[8:12], 1200)
+				_, _ = videoConn.Write(codecMeta[:])
+
+				// Device OS disables or rejects audio capture -> sends 0x00000000 or 0x00000001 and closes audioSocket
+				var disabledHdr [4]byte
+				binary.BigEndian.PutUint32(disabledHdr[:], sentinel)
+				_, _ = audioConn.Write(disabledHdr[:])
+				_ = audioConn.Close()
+
+				_ = writeMockScrcpyFrame(videoConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+				_ = writeMockScrcpyFrame(videoConn, false, true, 16_666, []byte{0x00, 0x00, 0x00, 0x01, 0x65, 0x88})
+
+				buf := make([]byte, 128)
+				for {
+					n, rErr := controlConn.Read(buf)
+					if n > 0 {
+						cp := make([]byte, n)
+						copy(cp, buf[:n])
+						ctrlCh <- cp
+					}
+					if rErr != nil {
+						return
+					}
+				}
+			})
+
+			pipe := newMemStreamPipe("ses_audio_disabled")
+			sess, err := StartSession(context.Background(), SessionConfig{
+				SessionID:         "ses_audio_disabled",
+				Serial:            "Android13NoAudio",
+				SDKInt:            33,
+				PhysicalWidth:     1080,
+				PhysicalHeight:    2400,
+				ADB:               mockADB,
+				Pipe:              pipe,
+				ServerJarPath:     tmpJar,
+				DialRetryInterval: 5 * time.Millisecond,
+				HandshakeTimeout:  time.Second,
+				FirstFrameWait:    60 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatalf("StartSession() error when device sent 0x%08x: %v", sentinel, err)
+			}
+			defer sess.Stop()
+
+			if sess.AudioActive() {
+				t.Fatalf("expected AudioActive() == false when device returned 0x%08x", sentinel)
+			}
+
+			mockADB.mu.Lock()
+			launchAttempts := len(mockADB.commands)
+			mockADB.mu.Unlock()
+			if launchAttempts != 1 {
+				t.Fatalf("expected 1 launch attempt (no restart needed on 0x%08x sentinel), got %d", sentinel, launchAttempts)
+			}
+
+			// Verify SCREEN_META -> VIDEO_CONFIG -> VIDEO_KEYFRAME arrive with zero 0x08/0x09 frames
+			for idx, want := range []protocol.FrameType{
+				protocol.FrameScreenMeta,
+				protocol.FrameVideoConfig,
+				protocol.FrameVideoKeyframe,
+			} {
+				select {
+				case raw := <-pipe.upCh:
+					hdr, _, err := protocol.DecodeFrame(raw)
+					if err != nil || hdr.Type != want {
+						t.Fatalf("frame[%d] = 0x%02x (err=%v), want 0x%02x", idx, hdr.Type, err, want)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("timed out waiting for video frame[%d]", idx)
+				}
+			}
+
+			pipe.downCh <- protocol.EncodeKeyFrame(100, protocol.KeyEvent{Action: protocol.KeyActionClick, KeyCode: 4})
+			select {
+			case <-ctrlCh:
+			case <-time.After(time.Second):
+				t.Fatal("timed out waiting for control packet when audio was disabled by device")
+			}
+		})
+	}
+}
+
+func TestSession_AudioBelowSDK30AndExplicitDisableAudioUseTwoSocketsDirectly(t *testing.T) {
+	tmpJar := filepath.Join(t.TempDir(), "scrcpy-server.jar")
+	if err := os.WriteFile(tmpJar, []byte("mock-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name         string
+		sdkInt       int
+		disableAudio bool
+	}{
+		{name: "android9_sdk28", sdkInt: 28, disableAudio: false},
+		{name: "unknown_sdk0", sdkInt: 0, disableAudio: false},
+		{name: "android14_disable_audio_flag", sdkInt: 34, disableAudio: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockADB := newMockScrcpyADB(func(_ int, _ string, ln net.Listener, shellServer net.Conn) {
+				defer shellServer.Close()
+				vConn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer vConn.Close()
+				_, _ = vConn.Write([]byte{0x00})
+
+				cConn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer cConn.Close()
+
+				var devMeta [64]byte
+				copy(devMeta[:], "TwoSocketPhone")
+				_, _ = vConn.Write(devMeta[:])
+
+				var codecMeta [12]byte
+				binary.BigEndian.PutUint32(codecMeta[0:4], 0x68323634)
+				binary.BigEndian.PutUint32(codecMeta[4:8], 288)
+				binary.BigEndian.PutUint32(codecMeta[8:12], 720)
+				_, _ = vConn.Write(codecMeta[:])
+				_ = writeMockScrcpyFrame(vConn, true, false, 0, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e})
+				_, _ = io.Copy(io.Discard, cConn)
+			})
+
+			pipe := newMemStreamPipe("ses_2sock_" + tc.name)
+			sess, err := StartSession(context.Background(), SessionConfig{
+				SessionID:         "ses_2sock_" + tc.name,
+				Serial:            "Qin2Pro_Test",
+				SDKInt:            tc.sdkInt,
+				DisableAudio:      tc.disableAudio,
+				PhysicalWidth:     576,
+				PhysicalHeight:    1440,
+				ADB:               mockADB,
+				Pipe:              pipe,
+				ServerJarPath:     tmpJar,
+				DialRetryInterval: 5 * time.Millisecond,
+				HandshakeTimeout:  time.Second,
+				FirstFrameWait:    50 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatalf("StartSession(%s) error: %v", tc.name, err)
+			}
+			defer sess.Stop()
+
+			if sess.AudioActive() {
+				t.Fatalf("expected AudioActive() == false for %s", tc.name)
+			}
+			mockADB.mu.Lock()
+			cmds := append([]string(nil), mockADB.commands...)
+			mockADB.mu.Unlock()
+			if len(cmds) != 1 || !strings.Contains(cmds[0], "audio=false") {
+				t.Fatalf("expected single direct audio=false launch for %s, got cmds=%v", tc.name, cmds)
+			}
+		})
+	}
+}

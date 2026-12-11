@@ -26,7 +26,13 @@ import (
 const (
 	RemoteServerJarPath       = "/data/local/tmp/aerotest-scrcpy-server.jar"
 	scrcpyCodecIDH264         = 0x68323634 // 'h264'
+	scrcpyAudioCodecIDRAW     = 0x72617720 // 'raw '
+	scrcpyAudioStreamDisabled = 0x00000000
+	scrcpyAudioStreamError    = 0x00000001
 	maxScrcpyVideoPacketBytes = 16 * 1024 * 1024
+	maxScrcpyAudioPacketBytes = 1 * 1024 * 1024
+	defaultAudioSampleRate    = 48000
+	defaultAudioChannels      = 2
 	maxLegacyScreencapBytes   = 32 * 1024 * 1024
 	maxShellLogBytes          = 8 * 1024
 	legacyScreencapDesc       = "level4-legacy-screencap"
@@ -61,6 +67,7 @@ type SessionConfig struct {
 	SessionID      string
 	Serial         string
 	SDKInt         int
+	DisableAudio   bool
 	PhysicalWidth  uint16
 	PhysicalHeight uint16
 	Quality        protocol.QualityConfig
@@ -155,6 +162,9 @@ type encoderProc struct {
 	codedWidth  uint16
 	codedHeight uint16
 	videoConn   net.Conn
+	audioConn   net.Conn
+	audioActive atomic.Bool
+	metaSentCh  chan struct{}
 	controlConn net.Conn
 	shellConn   net.Conn
 	shellDone   chan struct{}
@@ -169,6 +179,9 @@ func (p *encoderProc) stop(adbClient ADBTransport, serial string) {
 		p.cancel()
 		if p.videoConn != nil {
 			_ = p.videoConn.Close()
+		}
+		if p.audioConn != nil {
+			_ = p.audioConn.Close()
 		}
 		if p.controlConn != nil {
 			_ = p.controlConn.Close()
@@ -185,22 +198,24 @@ func (p *encoderProc) stop(adbClient ADBTransport, serial string) {
 	})
 }
 
-// Session manages the lifecycle, live quality switching, H.264 framing, and binary control
+// Session manages the lifecycle, live quality switching, H.264/PCM framing, and binary control
 // injection of an active Scrcpy v2.7 session bound to a protocol.StreamPipe.
 type Session struct {
-	id                  string
-	serial              string
-	sdkInt              int
-	physWidth           uint16
-	physHeight          uint16
-	adb                 ADBTransport
-	pipe                protocol.StreamPipe
-	serverJarPath       string
-	onExit              func(err error)
-	handshakeTimeout    time.Duration
-	dialRetryInterval   time.Duration
-	controlWriteTimeout time.Duration
-	firstFrameWait      time.Duration
+	id                    string
+	serial                string
+	sdkInt                int
+	disableAudio          bool
+	audioFallbackDisabled atomic.Bool
+	physWidth             uint16
+	physHeight            uint16
+	adb                   ADBTransport
+	pipe                  protocol.StreamPipe
+	serverJarPath         string
+	onExit                func(err error)
+	handshakeTimeout      time.Duration
+	dialRetryInterval     time.Duration
+	controlWriteTimeout   time.Duration
+	firstFrameWait        time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -292,6 +307,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 		id:                  cfg.SessionID,
 		serial:              cfg.Serial,
 		sdkInt:              cfg.SDKInt,
+		disableAudio:        cfg.DisableAudio,
 		physWidth:           cfg.PhysicalWidth,
 		physHeight:          cfg.PhysicalHeight,
 		adb:                 cfg.ADB,
@@ -389,6 +405,14 @@ func (s *Session) EncoderDesc() string {
 		return ""
 	}
 	return s.activeProc.desc
+}
+
+// AudioActive reports whether Scrcpy v2.7 internal audio capture is currently streaming on this session.
+func (s *Session) AudioActive() bool {
+	s.stateMu.RLock()
+	proc := s.activeProc
+	s.stateMu.RUnlock()
+	return proc != nil && proc.audioActive.Load()
 }
 
 // CurrentQuality returns the active quality configuration.
@@ -597,6 +621,22 @@ func buildEncoderFallbackSpecs(q protocol.QualityConfig, sdkInt int) []encoderAt
 	return specs
 }
 
+type audioHandshakeError struct {
+	err error
+}
+
+func (e *audioHandshakeError) Error() string {
+	return e.err.Error()
+}
+
+func (e *audioHandshakeError) Unwrap() error {
+	return e.err
+}
+
+func (s *Session) shouldEnableAudio() bool {
+	return s.sdkInt >= 30 && !s.disableAudio && !s.audioFallbackDisabled.Load()
+}
+
 func (s *Session) startEncoderWithFallback(ctx context.Context, q protocol.QualityConfig) (*encoderProc, error) {
 	specs := buildEncoderFallbackSpecs(q, s.sdkInt)
 	s.stateMu.RLock()
@@ -605,6 +645,7 @@ func (s *Session) startEncoderWithFallback(ctx context.Context, q protocol.Quali
 	if prefName != "" {
 		specs = prioritizeEncoderSpec(specs, prefName)
 	}
+	wantAudio := s.shouldEnableAudio()
 	var errs []string
 
 	for _, spec := range specs {
@@ -615,7 +656,36 @@ func (s *Session) startEncoderWithFallback(ctx context.Context, q protocol.Quali
 			return nil, err
 		}
 
-		proc, err := s.tryStartSingleEncoder(ctx, spec)
+		if wantAudio {
+			proc, err := s.tryStartSingleEncoder(ctx, spec, true)
+			if err == nil {
+				s.stateMu.Lock()
+				s.preferredEncoder = spec.Name
+				s.stateMu.Unlock()
+				return proc, nil
+			}
+			if ctx.Err() != nil || s.ctx.Err() != nil {
+				return nil, err
+			}
+			var audioErr *audioHandshakeError
+			if errors.As(err, &audioErr) {
+				s.audioFallbackDisabled.Store(true)
+				wantAudio = false
+				proc2, err2 := s.tryStartSingleEncoder(ctx, spec, false)
+				if err2 == nil {
+					s.stateMu.Lock()
+					s.preferredEncoder = spec.Name
+					s.stateMu.Unlock()
+					return proc2, nil
+				}
+				errs = append(errs, fmt.Sprintf("%s: %v (audio-fallback: %v)", spec.Name, err2, audioErr.err))
+				continue
+			}
+			errs = append(errs, fmt.Sprintf("%s: %v", spec.Name, err))
+			continue
+		}
+
+		proc, err := s.tryStartSingleEncoder(ctx, spec, false)
 		if err == nil {
 			s.stateMu.Lock()
 			s.preferredEncoder = spec.Name
@@ -645,7 +715,7 @@ func prioritizeEncoderSpec(specs []encoderAttemptSpec, preferredName string) []e
 	return reordered
 }
 
-func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderAttemptSpec) (*encoderProc, error) {
+func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderAttemptSpec, enableAudio bool) (*encoderProc, error) {
 	scid, err := randomSCID31()
 	if err != nil {
 		return nil, err
@@ -691,12 +761,13 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	shellDone := make(chan struct{})
 
 	proc := &encoderProc{
-		ctx:       procCtx,
-		cancel:    procCancel,
-		desc:      spec.Name,
-		localPort: localPort,
-		shellDone: shellDone,
-		shellLog:  shellLog,
+		ctx:        procCtx,
+		cancel:     procCancel,
+		desc:       spec.Name,
+		localPort:  localPort,
+		metaSentCh: make(chan struct{}),
+		shellDone:  shellDone,
+		shellLog:   shellLog,
 	}
 
 	cleanupFailed := func() {
@@ -716,7 +787,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	hsTimer := time.AfterFunc(hsRem+50*time.Millisecond, procCancel)
 	defer hsTimer.Stop()
 
-	launchCmd := buildScrcpyLaunchCommand(remoteJarPath, scidHex, spec)
+	launchCmd := buildScrcpyLaunchCommand(remoteJarPath, scidHex, spec, enableAudio)
 	shellConn, err := s.adb.OpenShellStream(procCtx, s.serial, launchCmd)
 	if err != nil {
 		cleanupFailed()
@@ -745,8 +816,16 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		return d.DialContext(parentCtx, "tcp", targetAddr)
 	}
 
+	wrapPreAudioErr := func(baseErr error) error {
+		if enableAudio {
+			return &audioHandshakeError{err: baseErr}
+		}
+		return baseErr
+	}
+
 	// Step 1: Retry dialing videoConn until scrcpy-server writes the 0x00 dummy byte.
 	var videoConn net.Conn
+	var audioConn net.Conn
 	var controlConn net.Conn
 	for {
 		if err := parentCtx.Err(); err != nil {
@@ -761,7 +840,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		if !now.Before(hsDeadline) {
 			logTail := shellLog.String()
 			cleanupFailed()
-			return nil, fmt.Errorf("timed out waiting for video dummy byte (log: %s)", logTail)
+			return nil, wrapPreAudioErr(fmt.Errorf("timed out waiting for video dummy byte (log: %s)", logTail))
 		}
 
 		dialTimeout := 300 * time.Millisecond
@@ -773,7 +852,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 			if isChanClosed(shellDone) {
 				logTail := shellLog.String()
 				cleanupFailed()
-				return nil, fmt.Errorf("app_process exited before socket bind: %v (log: %s)", dialErr, logTail)
+				return nil, wrapPreAudioErr(fmt.Errorf("app_process exited before socket bind: %v (log: %s)", dialErr, logTail))
 			}
 			if err := sleepWithContext(parentCtx, s.dialRetryInterval); err != nil {
 				cleanupFailed()
@@ -795,7 +874,7 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 			if isChanClosed(shellDone) {
 				logTail := shellLog.String()
 				cleanupFailed()
-				return nil, fmt.Errorf("app_process exited during dummy read: %v (log: %s)", readErr, logTail)
+				return nil, wrapPreAudioErr(fmt.Errorf("app_process exited during dummy read: %v (log: %s)", readErr, logTail))
 			}
 			if err := sleepWithContext(parentCtx, s.dialRetryInterval); err != nil {
 				cleanupFailed()
@@ -806,12 +885,28 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		if dummy[0] != 0x00 {
 			_ = vc.Close()
 			cleanupFailed()
-			return nil, fmt.Errorf("unexpected video dummy byte 0x%02x", dummy[0])
+			return nil, wrapPreAudioErr(fmt.Errorf("unexpected video dummy byte 0x%02x", dummy[0]))
 		}
 
-		// Step 2 (CRITICAL): Immediately dial controlConn BEFORE reading 64-byte device meta!
-		// Scrcpy v2.7 DesktopConnection.open() blocks in localServerSocket.accept() for controlSocket
-		// right after sending the single dummy byte on videoSocket. There is NO dummy byte on controlConn.
+		// Step 2 (CRITICAL): Immediately dial audioConn (when enableAudio) and controlConn BEFORE reading 64-byte device meta!
+		// Scrcpy v2.7 DesktopConnection.open() blocks in localServerSocket.accept() for audioSocket (when audio=true)
+		// and then controlSocket right after sending the single dummy byte on videoSocket.
+		// Neither audioConn nor controlConn sends a dummy byte.
+		var ac net.Conn
+		if enableAudio {
+			audioDialTimeout := 300 * time.Millisecond
+			if rem := time.Until(hsDeadline); rem > audioDialTimeout {
+				audioDialTimeout = rem
+			}
+			var audioDialErr error
+			ac, audioDialErr = dialScrcpyStream(audioDialTimeout)
+			if audioDialErr != nil {
+				_ = vc.Close()
+				cleanupFailed()
+				return nil, &audioHandshakeError{err: fmt.Errorf("dial audio socket: %w", audioDialErr)}
+			}
+		}
+
 		ctrlDialTimeout := 300 * time.Millisecond
 		if rem := time.Until(hsDeadline); rem > ctrlDialTimeout {
 			ctrlDialTimeout = rem
@@ -819,24 +914,71 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 		cc, ctrlDialErr := dialScrcpyStream(ctrlDialTimeout)
 		if ctrlDialErr != nil {
 			_ = vc.Close()
+			if ac != nil {
+				_ = ac.Close()
+			}
 			cleanupFailed()
-			return nil, fmt.Errorf("dial control socket: %w", ctrlDialErr)
+			return nil, wrapPreAudioErr(fmt.Errorf("dial control socket: %w", ctrlDialErr))
 		}
 
 		videoConn = vc
+		audioConn = ac
 		controlConn = cc
 		break
 	}
 
 	if !hsTimer.Stop() {
 		_ = videoConn.Close()
+		if audioConn != nil {
+			_ = audioConn.Close()
+		}
 		_ = controlConn.Close()
 		cleanupFailed()
-		return nil, fmt.Errorf("timed out waiting for scrcpy dual-socket handshake (log: %s)", shellLog.String())
+		return nil, wrapPreAudioErr(fmt.Errorf("timed out waiting for scrcpy socket handshake (log: %s)", shellLog.String()))
 	}
 
 	proc.videoConn = videoConn
+	proc.audioConn = audioConn
 	proc.controlConn = controlConn
+
+	type audioHeaderResult struct {
+		codecID uint32
+		err     error
+	}
+	var audioHdrCh chan audioHeaderResult
+	if enableAudio && audioConn != nil {
+		audioHdrCh = make(chan audioHeaderResult, 1)
+		audioWait := max(200*time.Millisecond, s.firstFrameWait*3)
+		audioDeadline := time.Now().Add(audioWait)
+		if hsDeadline.Before(audioDeadline) {
+			audioDeadline = hsDeadline
+		}
+		go func(ac net.Conn, dl time.Time) {
+			_ = ac.SetReadDeadline(dl)
+			var hdr [4]byte
+			_, rErr := io.ReadFull(ac, hdr[:])
+			_ = ac.SetReadDeadline(time.Time{})
+			if rErr != nil {
+				audioHdrCh <- audioHeaderResult{err: rErr}
+				return
+			}
+			audioHdrCh <- audioHeaderResult{codecID: binary.BigEndian.Uint32(hdr[:])}
+		}(audioConn, audioDeadline)
+	}
+
+	wrapIfAudioUnconfirmed := func(vErr error) error {
+		if audioHdrCh == nil {
+			return vErr
+		}
+		select {
+		case aRes := <-audioHdrCh:
+			if aRes.err == nil && (aRes.codecID == scrcpyAudioCodecIDRAW || aRes.codecID == scrcpyAudioStreamDisabled || aRes.codecID == scrcpyAudioStreamError) {
+				return vErr
+			}
+		default:
+		}
+		return &audioHandshakeError{err: vErr}
+	}
 
 	// Step 3: Read 64-byte device name and 12-byte video codec meta on videoConn.
 	_ = videoConn.SetReadDeadline(hsDeadline)
@@ -844,16 +986,36 @@ func (s *Session) tryStartSingleEncoder(parentCtx context.Context, spec encoderA
 	if _, err := io.ReadFull(videoConn, devMeta[:]); err != nil {
 		logTail := shellLog.String()
 		cleanupFailed()
-		return nil, fmt.Errorf("read 64-byte device meta: %w (log: %s)", err, logTail)
+		return nil, wrapIfAudioUnconfirmed(fmt.Errorf("read 64-byte device meta: %w (log: %s)", err, logTail))
 	}
 
 	var codecMeta [12]byte
 	if _, err := io.ReadFull(videoConn, codecMeta[:]); err != nil {
 		logTail := shellLog.String()
 		cleanupFailed()
-		return nil, fmt.Errorf("read 12-byte codec meta: %w (log: %s)", err, logTail)
+		return nil, wrapIfAudioUnconfirmed(fmt.Errorf("read 12-byte codec meta: %w (log: %s)", err, logTail))
 	}
 	_ = videoConn.SetReadDeadline(time.Time{})
+
+	if audioHdrCh != nil {
+		aRes := <-audioHdrCh
+		if aRes.err != nil {
+			logTail := shellLog.String()
+			cleanupFailed()
+			return nil, &audioHandshakeError{
+				err: fmt.Errorf("read 4-byte audio codec meta: %w (log: %s)", aRes.err, logTail),
+			}
+		}
+		if aRes.codecID == scrcpyAudioCodecIDRAW {
+			proc.audioActive.Store(true)
+		} else {
+			// Device OS disabled or rejected internal audio capture (0x00000000 / 0x00000001):
+			// close audioConn cleanly and proceed with video + control with zero impact.
+			_ = audioConn.Close()
+			proc.audioConn = nil
+			proc.audioActive.Store(false)
+		}
+	}
 
 	codecID := binary.BigEndian.Uint32(codecMeta[0:4])
 	codedW := binary.BigEndian.Uint32(codecMeta[4:8])
@@ -948,6 +1110,10 @@ func (s *Session) launchProcLoops(proc *encoderProc) {
 	proc.wg.Add(2)
 	go s.videoReadLoop(proc)
 	go s.controlReadLoop(proc)
+	if proc.audioActive.Load() && proc.audioConn != nil {
+		proc.wg.Add(1)
+		go s.audioReadLoop(proc)
+	}
 }
 
 func (s *Session) startLegacyScreencapProc(parentCtx context.Context) (*encoderProc, error) {
@@ -1122,6 +1288,13 @@ func (s *Session) legacyScreencapLoop(proc *encoderProc) {
 
 func (s *Session) videoReadLoop(proc *encoderProc) {
 	defer proc.wg.Done()
+	var metaCloseOnce sync.Once
+	signalMetaSent := func() {
+		if proc.metaSentCh != nil {
+			metaCloseOnce.Do(func() { close(proc.metaSentCh) })
+		}
+	}
+	defer signalMetaSent()
 
 	curCodedW := proc.codedWidth
 	curCodedH := proc.codedHeight
@@ -1142,6 +1315,7 @@ func (s *Session) videoReadLoop(proc *encoderProc) {
 		}
 		return
 	}
+	signalMetaSent()
 
 	emitPacket := func(ptsAndFlags uint64, payload []byte) error {
 		if len(payload) == 0 {
@@ -1225,6 +1399,63 @@ func (s *Session) videoReadLoop(proc *encoderProc) {
 				return
 			}
 			go s.failUnexpected(fmt.Errorf("stream pipe send video frame failed: %w", err))
+			return
+		}
+	}
+}
+
+func (s *Session) audioReadLoop(proc *encoderProc) {
+	defer proc.wg.Done()
+	defer func() {
+		proc.audioActive.Store(false)
+		if proc.audioConn != nil {
+			_ = proc.audioConn.Close()
+		}
+	}()
+
+	// Wait for 0x04 SCREEN_META to be emitted first on StreamPipe so initial frame ordering stays deterministic.
+	if proc.metaSentCh != nil {
+		select {
+		case <-proc.metaSentCh:
+		case <-proc.ctx.Done():
+			return
+		}
+	}
+
+	audioCfg := protocol.EncodeAudioConfigFrame(nowMicros(), protocol.AudioConfig{
+		SampleRate: defaultAudioSampleRate,
+		Channels:   defaultAudioChannels,
+		Codec:      protocol.AudioCodecPCMS16LE,
+	})
+	if err := s.sendPipeFrame(proc.ctx, audioCfg); err != nil {
+		return
+	}
+
+	var hdr [12]byte
+	for {
+		if _, err := io.ReadFull(proc.audioConn, hdr[:]); err != nil {
+			// Audio EOF/error exits cleanly without tearing down the active video/control session.
+			return
+		}
+		ptsAndFlags := binary.BigEndian.Uint64(hdr[0:8])
+		packetSize := binary.BigEndian.Uint32(hdr[8:12])
+		if packetSize > maxScrcpyAudioPacketBytes {
+			return
+		}
+		if packetSize == 0 {
+			continue
+		}
+
+		payload := make([]byte, packetSize)
+		if _, err := io.ReadFull(proc.audioConn, payload); err != nil {
+			return
+		}
+		// Skip config packets if any; raw s16le PCM uses unflagged PTS frames.
+		if (ptsAndFlags & (uint64(1) << 63)) != 0 {
+			continue
+		}
+		ptsUs := ptsAndFlags & ((uint64(1) << 62) - 1)
+		if err := s.sendPipeFrame(proc.ctx, protocol.EncodeAudioPacketFrame(ptsUs, payload)); err != nil {
 			return
 		}
 	}
@@ -1744,14 +1975,18 @@ func inferRotation(codedW, codedH, physW, physH uint16) uint16 {
 	return 0
 }
 
-func buildScrcpyLaunchCommand(remoteJarPath, scidHex string, spec encoderAttemptSpec) string {
+func buildScrcpyLaunchCommand(remoteJarPath, scidHex string, spec encoderAttemptSpec, enableAudio bool) string {
 	if remoteJarPath == "" {
 		remoteJarPath = RemoteServerJarPath
 	}
+	audioOpt := "audio=false"
+	if enableAudio {
+		audioOpt = "audio=true audio_codec=raw"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b,
-		"CLASSPATH=%s app_process / com.genymobile.scrcpy.Server 2.7 scid=%s log_level=info tunnel_forward=true video=true audio=false control=true cleanup=true send_device_meta=true send_frame_meta=true send_dummy_byte=true send_codec_meta=true video_codec=h264 max_size=%d video_bit_rate=%d max_fps=%d",
-		remoteJarPath, scidHex, spec.MaxSize, spec.BitRate, spec.MaxFPS,
+		"CLASSPATH=%s app_process / com.genymobile.scrcpy.Server 2.7 scid=%s log_level=info tunnel_forward=true video=true %s control=true cleanup=true send_device_meta=true send_frame_meta=true send_dummy_byte=true send_codec_meta=true video_codec=h264 max_size=%d video_bit_rate=%d max_fps=%d",
+		remoteJarPath, scidHex, audioOpt, spec.MaxSize, spec.BitRate, spec.MaxFPS,
 	)
 	if spec.VideoEncoder != "" {
 		b.WriteString(" video_encoder=")
