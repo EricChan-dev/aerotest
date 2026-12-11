@@ -994,4 +994,111 @@ func TestRuntime_M2ControlsAndLiveStreams(t *testing.T) {
 	}
 }
 
+type thermalAndFlagSecureMockADB struct {
+	*fakeADB
+	mu         sync.Mutex
+	level      int
+	tempC      float64
+	flagSecure bool
+}
+
+func (m *thermalAndFlagSecureMockADB) ReadBatteryInfo(_ context.Context, _ string) (int, float64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.level, m.tempC, nil
+}
+
+func (m *thermalAndFlagSecureMockADB) DetectFlagSecure(_ context.Context, _ string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.flagSecure, nil
+}
+
+func TestRuntime_FlagSecureAndBatteryTempLiveUpserts(t *testing.T) {
+	bridge := newFakeBridge()
+	baseADB := newFakeADB()
+	baseADB.initial["R5CW999"] = "device"
+	baseADB.batteries["R5CW999"] = 95
+	baseADB.snapshots["R5CW999"] = protocol.DeviceSnapshot{
+		Serial:         "R5CW999",
+		Brand:          "samsung",
+		Model:          "SM-S9180",
+		AndroidVersion: "14",
+		SDKInt:         34,
+		ABI:            "arm64-v8a",
+		Width:          1080,
+		Height:         2340,
+		Battery:        95,
+		BatteryTempC:   35.0,
+	}
+	mockADB := &thermalAndFlagSecureMockADB{
+		fakeADB:    baseADB,
+		level:      95,
+		tempC:      35.0,
+		flagSecure: false,
+	}
+
+	rt, err := NewRuntime(Config{
+		AgentID:                "agent-flagsecure",
+		Bridge:                 bridge,
+		ADB:                    mockADB,
+		BatteryRefreshInterval: 40 * time.Millisecond,
+		FlagSecurePollInterval: 30 * time.Millisecond,
+		SessionStarter: func(_ context.Context, params SessionStartParams) (ActiveSession, error) {
+			return &fakeActiveSession{id: params.SessionID, serial: params.Serial}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRuntime: %v", err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	doneCh := make(chan error, 1)
+	go func() { doneCh <- rt.Run(runCtx) }()
+
+	_ = bridge.waitForControl(t, protocol.CtrlAgentRegister, time.Second)
+
+	// Start an active Android remote control session so 30ms active-session FlagSecure watch polls R5CW999
+	startEnv, _ := protocol.NewControlEnvelope(protocol.CtrlSessionStart, "req_fs_1", 1, protocol.SessionStartPayload{
+		SessionID: "ses_fs_1",
+		Serial:    "R5CW999",
+		MaxSize:   720,
+		BitRate:   3_000_000,
+		MaxFPS:    60,
+	})
+	if ack, sErr := rt.HandleControl(context.Background(), startEnv); sErr != nil || !ack.OK {
+		t.Fatalf("CtrlSessionStart failed: ack=%+v err=%v", ack, sErr)
+	}
+
+	// Simulate financial app entering FLAG_SECURE login screen & battery heating to 43.5°C
+	mockADB.mu.Lock()
+	mockADB.flagSecure = true
+	mockADB.level = 100
+	mockADB.tempC = 43.5
+	mockADB.mu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var sawFlagSecure, sawTemp bool
+	for time.Now().Before(deadline) && (!sawFlagSecure || !sawTemp) {
+		upEnv := bridge.waitForControl(t, protocol.CtrlDeviceUpsert, 500*time.Millisecond)
+		snap, dErr := protocol.DecodeControlPayload[protocol.DeviceSnapshot](upEnv)
+		if dErr != nil || snap.Serial != "R5CW999" {
+			continue
+		}
+		if snap.FlagSecure {
+			sawFlagSecure = true
+		}
+		if snap.BatteryTempC == 43.5 && snap.Battery == 100 {
+			sawTemp = true
+		}
+	}
+	if !sawFlagSecure || !sawTemp {
+		t.Fatalf("expected live upserts with FlagSecure=true (%v) and BatteryTempC=43.5 (%v)", sawFlagSecure, sawTemp)
+	}
+
+	cancel()
+	<-doneCh
+}
+
 

@@ -268,6 +268,24 @@ func (s *RelaySession) ViewerCount() int {
 	return len(s.viewers)
 }
 
+// LatestJPEGFrame returns a defensive copy of the latest raw JPEG image bytes cached on this RelaySession
+// (stripping the 12-byte 0x07 FrameVideoJPEG binary frame header if present), or nil when unavailable.
+func (s *RelaySession) LatestJPEGFrame() []byte {
+	s.mu.Lock()
+	raw := s.lastJPEGFrame
+	s.mu.Unlock()
+	if len(raw) == 0 {
+		return nil
+	}
+	if hdr, payload, err := protocol.DecodeFrame(raw); err == nil && hdr.Type == protocol.FrameVideoJPEG && len(payload) > 0 {
+		return bytes.Clone(payload)
+	}
+	if len(raw) >= 2 && raw[0] == 0xff && raw[1] == 0xd8 {
+		return bytes.Clone(raw)
+	}
+	return nil
+}
+
 // AttachAgentPipe binds an upstream Agent StreamPipe and starts pumping upstream binary frames asynchronously.
 func (s *RelaySession) AttachAgentPipe(pipe protocol.StreamPipe) {
 	if pipe == nil {

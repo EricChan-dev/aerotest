@@ -750,3 +750,133 @@ func TestWDASession_BrokenMJPEGHTTP500AndLegacySessionScreenshotFallback(t *test
 		t.Fatalf("expected valid JPEG frame from /session/{id}/screenshot fallback, got hdr=%+v err=%v", h2, err)
 	}
 }
+
+func TestWDASession_LowLatencyIdleZeroAndRetinaScalingPresets(t *testing.T) {
+	fullResPNG := makeSamplePNG(t, 1290, 2796)
+	fullResB64 := base64.StdEncoding.EncodeToString(fullResPNG)
+	jpegFrame := makeSampleJPEG(t, 645, 1398, color.RGBA{R: 30, G: 120, B: 220, A: 255})
+
+	mjpegSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=--BoundaryString")
+		w.WriteHeader(http.StatusOK)
+		fl, _ := w.(http.Flusher)
+		_, _ = fmt.Fprintf(w, "--BoundaryString\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(jpegFrame))
+		_, _ = w.Write(jpegFrame)
+		_, _ = w.Write([]byte("\r\n"))
+		if fl != nil {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer mjpegSrv.Close()
+
+	var (
+		mu              sync.Mutex
+		settingsHistory []map[string]any
+	)
+
+	wdaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_, _ = w.Write([]byte(`{"sessionId":"retina_sess","value":{"ready":true,"os":{"version":"17.4"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/session/retina_sess/window/size":
+			_, _ = w.Write([]byte(`{"value":{"width":430,"height":932}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/session/retina_sess/appium/settings":
+			var body struct {
+				Settings map[string]any `json:"settings"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			settingsHistory = append(settingsHistory, body.Settings)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"value":{}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/screenshot":
+			_, _ = fmt.Fprintf(w, `{"value":%q}`, fullResB64)
+		default:
+			_, _ = w.Write([]byte(`{"value":null}`))
+		}
+	}))
+	defer wdaSrv.Close()
+
+	client := NewWDAClient("00008130-0011223344556677", nil, WDAEndpoint{
+		WDAURL:   wdaSrv.URL,
+		MJPEGURL: mjpegSrv.URL,
+	})
+	agentPipe, _ := newTestPipePair()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. StartSession with default QualityHD -> waitForIdleTimeout=0, animationCoolOffTimeout=0, scale=50, jpegQual=68
+	sess, err := StartSession(ctx, SessionConfig{
+		SessionID:      "ses_retina_hd",
+		Serial:         "00008130-0011223344556677",
+		PhysicalWidth:  1290,
+		PhysicalHeight: 2796,
+		Quality:        protocol.ResolveQualityPreset(protocol.QualityHD),
+		Client:         client,
+		Pipe:           agentPipe,
+	})
+	if err != nil {
+		t.Fatalf("StartSession(HD): %v", err)
+	}
+	defer sess.Stop()
+
+	// 2. Switch to QualityFluent -> scale=35, jpegQual=55
+	if err := sess.UpdateQuality(ctx, protocol.ResolveQualityPreset(protocol.QualityFluent)); err != nil {
+		t.Fatalf("UpdateQuality(Fluent): %v", err)
+	}
+
+	// 3. Switch to QualityOriginal -> scale=75, jpegQual=80
+	if err := sess.UpdateQuality(ctx, protocol.ResolveQualityPreset(protocol.QualityOriginal)); err != nil {
+		t.Fatalf("UpdateQuality(Original): %v", err)
+	}
+
+	mu.Lock()
+	got := append([]map[string]any(nil), settingsHistory...)
+	mu.Unlock()
+
+	if len(got) != 3 {
+		t.Fatalf("expected 3 appium/settings updates (HD, Fluent, Original), got %d: %+v", len(got), got)
+	}
+
+	wantPresets := []struct {
+		name  string
+		scale float64
+		qual  float64
+	}{
+		{name: "HD", scale: 50, qual: 68},
+		{name: "Fluent", scale: 35, qual: 55},
+		{name: "Original", scale: 75, qual: 80},
+	}
+
+	for i, wp := range wantPresets {
+		s := got[i]
+		if s["waitForIdleTimeout"] != float64(0) {
+			t.Fatalf("%s settings waitForIdleTimeout = %v, want 0", wp.name, s["waitForIdleTimeout"])
+		}
+		if s["animationCoolOffTimeout"] != float64(0) {
+			t.Fatalf("%s settings animationCoolOffTimeout = %v, want 0", wp.name, s["animationCoolOffTimeout"])
+		}
+		if s["mjpegScalingFactor"] != wp.scale {
+			t.Fatalf("%s settings mjpegScalingFactor = %v, want %v", wp.name, s["mjpegScalingFactor"], wp.scale)
+		}
+		if s["mjpegServerScreenshotQuality"] != wp.qual {
+			t.Fatalf("%s settings mjpegServerScreenshotQuality = %v, want %v", wp.name, s["mjpegServerScreenshotQuality"], wp.qual)
+		}
+	}
+
+	// 4. Verify one-shot CaptureScreenshotJPEG still captures 100% full 1290x2796 native resolution!
+	shotBytes, err := client.CaptureScreenshotJPEG(ctx)
+	if err != nil {
+		t.Fatalf("CaptureScreenshotJPEG: %v", err)
+	}
+	imgCfg, err := jpeg.DecodeConfig(bytes.NewReader(shotBytes))
+	if err != nil {
+		t.Fatalf("jpeg.DecodeConfig(one-shot): %v", err)
+	}
+	if imgCfg.Width != 1290 || imgCfg.Height != 2796 {
+		t.Fatalf("expected one-shot screenshot to keep full 1290x2796 resolution, got %dx%d", imgCfg.Width, imgCfg.Height)
+	}
+}

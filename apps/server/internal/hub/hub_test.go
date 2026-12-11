@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -588,5 +590,178 @@ func TestHub_ConcurrentClearAliasAndBatteryUpsertNeverResurrectsClearedAlias(t *
 		if err != nil || len(persisted) != 1 || persisted[0].Alias != "" {
 			t.Fatalf("round %d: cleared alias resurrected in SQLite: %+v err=%v", round, persisted, err)
 		}
+	}
+}
+
+func TestHub_BatteryThermalWatchdog72hFullChargeWebhookAndHumanTakeover(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+
+	var (
+		whMu     sync.Mutex
+		whEvents []map[string]any
+		whCh     = make(chan map[string]any, 8)
+	)
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		whMu.Lock()
+		whEvents = append(whEvents, body)
+		whMu.Unlock()
+		select {
+		case whCh <- body:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	if err := st.SetSetting(ctx, "thermal_webhook_url", whSrv.URL); err != nil {
+		t.Fatalf("SetSetting(thermal_webhook_url): %v", err)
+	}
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		curTime = curTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	h, err := NewHub(ctx, Config{
+		Store:                  st,
+		Now:                    nowFn,
+		ThermalWebhookCooldown: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer h.Close()
+
+	evCh, unsub := h.SubscribeEvents()
+	defer unsub()
+
+	// 1. Register device at 100% battery, 36.5°C -> FullChargeSince initialized, HealthAlert == ""
+	t0Ms := nowFn().UnixMilli()
+	dev := sampleDevice("BANK-DEV-01")
+	dev.Battery = 100
+	dev.BatteryTempC = 36.5
+	if _, err := h.RegisterAgent(ctx, sampleAgent("agent-1"), []protocol.DeviceSnapshot{dev}, noopCtrlSender); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	snap, ok := h.GetDevice(protocol.DefaultWorkspaceID, "BANK-DEV-01")
+	if !ok || snap.FullChargeSince != t0Ms || snap.HealthAlert != "" {
+		t.Fatalf("expected initial 100%% FullChargeSince=%d HealthAlert='', got %+v", t0Ms, snap)
+	}
+
+	// 2. Advance 72h + 1m at continuous 100% battery -> HealthAlert == "prolonged_full_charge" + webhook fires once!
+	advance(72*time.Hour + time.Minute)
+	up1 := dev
+	up1.Battery = 100
+	up1.BatteryTempC = 37.0
+	snap, err = h.UpsertDevice(ctx, "agent-1", up1)
+	if err != nil {
+		t.Fatalf("UpsertDevice(72h): %v", err)
+	}
+	if snap.FullChargeSince != t0Ms || snap.HealthAlert != protocol.HealthAlertProlongedFullCharge {
+		t.Fatalf("expected HealthAlert=%q preserving FullChargeSince=%d, got %+v", protocol.HealthAlertProlongedFullCharge, t0Ms, snap)
+	}
+
+	select {
+	case ev := <-whCh:
+		if ev["alert"] != protocol.HealthAlertProlongedFullCharge || ev["serial"] != "BANK-DEV-01" {
+			t.Fatalf("unexpected prolonged_full_charge webhook payload: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for prolonged_full_charge thermal webhook")
+	}
+
+	// 3. Temperature spikes to 43.2°C (>= 42.0°C) -> escalates to "high_temp" + fires high_temp webhook!
+	advance(2 * time.Minute)
+	upHot := dev
+	upHot.Battery = 100
+	upHot.BatteryTempC = 43.2
+	snap, err = h.UpsertDevice(ctx, "agent-1", upHot)
+	if err != nil {
+		t.Fatalf("UpsertDevice(high_temp): %v", err)
+	}
+	if snap.HealthAlert != protocol.HealthAlertHighTemp {
+		t.Fatalf("expected HealthAlert=%q at 43.2°C, got %+v", protocol.HealthAlertHighTemp, snap)
+	}
+
+	select {
+	case ev := <-whCh:
+		if ev["alert"] != protocol.HealthAlertHighTemp || ev["batteryTempC"] != 43.2 {
+			t.Fatalf("unexpected high_temp webhook payload: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for high_temp thermal webhook")
+	}
+
+	// 4. Battery discharges to 85% and cools to 36.0°C -> FullChargeSince resets to 0 & HealthAlert clears to ""
+	advance(5 * time.Minute)
+	upCool := dev
+	upCool.Battery = 85
+	upCool.BatteryTempC = 36.0
+	snap, err = h.UpsertDevice(ctx, "agent-1", upCool)
+	if err != nil {
+		t.Fatalf("UpsertDevice(cooled/discharged): %v", err)
+	}
+	if snap.FullChargeSince != 0 || snap.HealthAlert != "" {
+		t.Fatalf("expected FullChargeSince=0 and HealthAlert='', got %+v", snap)
+	}
+
+	// 5. Verify SetHumanTakeover broadcasts device.updated, survives routine Agent battery upserts,
+	//    and clears automatically when a human viewer attaches!
+	sess, _, err := h.AcquireLease(ctx, AcquireLeaseReq{
+		WorkspaceID: protocol.DefaultWorkspaceID,
+		Serial:      "BANK-DEV-01",
+		OwnerUserID: "ai_agent",
+		OwnerName:   "Claude MCP",
+	})
+	if err != nil {
+		t.Fatalf("AcquireLease: %v", err)
+	}
+	// Drain queued events before SetHumanTakeover
+	for len(evCh) > 0 {
+		<-evCh
+	}
+
+	tkSnap, err := h.SetHumanTakeover(protocol.DefaultWorkspaceID, "BANK-DEV-01", "请协助完成短信验证码与人脸识别")
+	if err != nil {
+		t.Fatalf("SetHumanTakeover: %v", err)
+	}
+	if tkSnap.HumanTakeoverReason != "请协助完成短信验证码与人脸识别" || tkSnap.HumanTakeoverAt == 0 {
+		t.Fatalf("unexpected SetHumanTakeover snapshot: %+v", tkSnap)
+	}
+	select {
+	case wsEv := <-evCh:
+		if wsEv.Type != EventDeviceUpdated || wsEv.Device == nil || wsEv.Device.HumanTakeoverReason != "请协助完成短信验证码与人脸识别" {
+			t.Fatalf("expected device.updated event with HumanTakeoverReason, got %+v", wsEv)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected WS broadcast on SetHumanTakeover")
+	}
+
+	// Routine Agent battery upsert must NOT wipe out active HumanTakeoverReason
+	upCool.Battery = 84
+	afterUpsert, err := h.UpsertDevice(ctx, "agent-1", upCool)
+	if err != nil {
+		t.Fatalf("UpsertDevice during takeover request: %v", err)
+	}
+	if afterUpsert.HumanTakeoverReason != "请协助完成短信验证码与人脸识别" {
+		t.Fatalf("expected HumanTakeoverReason preserved across Agent upsert, got %+v", afterUpsert)
+	}
+
+	// Human viewer attaches in browser -> HumanTakeoverReason clears automatically!
+	h.SetViewerAttached(sess.SessionID, true)
+	afterViewer, ok := h.GetDevice(protocol.DefaultWorkspaceID, "BANK-DEV-01")
+	if !ok || afterViewer.HumanTakeoverReason != "" || afterViewer.HumanTakeoverAt != 0 {
+		t.Fatalf("expected HumanTakeoverReason cleared automatically on viewer attach, got %+v", afterViewer)
 	}
 }

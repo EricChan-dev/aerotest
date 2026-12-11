@@ -25,6 +25,7 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/mcp"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/updater"
@@ -83,6 +84,8 @@ type Server struct {
 	ee              *ee.Manager
 	webrtc          *webrtcbridge.WebRTCBridge
 	ownsWebRTC      bool
+	mcp             *mcp.Server
+	previews        *devicePreviewCache
 	logProvider     func() string
 	wsPingInterval  time.Duration
 	agentAckTimeout time.Duration
@@ -176,8 +179,9 @@ func NewServer(cfg Config) (*Server, error) {
 		agentAckTimeout: ackTimeout,
 		logger:          logger,
 		apiMux:          http.NewServeMux(),
-		webFS:           cfg.WebFS,
-		transfers:       make(map[string]apkTransferEntry),
+		webFS:             cfg.WebFS,
+		previews:          newDevicePreviewCache(),
+		transfers:         make(map[string]apkTransferEntry),
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
 	}
@@ -225,6 +229,27 @@ func NewServer(cfg Config) (*Server, error) {
 		s.runner.SetEnforceWorkspaceQuota(true)
 	}
 
+	s.mcp = mcp.NewServer(mcp.Config{
+		Version:          ver,
+		Hub:              s.hub,
+		Relay:            s.relay,
+		Store:            st,
+		EE:               s.ee,
+		RegisterTransfer: s.registerTransfer,
+		DeleteTransfer:   s.deleteTransfer,
+		OnSessionRelease: func(sess hub.SessionRecord, ctrlSender hub.ControlSender, reason string) {
+			if s.webrtc != nil {
+				s.webrtc.CloseSession(sess.SessionID)
+			}
+			s.settleSessionDeviceUsage(sess.WorkspaceID, sess.SessionID, sess.AcquiredAt)
+			s.stopAgentSession(ctrlSender, sess.SessionID, reason)
+		},
+		OnPreviewCapture: func(workspaceID, serial string, rawImageBytes []byte) {
+			_, _ = s.StoreDevicePreview(workspaceID, serial, rawImageBytes)
+		},
+		RecordAudit: s.recordAudit,
+	})
+
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()
 	return s, nil
@@ -248,6 +273,11 @@ func (s *Server) EE() *ee.Manager {
 // WebRTC returns the active pure-Go pion/webrtc/v4 H.264 & DataChannel media engine.
 func (s *Server) WebRTC() *webrtcbridge.WebRTCBridge {
 	return s.webrtc
+}
+
+// MCP returns the active native AeroTest Model Context Protocol (MCP) JSON-RPC 2.0 server.
+func (s *Server) MCP() *mcp.Server {
+	return s.mcp
 }
 
 // Close cancels all active hijacked WebSocket handlers and background control goroutines,
@@ -320,10 +350,15 @@ func (s *Server) registerRoutes() {
 	s.apiMux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.apiMux.HandleFunc("POST /api/v1/auth/ws-ticket", s.handleAuthWSTicket)
 
-	// Device inventory, alias management & direct streaming file push
+	// Device inventory, alias management, screen preview cache & direct streaming file push
 	s.apiMux.HandleFunc("GET /api/v1/devices", s.handleListDevices)
 	s.apiMux.HandleFunc("PATCH /api/v1/devices/{serial}", s.handleUpdateDeviceAlias)
+	s.apiMux.HandleFunc("GET /api/v1/devices/{serial}/preview", s.handleGetDevicePreview)
+	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/preview", s.handlePostDevicePreview)
 	s.apiMux.HandleFunc("POST /api/v1/devices/{serial}/files", s.handlePushDeviceFile)
+
+	// Native Model Context Protocol (MCP) Streamable HTTP JSON-RPC 2.0 endpoint
+	s.apiMux.HandleFunc("POST /api/v1/mcp", s.handleMCPHTTP)
 
 	// Exclusive session lease lifecycle
 	s.apiMux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
@@ -416,6 +451,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"storageDriver":     s.storageDriver,
 		"coordinatorDriver": s.coordinatorDriver,
 	})
+}
+
+func (s *Server) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	s.mcp.ServeHTTPWithPrincipal(w, r, principal)
 }
 
 func (s *Server) handleAuthMode(w http.ResponseWriter, r *http.Request) {

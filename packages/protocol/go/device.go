@@ -22,6 +22,12 @@ const (
 	DeviceStateBusy    DeviceState = "BUSY"
 )
 
+const (
+	HealthAlertNone                = ""
+	HealthAlertHighTemp            = "high_temp"
+	HealthAlertProlongedFullCharge = "prolonged_full_charge"
+)
+
 type LeaseInfo struct {
 	SessionID    string `json:"sessionId"`
 	LeaseID      string `json:"leaseId"`
@@ -32,26 +38,32 @@ type LeaseInfo struct {
 }
 
 type DeviceSnapshot struct {
-	Serial         string      `json:"serial"`
-	WorkspaceID    string      `json:"workspaceId"`
-	AgentID        string      `json:"agentId"`
-	Alias          string      `json:"alias"`
-	Platform       string      `json:"platform"`
-	ConnectionType string      `json:"connectionType,omitempty"`
-	WDAURL         string      `json:"wdaUrl,omitempty"`
-	Brand          string      `json:"brand"`
-	Model          string      `json:"model"`
-	AndroidVersion string      `json:"androidVersion"`
-	OSVersion      string      `json:"osVersion,omitempty"`
-	SDKInt         int         `json:"sdkInt"`
-	ABI            string      `json:"abi"`
-	Width          int         `json:"width"`
-	Height         int         `json:"height"`
-	Battery        int         `json:"battery"`
-	TouchFallback  bool        `json:"touchFallback,omitempty"`
-	State          DeviceState `json:"state"`
-	Lease          *LeaseInfo  `json:"lease,omitempty"`
-	LastOnlineAt   int64       `json:"lastOnlineAt"`
+	Serial              string      `json:"serial"`
+	WorkspaceID         string      `json:"workspaceId"`
+	AgentID             string      `json:"agentId"`
+	Alias               string      `json:"alias"`
+	Platform            string      `json:"platform"`
+	ConnectionType      string      `json:"connectionType,omitempty"`
+	WDAURL              string      `json:"wdaUrl,omitempty"`
+	Brand               string      `json:"brand"`
+	Model               string      `json:"model"`
+	AndroidVersion      string      `json:"androidVersion"`
+	OSVersion           string      `json:"osVersion,omitempty"`
+	SDKInt              int         `json:"sdkInt"`
+	ABI                 string      `json:"abi"`
+	Width               int         `json:"width"`
+	Height              int         `json:"height"`
+	Battery             int         `json:"battery"`
+	BatteryTempC        float64     `json:"batteryTempC,omitempty"`
+	FullChargeSince     int64       `json:"fullChargeSince,omitempty"`
+	HealthAlert         string      `json:"healthAlert,omitempty"`
+	FlagSecure          bool        `json:"flagSecure,omitempty"`
+	HumanTakeoverReason string      `json:"humanTakeoverReason,omitempty"`
+	HumanTakeoverAt     int64       `json:"humanTakeoverAt,omitempty"`
+	TouchFallback       bool        `json:"touchFallback,omitempty"`
+	State               DeviceState `json:"state"`
+	Lease               *LeaseInfo  `json:"lease,omitempty"`
+	LastOnlineAt        int64       `json:"lastOnlineAt"`
 }
 
 // EffectivePlatform returns "harmonyos", "ios", or "android" (defaulting backward-compatibly to "android", or "ios" when Brand is Apple).

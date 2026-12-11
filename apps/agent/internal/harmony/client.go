@@ -492,6 +492,32 @@ func (c *Client) ClearHilog(ctx context.Context, udid string) error {
 	return nil
 }
 
+// DumpHilog reads a bounded non-blocking snapshot of recent HarmonyOS device logs via `hdc -t <udid> shell hilog -x`.
+func (c *Client) DumpHilog(ctx context.Context, udid string, maxLines int) ([]string, error) {
+	if err := ValidateUDID(udid); err != nil {
+		return nil, err
+	}
+	if maxLines <= 0 {
+		maxLines = 200
+	}
+	out, err := c.runTimeout(ctx, 6*time.Second, "-t", udid, "shell", "hilog -x")
+	if err != nil && len(out) == 0 {
+		return nil, fmt.Errorf("harmony hilog -x on %s: %w", udid, err)
+	}
+	var lines []string
+	for _, rawLine := range strings.Split(string(out), "\n") {
+		trimmed := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(trimmed) == "" {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return lines, nil
+}
+
 // OpenHilogStream opens a live `hdc -t <udid> shell hilog` stream, translating validated `<tag>:<priority>` filter tokens safely.
 func (c *Client) OpenHilogStream(ctx context.Context, udid string, filterSpec string) (io.ReadWriteCloser, error) {
 	if err := ValidateUDID(udid); err != nil {

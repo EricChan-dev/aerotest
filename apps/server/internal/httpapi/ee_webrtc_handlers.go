@@ -57,8 +57,8 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 	method := strings.ToUpper(strings.TrimSpace(r.Method))
 	cleanPath := path.Clean("/" + r.URL.Path)
 
-	// Session lifecycle endpoints usable by every authenticated user (including read-only viewers).
-	if method == http.MethodPost && (cleanPath == "/api/v1/auth/logout" || cleanPath == "/api/v1/auth/ws-ticket") {
+	// Session lifecycle & MCP Streamable HTTP entry endpoints usable by every authenticated user (MCP tools/call enforces per-tool RBAC).
+	if method == http.MethodPost && (cleanPath == "/api/v1/auth/logout" || cleanPath == "/api/v1/auth/ws-ticket" || cleanPath == "/api/v1/mcp") {
 		return ee.PermRead
 	}
 
@@ -118,7 +118,7 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 		}
 		return ee.PermDeviceControl
 
-	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/files"):
+	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && (strings.HasSuffix(cleanPath, "/files") || strings.HasSuffix(cleanPath, "/preview")):
 		return ee.PermDeviceControl
 
 	case strings.HasPrefix(cleanPath, "/api/v1/devices/") && strings.HasSuffix(cleanPath, "/webviews/eval"):

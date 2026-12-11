@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -297,7 +298,7 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 	if err != nil {
 		return protocol.DeviceSnapshot{}, fmt.Errorf("adb inspect %s: %w", serial, err)
 	}
-	battery, err := c.ReadBattery(ctx, serial)
+	battery, batteryTempC, err := c.ReadBatteryInfo(ctx, serial)
 	if err != nil {
 		return protocol.DeviceSnapshot{}, err
 	}
@@ -308,6 +309,9 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		harmonyVer, _ = queryProp("getprop ro.build.version.harmony")
 	}
 	osVersion := formatADBOSVersion(release, harmonyVer)
+
+	// Best-effort initial FLAG_SECURE detection for financial/high-security foreground windows.
+	flagSecure, _ := c.DetectFlagSecure(ctx, serial)
 
 	connType := protocol.ConnectionUSB
 	if strings.Contains(serial, ":") {
@@ -328,6 +332,8 @@ func (c *Client) InspectDevice(ctx context.Context, serial string) (protocol.Dev
 		Width:          width,
 		Height:         height,
 		Battery:        battery,
+		BatteryTempC:   batteryTempC,
+		FlagSecure:     flagSecure,
 		State:          protocol.DeviceStateIdle,
 		LastOnlineAt:   time.Now().UnixMilli(),
 	}, nil
@@ -351,17 +357,299 @@ func formatADBOSVersion(androidRelease, harmonyVer string) string {
 	return ""
 }
 
+const (
+	flagSecureProbeTimeout  = 2 * time.Second
+	maxWindowDumpReadBytes  = 256 * 1024 // 256 KiB cap for dumpsys window output
+	androidWindowFlagSecure = 0x2000     // WindowManager.LayoutParams.FLAG_SECURE
+)
+
+var windowBlockHeaderPattern = regexp.MustCompile(`^\s*Window\s+#\d+\s+(Window\{[^}]+\})`)
+
 // ReadBattery queries `dumpsys battery` on `serial` (bounded by 3s post-dial timeout) and parses `level: N`.
 func (c *Client) ReadBattery(ctx context.Context, serial string) (int, error) {
+	level, _, err := c.ReadBatteryInfo(ctx, serial)
+	return level, err
+}
+
+// ReadBatteryInfo queries `dumpsys battery` on `serial` and parses both battery percentage (`level: N`)
+// and battery temperature in Celsius (`temperature: 385` -> `38.5` °C).
+func (c *Client) ReadBatteryInfo(ctx context.Context, serial string) (int, float64, error) {
 	out, err := c.ShellCommand(ctx, serial, "dumpsys battery")
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	level, err := parseBatteryLevel(out)
+	level, tempC, err := parseBatteryInfo(out)
 	if err != nil {
-		return 0, fmt.Errorf("adb inspect %s: %w", serial, err)
+		return 0, 0, fmt.Errorf("adb inspect %s: %w", serial, err)
 	}
-	return level, nil
+	return level, tempC, nil
+}
+
+// DetectFlagSecure inspects `dumpsys window windows` (falling back to `dumpsys window displays` if empty),
+// bounded to 2s and 256 KiB, and reports whether the currently focused/visible top window has FLAG_SECURE enabled.
+func (c *Client) DetectFlagSecure(ctx context.Context, serial string) (bool, error) {
+	out, err := c.readBoundedShell(ctx, serial, "dumpsys window windows", flagSecureProbeTimeout, maxWindowDumpReadBytes)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(out) == "" {
+		out, err = c.readBoundedShell(ctx, serial, "dumpsys window displays", flagSecureProbeTimeout, maxWindowDumpReadBytes)
+		if err != nil {
+			return false, err
+		}
+	}
+	return ParseWindowDumpFlagSecure(out), nil
+}
+
+func (c *Client) readBoundedShell(ctx context.Context, serial, cmd string, timeout time.Duration, maxBytes int64) (string, error) {
+	if timeout <= 0 {
+		timeout = flagSecureProbeTimeout
+	}
+	ioCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	conn, err := c.OpenShellStream(ioCtx, serial, cmd)
+	if err != nil {
+		return "", wrapCtxErr(ioCtx, err)
+	}
+	defer conn.Close()
+
+	stopWatch := context.AfterFunc(ioCtx, func() {
+		_ = conn.Close()
+	})
+	defer stopWatch()
+	if dl, ok := ioCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+
+	out, err := io.ReadAll(io.LimitReader(conn, maxBytes))
+	if err != nil {
+		return "", wrapCtxErr(ioCtx, fmt.Errorf("adb shell %q on %s: %w", cmd, serial, err))
+	}
+	return string(out), nil
+}
+
+type parsedWindowBlock struct {
+	windowToken string
+	headerLine  string
+	body        string
+}
+
+// ParseWindowDumpFlagSecure parses `dumpsys window windows` / `dumpsys window displays` output
+// and returns true when the currently focused foreground window (or a currently visible InputMethod / secure keyboard overlay)
+// carries WindowManager.LayoutParams.FLAG_SECURE.
+func ParseWindowDumpFlagSecure(output string) bool {
+	if strings.TrimSpace(output) == "" {
+		return false
+	}
+
+	var (
+		currentFocus    string
+		focusedWindow   string
+		sawNullFocus    bool
+		blocks          []parsedWindowBlock
+		activeBlockIdx  = -1
+		activeBodyLines []string
+	)
+
+	flushBlock := func() {
+		if activeBlockIdx >= 0 && activeBlockIdx < len(blocks) {
+			blocks[activeBlockIdx].body = strings.Join(activeBodyLines, "\n")
+			activeBodyLines = nil
+			activeBlockIdx = -1
+		}
+	}
+
+	for _, rawLine := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" {
+			continue
+		}
+
+		if tok, isNull, matched := extractFocusWindowToken(trimmed, "mCurrentFocus="); matched {
+			if isNull {
+				sawNullFocus = true
+			} else if tok != "" {
+				currentFocus = tok
+			}
+		} else if tok, isNull, matched := extractFocusWindowToken(trimmed, "mFocusedWindow="); matched {
+			if isNull {
+				sawNullFocus = true
+			} else if tok != "" && focusedWindow == "" {
+				focusedWindow = tok
+			}
+		}
+
+		if m := windowBlockHeaderPattern.FindStringSubmatch(rawLine); len(m) == 2 {
+			flushBlock()
+			blocks = append(blocks, parsedWindowBlock{
+				windowToken: m[1],
+				headerLine:  trimmed,
+			})
+			activeBlockIdx = len(blocks) - 1
+			continue
+		}
+
+		if activeBlockIdx >= 0 {
+			// Stop accumulating into the last Window # block once global footer sections begin.
+			if strings.HasPrefix(trimmed, "mGlobalConfiguration=") ||
+				strings.HasPrefix(trimmed, "mCurrentFocus=") ||
+				strings.HasPrefix(trimmed, "mFocusedWindow=") ||
+				strings.HasPrefix(trimmed, "mFocusedApp=") {
+				flushBlock()
+				continue
+			}
+			activeBodyLines = append(activeBodyLines, rawLine)
+		}
+	}
+	flushBlock()
+
+	focusTarget := currentFocus
+	if focusTarget == "" {
+		focusTarget = focusedWindow
+	}
+
+	if len(blocks) == 0 {
+		if sawNullFocus && focusTarget == "" {
+			return false
+		}
+		return windowBlockHasFlagSecure(output)
+	}
+
+	// Check visible secure InputMethod (custom financial password keyboard overlay) first,
+	// as well as the block matching mCurrentFocus / mFocusedWindow.
+	for _, blk := range blocks {
+		if isVisibleInputMethodWindow(blk.body) && windowBlockHasFlagSecure(blk.body) {
+			return true
+		}
+		if focusTarget != "" && windowTokensMatch(blk.windowToken, focusTarget) {
+			if windowBlockHasFlagSecure(blk.body) {
+				return true
+			}
+		}
+	}
+
+	if focusTarget != "" {
+		return false
+	}
+	if sawNullFocus {
+		return false
+	}
+
+	// Fallback when dump lists Window # blocks without an mCurrentFocus summary line:
+	// check only topmost explicitly visible on-screen application windows.
+	for _, blk := range blocks {
+		if isWindowBlockExplicitlyVisible(blk.body) {
+			return windowBlockHasFlagSecure(blk.body)
+		}
+	}
+	return false
+}
+
+func extractFocusWindowToken(line, key string) (token string, isNull bool, matched bool) {
+	idx := strings.Index(line, key)
+	if idx < 0 {
+		return "", false, false
+	}
+	rest := strings.TrimSpace(line[idx+len(key):])
+	if strings.HasPrefix(rest, "null") {
+		return "", true, true
+	}
+	wStart := strings.Index(rest, "Window{")
+	if wStart < 0 {
+		return "", false, true
+	}
+	sub := rest[wStart:]
+	wEnd := strings.IndexByte(sub, '}')
+	if wEnd < 0 {
+		return "", false, true
+	}
+	return sub[:wEnd+1], false, true
+}
+
+func windowTokensMatch(blockToken, focusToken string) bool {
+	if blockToken == "" || focusToken == "" {
+		return false
+	}
+	if blockToken == focusToken {
+		return true
+	}
+	bInner := strings.TrimSuffix(strings.TrimPrefix(blockToken, "Window{"), "}")
+	fInner := strings.TrimSuffix(strings.TrimPrefix(focusToken, "Window{"), "}")
+	bFields := strings.Fields(bInner)
+	fFields := strings.Fields(fInner)
+	if len(bFields) > 0 && len(fFields) > 0 && bFields[0] == fFields[0] {
+		return true
+	}
+	if len(bFields) >= 3 && len(fFields) >= 3 && bFields[2] == fFields[2] {
+		return true
+	}
+	return false
+}
+
+func isWindowBlockExplicitlyVisible(body string) bool {
+	if strings.Contains(body, "isVisible=false") ||
+		strings.Contains(body, "isOnScreen=false") ||
+		strings.Contains(body, "mHasSurface=false") ||
+		strings.Contains(body, "mViewVisibility=0x8") ||
+		strings.Contains(body, "mViewVisibility=0x4") {
+		return false
+	}
+	return strings.Contains(body, "isVisible=true") ||
+		strings.Contains(body, "isOnScreen=true") ||
+		(strings.Contains(body, "mHasSurface=true") && strings.Contains(body, "mViewVisibility=0x0"))
+}
+
+func isVisibleInputMethodWindow(body string) bool {
+	if !isWindowBlockExplicitlyVisible(body) {
+		return false
+	}
+	return strings.Contains(body, "ty=INPUT_METHOD")
+}
+
+func windowBlockHasFlagSecure(body string) bool {
+	upper := strings.ToUpper(body)
+	if strings.Contains(upper, "FLAG_SECURE") {
+		return true
+	}
+	for _, rawLine := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		for _, prefix := range []string{"fl=", "flags="} {
+			idx := strings.Index(line, prefix)
+			if idx < 0 {
+				continue
+			}
+			// Ensure we matched standalone `fl=` / `flags=` and not `pfl=` / `vsysui=`.
+			if idx > 0 {
+				prev := line[idx-1]
+				if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || prev == '_' {
+					continue
+				}
+			}
+			seg := line[idx+len(prefix):]
+			for _, tok := range strings.FieldsFunc(seg, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == '|' || r == ',' || r == '}' || r == ')'
+			}) {
+				if strings.Contains(tok, "=") {
+					break
+				}
+				if tok == "SECURE" || tok == "FLAG_SECURE" {
+					return true
+				}
+				if strings.HasPrefix(tok, "0x") || strings.HasPrefix(tok, "0X") {
+					if val, err := strconv.ParseUint(tok[2:], 16, 64); err == nil {
+						if (val & androidWindowFlagSecure) != 0 {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ForwardLocalAbstract establishes `host-serial:<serial>:forward:tcp:<localPort>;localabstract:<abstractName>`.
@@ -784,6 +1072,16 @@ func matchDimensions(s string) (int, int, bool) {
 }
 
 func parseBatteryLevel(out string) (int, error) {
+	level, _, err := parseBatteryInfo(out)
+	return level, err
+}
+
+func parseBatteryInfo(out string) (int, float64, error) {
+	var (
+		hasLevel bool
+		level    int
+		tempC    float64
+	)
 	for _, rawLine := range strings.Split(out, "\n") {
 		line := strings.TrimSpace(rawLine)
 		idx := strings.IndexByte(line, ':')
@@ -791,22 +1089,34 @@ func parseBatteryLevel(out string) (int, error) {
 			continue
 		}
 		key := strings.TrimSpace(line[:idx])
-		if !strings.EqualFold(key, "level") {
-			continue
-		}
 		valStr := strings.TrimSpace(line[idx+1:])
-		level, err := strconv.Atoi(valStr)
-		if err != nil {
-			continue
+		switch {
+		case strings.EqualFold(key, "level") && !hasLevel:
+			v, err := strconv.Atoi(valStr)
+			if err != nil {
+				continue
+			}
+			if v < 0 {
+				v = 0
+			} else if v > 100 {
+				v = 100
+			}
+			level = v
+			hasLevel = true
+
+		case strings.EqualFold(key, "temperature"):
+			rawTemp, err := strconv.ParseFloat(valStr, 64)
+			if err != nil || rawTemp <= 0 {
+				continue
+			}
+			// Android dumpsys battery reports temperature in tenths of °C (e.g. 385 -> 38.5 °C).
+			tempC = math.Round(rawTemp) / 10.0
 		}
-		if level < 0 {
-			level = 0
-		} else if level > 100 {
-			level = 100
-		}
-		return level, nil
 	}
-	return 0, fmt.Errorf("unable to parse battery level from %q", strings.TrimSpace(out))
+	if !hasLevel {
+		return 0, 0, fmt.Errorf("unable to parse battery level from %q", strings.TrimSpace(out))
+	}
+	return level, tempC, nil
 }
 
 func isLocalServerAddr(addr string) bool {

@@ -24,6 +24,7 @@ import (
 const (
 	DefaultVersion                = "0.2.0"
 	DefaultBatteryRefreshInterval = 15 * time.Second
+	DefaultFlagSecurePollInterval = 5 * time.Second
 	DefaultHeartbeatInterval      = 15 * time.Second
 	DefaultTrackRetryInterval     = 2 * time.Second
 	DefaultIOSPollInterval        = 5 * time.Second
@@ -41,6 +42,18 @@ type ADBProvider interface {
 	TrackDevices(ctx context.Context, onChange func(devices map[string]string)) error
 	InspectDevice(ctx context.Context, serial string) (protocol.DeviceSnapshot, error)
 	ReadBattery(ctx context.Context, serial string) (int, error)
+}
+
+// BatteryInfoReader may be optionally implemented by ADBProvider (*adb.Client implements it)
+// to report both battery percentage and battery temperature (°C) from a single dumpsys query.
+type BatteryInfoReader interface {
+	ReadBatteryInfo(ctx context.Context, serial string) (level int, tempC float64, err error)
+}
+
+// FlagSecureDetector may be optionally implemented by ADBProvider (*adb.Client implements it)
+// to detect whether the currently focused foreground window carries FLAG_SECURE.
+type FlagSecureDetector interface {
+	DetectFlagSecure(ctx context.Context, serial string) (bool, error)
 }
 
 // ActiveSession abstracts an active per-device streaming/control session (*scrcpy.Session).
@@ -137,6 +150,7 @@ type Config struct {
 	SessionStarter    SessionStarterFunc
 
 	BatteryRefreshInterval time.Duration
+	FlagSecurePollInterval time.Duration
 	HeartbeatInterval      time.Duration
 	TrackRetryInterval     time.Duration
 	IOSPollInterval        time.Duration
@@ -161,6 +175,7 @@ type Runtime struct {
 	iosWebKitProxyURL      string
 	startSession           SessionStarterFunc
 	batteryRefreshInterval time.Duration
+	flagSecurePollInterval time.Duration
 	heartbeatInterval      time.Duration
 	trackRetryInterval     time.Duration
 	iosPollInterval        time.Duration
@@ -267,6 +282,10 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	if batInterval <= 0 {
 		batInterval = DefaultBatteryRefreshInterval
 	}
+	fsInterval := cfg.FlagSecurePollInterval
+	if fsInterval <= 0 {
+		fsInterval = DefaultFlagSecurePollInterval
+	}
 	hbInterval := cfg.HeartbeatInterval
 	if hbInterval <= 0 {
 		hbInterval = DefaultHeartbeatInterval
@@ -308,6 +327,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		wdaEndpoints:           ios.NewEndpointRegistry(),
 		iosWebKitProxyURL:      strings.TrimSpace(cfg.IOSWebKitProxyURL),
 		batteryRefreshInterval: batInterval,
+		flagSecurePollInterval: fsInterval,
 		heartbeatInterval:      hbInterval,
 		trackRetryInterval:     retryInterval,
 		iosPollInterval:        iosInterval,
@@ -396,9 +416,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}
 
-	r.wg.Add(3)
+	r.wg.Add(4)
 	go r.trackDevicesLoop(runCtx)
 	go r.batteryRefreshLoop(runCtx)
+	go r.flagSecureWatchLoop(runCtx)
 	go r.heartbeatLoop(runCtx)
 	if r.ios != nil {
 		r.wg.Add(1)
@@ -808,6 +829,13 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 	// Fallback direct inspection in case session.start raced slightly ahead of async hotplug inspection.
 	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	inspected, err := r.adb.InspectDevice(iCtx, serial)
+	if err == nil && !inspected.FlagSecure {
+		if det, ok := r.adb.(FlagSecureDetector); ok {
+			if fs, fsErr := det.DetectFlagSecure(iCtx, serial); fsErr == nil {
+				inspected.FlagSecure = fs
+			}
+		}
+	}
 	cancel()
 	if err == nil {
 		inspected = r.enrichDeviceSnapshot(inspected)
@@ -821,7 +849,7 @@ func (r *Runtime) resolveOnlineDevice(ctx context.Context, serial string) (proto
 			}
 			r.rawStates[serial] = "device"
 			r.devices[serial] = inspected
-			shouldUpsert = !existed || prev.Model != inspected.Model || prev.Width != inspected.Width || prev.Height != inspected.Height || prev.TouchFallback != inspected.TouchFallback
+			shouldUpsert = !existed || prev.Model != inspected.Model || prev.Width != inspected.Width || prev.Height != inspected.Height || prev.TouchFallback != inspected.TouchFallback || prev.FlagSecure != inspected.FlagSecure
 		}
 		r.mu.Unlock()
 		if shouldUpsert {
@@ -976,6 +1004,13 @@ func (r *Runtime) discoverInitialDevices(ctx context.Context) {
 			if inspErr != nil {
 				return
 			}
+			if !snap.FlagSecure {
+				if det, ok := r.adb.(FlagSecureDetector); ok {
+					if fs, fsErr := det.DetectFlagSecure(iCtx, ser); fsErr == nil {
+						snap.FlagSecure = fs
+					}
+				}
+			}
 			resMu.Lock()
 			discovered[ser] = r.enrichDeviceSnapshot(snap)
 			resMu.Unlock()
@@ -1107,6 +1142,13 @@ func (r *Runtime) inspectAndUpsertDevice(ctx context.Context, serial string) {
 
 	iCtx, cancel := context.WithTimeout(ctx, deviceInspectTimeout)
 	snap, err := r.adb.InspectDevice(iCtx, serial)
+	if err == nil && !snap.FlagSecure {
+		if det, ok := r.adb.(FlagSecureDetector); ok {
+			if fs, fsErr := det.DetectFlagSecure(iCtx, serial); fsErr == nil {
+				snap.FlagSecure = fs
+			}
+		}
+	}
 	cancel()
 	if err != nil || ctx.Err() != nil {
 		return
@@ -1182,9 +1224,29 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		level, err := r.adb.ReadBattery(ctx, serial)
+		var (
+			level int
+			tempC float64
+			err   error
+		)
+		if bi, ok := r.adb.(BatteryInfoReader); ok {
+			level, tempC, err = bi.ReadBatteryInfo(ctx, serial)
+		} else {
+			level, err = r.adb.ReadBattery(ctx, serial)
+		}
 		if err != nil {
 			continue
+		}
+
+		var (
+			hasFS      bool
+			flagSecure bool
+		)
+		if det, ok := r.adb.(FlagSecureDetector); ok {
+			if fs, fsErr := det.DetectFlagSecure(ctx, serial); fsErr == nil {
+				hasFS = true
+				flagSecure = fs
+			}
 		}
 
 		r.syncMu.Lock()
@@ -1194,6 +1256,14 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 			snap.LastOnlineAt = time.Now().UnixMilli()
 			changed := snap.Battery != level
 			snap.Battery = level
+			if tempC > 0 && snap.BatteryTempC != tempC {
+				snap.BatteryTempC = tempC
+				changed = true
+			}
+			if hasFS && snap.FlagSecure != flagSecure {
+				snap.FlagSecure = flagSecure
+				changed = true
+			}
 			r.devices[serial] = snap
 			if changed {
 				cp := snap
@@ -1202,6 +1272,74 @@ func (r *Runtime) refreshOnlineBatteries(ctx context.Context) {
 		}
 		r.mu.Unlock()
 
+		if updated != nil {
+			_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, *updated)
+		}
+		r.syncMu.Unlock()
+	}
+}
+
+func (r *Runtime) flagSecureWatchLoop(ctx context.Context) {
+	defer r.wg.Done()
+	det, ok := r.adb.(FlagSecureDetector)
+	if !ok || det == nil {
+		return
+	}
+	ticker := time.NewTicker(r.flagSecurePollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.pollActiveAndroidFlagSecure(ctx, det)
+		}
+	}
+}
+
+func (r *Runtime) pollActiveAndroidFlagSecure(ctx context.Context, det FlagSecureDetector) {
+	r.mu.Lock()
+	if r.stopping || len(r.sessions) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	seen := make(map[string]struct{}, len(r.sessions))
+	var activeSerials []string
+	for _, sess := range r.sessions {
+		ser := sess.Serial()
+		if _, dup := seen[ser]; dup {
+			continue
+		}
+		snap, ok := r.devices[ser]
+		if !ok || snap.EffectivePlatform() != protocol.PlatformAndroid {
+			continue
+		}
+		seen[ser] = struct{}{}
+		activeSerials = append(activeSerials, ser)
+	}
+	r.mu.Unlock()
+
+	for _, serial := range activeSerials {
+		if ctx.Err() != nil {
+			return
+		}
+		flagSecure, err := det.DetectFlagSecure(ctx, serial)
+		if err != nil {
+			continue
+		}
+
+		r.syncMu.Lock()
+		var updated *protocol.DeviceSnapshot
+		r.mu.Lock()
+		if snap, ok := r.devices[serial]; ok && snap.FlagSecure != flagSecure {
+			snap.FlagSecure = flagSecure
+			snap.LastOnlineAt = time.Now().UnixMilli()
+			r.devices[serial] = snap
+			cp := snap
+			updated = &cp
+		}
+		r.mu.Unlock()
 		if updated != nil {
 			_ = r.emitControl(ctx, protocol.CtrlDeviceUpsert, *updated)
 		}

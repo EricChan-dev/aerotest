@@ -1079,28 +1079,37 @@ func (s *Session) Stop() error {
 	return nil
 }
 
-func (s *Session) applyWDAMJPEGSettings(ctx context.Context, q protocol.QualityConfig) error {
-	fps := int(q.MaxFPS)
+func resolveWDAMJPEGSettings(q protocol.QualityConfig) (fps, jpegQual, scale int) {
+	fps = int(q.MaxFPS)
 	if fps <= 0 || fps > 60 {
 		fps = 30
 	}
-	jpegQual := 75
-	scale := 100
-	if q.MaxSize > 0 && q.MaxSize <= 560 {
-		jpegQual = 60
-		scale = 50
-	} else if q.MaxSize > 0 && q.MaxSize <= 750 {
-		jpegQual = 75
+	switch {
+	case q.MaxSize > 0 && q.MaxSize <= 560:
+		// QualityFluent (~540p): ultra-light bandwidth & CPU
+		scale = 35
+		jpegQual = 55
+	case q.MaxSize > 750:
+		// QualityOriginal: high-detail Retina inspection
 		scale = 75
-	} else {
-		jpegQual = 85
-		scale = 100
+		jpegQual = 80
+	default:
+		// QualityHD (default): 50% Retina scale cuts pixel encoding load by 75% so @3x iPhones sustain 30-40fps
+		scale = 50
+		jpegQual = 68
 	}
+	return fps, jpegQual, scale
+}
+
+func (s *Session) applyWDAMJPEGSettings(ctx context.Context, q protocol.QualityConfig) error {
+	fps, jpegQual, scale := resolveWDAMJPEGSettings(q)
 	sid := url.PathEscape(s.client.sessionID(ctx))
 	sCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return s.client.doJSON(sCtx, http.MethodPost, "/session/"+sid+"/appium/settings", map[string]any{
 		"settings": map[string]any{
+			"waitForIdleTimeout":           0,
+			"animationCoolOffTimeout":      0,
 			"mjpegServerFramerate":         fps,
 			"mjpegServerScreenshotQuality": jpegQual,
 			"mjpegScalingFactor":           scale,

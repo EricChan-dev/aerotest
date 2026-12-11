@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -20,12 +21,21 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/diag"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/httpapi"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/mcp"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/webdist"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := runMCPStdioProxy(os.Args[2:]); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "[aerotest-mcp] fatal: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	logBuf := diag.NewRingLogBuffer(256 * 1024)
 	logger := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, logBuf), &slog.HandlerOptions{Level: slog.LevelInfo}))
 
@@ -39,6 +49,16 @@ func main() {
 		logger.Error("aerotest-server exited with error", "err", err)
 		os.Exit(1)
 	}
+}
+
+func runMCPStdioProxy(args []string) error {
+	cfg, err := mcp.ParseStdioFlags(args, os.Stderr)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return mcp.RunStdioProxy(ctx, cfg, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func run(cfg config.Config, logger *slog.Logger) error {

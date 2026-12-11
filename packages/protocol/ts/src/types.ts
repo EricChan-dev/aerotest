@@ -2,6 +2,7 @@ export type DeviceState = "OFFLINE" | "IDLE" | "BUSY";
 
 export type DevicePlatform = "android" | "ios" | "harmonyos";
 export type DeviceConnectionType = "usb" | "wifi";
+export type DeviceHealthAlert = "" | "high_temp" | "prolonged_full_charge";
 
 export interface LeaseInfo {
   sessionId: string;
@@ -29,6 +30,12 @@ export interface DeviceSnapshot {
   width: number;
   height: number;
   battery: number;
+  batteryTempC?: number;
+  fullChargeSince?: number;
+  healthAlert?: DeviceHealthAlert | string;
+  flagSecure?: boolean;
+  humanTakeoverReason?: string;
+  humanTakeoverAt?: number;
   touchFallback?: boolean;
   state: DeviceState;
   lease?: LeaseInfo;

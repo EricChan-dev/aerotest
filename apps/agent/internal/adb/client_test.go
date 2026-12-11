@@ -917,3 +917,129 @@ func TestClient_RealHardware_Qin2ProSmoke(t *testing.T) {
 		t.Fatalf("Qin 2 Pro Battery = %d, want 1..100", snap.Battery)
 	}
 }
+
+func TestParseWindowDumpFlagSecure(t *testing.T) {
+	const normalLauncherWithBackgroundBankDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0 Window{11aa22b u0 NavigationBar0}:
+    mAttrs={(0,0)(fillx84) ty=NAVIGATION_BAR fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE NOT_TOUCH_MODAL SPLIT_TOUCH HARDWARE_ACCELERATED}
+    mHasSurface=true isOnScreen=true isVisible=true
+  Window #1 Window{33cc44d u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}:
+    mAttrs={(0,0)(fillxfill) sim={adjust=pan} ty=BASE_APPLICATION fmt=TRANSPARENT
+      fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=FORCE_DRAW_STATUS_BAR_BACKGROUND}
+    mHasSurface=true isOnScreen=true isVisible=true
+  Window #2 Window{99ee88f u0 com.bank.secure/com.bank.secure.LoginActivity}:
+    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION
+      fl=LAYOUT_IN_SCREEN FLAG_SECURE HARDWARE_ACCELERATED}
+    mHasSurface=false isOnScreen=false isVisible=false
+
+  mCurrentFocus=Window{33cc44d u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}
+  mFocusedApp=ActivityRecord{771122a u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t1}
+`
+	if ParseWindowDumpFlagSecure(normalLauncherWithBackgroundBankDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=false when Launcher is focused and banking window is in background")
+	}
+
+	const focusedBankingFlagSecureDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #1 Window{99ee88f u0 com.bank.secure/com.bank.secure.LoginActivity}:
+    mOwnerUid=10288 showForAllUsers=false package=com.bank.secure
+    mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=BASE_APPLICATION fmt=TRANSLUCENT
+      fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED FLAG_SECURE DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=FORCE_DRAW_STATUS_BAR_BACKGROUND}
+    mHasSurface=true isOnScreen=true isVisible=true
+  mCurrentFocus=Window{99ee88f u0 com.bank.secure/com.bank.secure.LoginActivity}
+`
+	if !ParseWindowDumpFlagSecure(focusedBankingFlagSecureDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=true for focused banking login window with FLAG_SECURE")
+	}
+
+	const focusedAOSPSymbolicSecureDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #1 Window{ab12cd3 u0 com.fintech.wallet/com.fintech.wallet.PinActivity}:
+    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION
+      fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED SECURE DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=FORCE_DRAW_STATUS_BAR_BACKGROUND FIT_INSETS_CONTROLLED}
+    isOnScreen=true
+    isVisible=true
+  mCurrentFocus=Window{ab12cd3 u0 com.fintech.wallet/com.fintech.wallet.PinActivity}
+`
+	if !ParseWindowDumpFlagSecure(focusedAOSPSymbolicSecureDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=true for focused window with AOSP symbolic fl=... SECURE ...")
+	}
+
+	const visibleSecureInputMethodOverlayDump = `
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #0 Window{fedcba1 u0 InputMethod}:
+    mAttrs={(0,0)(fillxwrap) gr=BOTTOM CENTER_VERTICAL sim={adjust=pan} ty=INPUT_METHOD fmt=TRANSPARENT
+      fl=NOT_FOCUSABLE LAYOUT_IN_SCREEN SPLIT_TOUCH HARDWARE_ACCELERATED SECURE}
+    mHasSurface=true isOnScreen=true isVisible=true
+  Window #1 Window{1234567 u0 com.shop.app/com.shop.app.CheckoutActivity}:
+    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION
+      fl=LAYOUT_IN_SCREEN HARDWARE_ACCELERATED}
+    mHasSurface=true isOnScreen=true isVisible=true
+  mCurrentFocus=Window{1234567 u0 com.shop.app/com.shop.app.CheckoutActivity}
+`
+	if !ParseWindowDumpFlagSecure(visibleSecureInputMethodOverlayDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=true when visible InputMethod keyboard carries FLAG_SECURE")
+	}
+
+	const hexFlagSecureDump = `
+  Window #1 Window{445566a u0 com.pay.pos/com.pay.pos.CardPinActivity}:
+    mAttrs={fl=0x81812100 pfl=0x20000}
+    isVisible=true
+  mCurrentFocus=Window{445566a u0 com.pay.pos/com.pay.pos.CardPinActivity}
+`
+	if !ParseWindowDumpFlagSecure(hexFlagSecureDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=true when hex fl=0x81812100 has bit 0x2000 set")
+	}
+
+	const hexFlagNormalDump = `
+  Window #1 Window{445566a u0 com.pay.pos/com.pay.pos.HomeActivity}:
+    mAttrs={fl=0x81810100 pfl=0x20000}
+    isVisible=true
+  mCurrentFocus=Window{445566a u0 com.pay.pos/com.pay.pos.HomeActivity}
+`
+	if ParseWindowDumpFlagSecure(hexFlagNormalDump) {
+		t.Fatal("expected ParseWindowDumpFlagSecure=false when hex fl=0x81810100 has bit 0x2000 clear")
+	}
+}
+
+func TestClient_ReadBatteryInfoAndDetectFlagSecure(t *testing.T) {
+	srv := newMockADBServer(t)
+	srv.SetShellOutput("getprop ro.product.brand", "samsung\n")
+	srv.SetShellOutput("getprop ro.product.model", "SM-S9180\n")
+	srv.SetShellOutput("getprop ro.build.version.release", "14\n")
+	srv.SetShellOutput("getprop ro.build.version.sdk", "34\n")
+	srv.SetShellOutput("getprop ro.product.cpu.abi", "arm64-v8a\n")
+	srv.SetShellOutput("wm size", "Physical size: 1080x2340\n")
+	srv.SetShellOutput("dumpsys battery", "Current Battery Service state:\n  AC powered: true\n  level: 100\n  temperature: 432\n")
+	srv.SetShellOutput("dumpsys window windows",
+		"  Window #1 Window{99ee88f u0 com.bank.app/.LoginActivity}:\n    mAttrs={fl=LAYOUT_IN_SCREEN FLAG_SECURE}\n    isVisible=true\n  mCurrentFocus=Window{99ee88f u0 com.bank.app/.LoginActivity}\n")
+
+	client := NewClientWithConfig(Config{Addr: srv.Addr()})
+	ctx := context.Background()
+
+	level, tempC, err := client.ReadBatteryInfo(ctx, "Qin2Pro1911000823")
+	if err != nil {
+		t.Fatalf("ReadBatteryInfo: %v", err)
+	}
+	if level != 100 || tempC != 43.2 {
+		t.Fatalf("ReadBatteryInfo = (level=%d, tempC=%.1f), want (100, 43.2)", level, tempC)
+	}
+
+	secure, err := client.DetectFlagSecure(ctx, "Qin2Pro1911000823")
+	if err != nil || !secure {
+		t.Fatalf("DetectFlagSecure = (%v, %v), want (true, nil)", secure, err)
+	}
+
+	snap, err := client.InspectDevice(ctx, "Qin2Pro1911000823")
+	if err != nil {
+		t.Fatalf("InspectDevice: %v", err)
+	}
+	if snap.Battery != 100 || snap.BatteryTempC != 43.2 || !snap.FlagSecure {
+		t.Fatalf("InspectDevice expected Battery=100 BatteryTempC=43.2 FlagSecure=true, got %+v", snap)
+	}
+}

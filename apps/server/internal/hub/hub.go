@@ -1,11 +1,16 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -17,12 +22,16 @@ import (
 )
 
 const (
-	DefaultWatchdogInterval  = 3 * time.Second
-	DefaultWatchdogMaxIdle   = 12 * time.Second
-	eventSubscriberBufSize   = 64
-	defaultRemoteCtrlTimeout = 8 * time.Second
-	minRemoteCtrlTimeout     = 100 * time.Millisecond
-	maxRemoteCtrlTimeout     = 5 * time.Minute
+	DefaultWatchdogInterval       = 3 * time.Second
+	DefaultWatchdogMaxIdle        = 12 * time.Second
+	HighBatteryTempThresholdC     = 42.0
+	ProlongedFullChargeThreshold  = 72 * time.Hour
+	DefaultThermalWebhookCooldown = 10 * time.Minute
+	thermalWebhookSettingKey      = "thermal_webhook_url"
+	eventSubscriberBufSize        = 64
+	defaultRemoteCtrlTimeout      = 8 * time.Second
+	minRemoteCtrlTimeout          = 100 * time.Millisecond
+	maxRemoteCtrlTimeout          = 5 * time.Minute
 )
 
 var (
@@ -75,13 +84,14 @@ type HubEvent struct {
 
 // AcquireLeaseReq specifies parameters for acquiring an exclusive device control lease.
 type AcquireLeaseReq struct {
-	WorkspaceID   string
-	Serial        string
-	OwnerUserID   string
-	OwnerName     string
-	OwnerRole     string
-	QualityPreset protocol.QualityPresetName
-	Takeover      bool
+	WorkspaceID     string
+	Serial          string
+	OwnerUserID     string
+	OwnerName       string
+	OwnerRole       string
+	QualityPreset   protocol.QualityPresetName
+	Takeover        bool
+	MaxIdleOverride time.Duration
 }
 
 // SessionRecord stores authoritative metadata for an active remote control session lease.
@@ -100,6 +110,7 @@ type SessionRecord struct {
 	ViewerAttached   bool                       `json:"viewerAttached"`
 	HadViewer        bool                       `json:"hadViewer"`
 	ViewerDetachedAt int64                      `json:"viewerDetachedAt,omitempty"`
+	MaxIdleMs        int64                      `json:"maxIdleMs,omitempty"`
 
 	lastCoordRenewAt int64
 }
@@ -114,12 +125,15 @@ type EvictedLease struct {
 
 // Config configures Hub.
 type Config struct {
-	Store          store.Store
-	Coordinator    Coordinator
-	InstanceID     string
-	LeaseTTL       time.Duration
-	OnLeaseEvicted func(ev EvictedLease)
-	Now            func() time.Time
+	Store                  store.Store
+	Coordinator            Coordinator
+	InstanceID             string
+	LeaseTTL               time.Duration
+	ThermalWebhookURL      string
+	ThermalWebhookCooldown time.Duration
+	HTTPClient             *http.Client
+	OnLeaseEvicted         func(ev EvictedLease)
+	Now                    func() time.Time
 }
 
 type agentEntry struct {
@@ -143,30 +157,35 @@ type remoteCtrlReply struct {
 // Hub maintains the authoritative in-memory registry of connected Agents, device states,
 // CAS session leases, distributed multi-replica coordination, watchdog expiration, and frontend event subscriptions.
 type Hub struct {
-	store      store.Store
-	coord      Coordinator
-	ownsCoord  bool
-	instanceID string
-	leaseTTL   time.Duration
-	nowFn      func() time.Time
+	store                  store.Store
+	coord                  Coordinator
+	ownsCoord              bool
+	instanceID             string
+	leaseTTL               time.Duration
+	thermalWebhookURL      string
+	thermalWebhookCooldown time.Duration
+	httpClient             *http.Client
+	nowFn                  func() time.Time
 
 	bgCtx     context.Context
 	bgCancel  context.CancelFunc
 	closeOnce sync.Once
+	webhookWG sync.WaitGroup
 
 	persistMu sync.Mutex
 	leaseMu   sync.Mutex
 
-	mu                 sync.RWMutex
-	agents             map[string]*agentEntry
-	devices            map[string]protocol.DeviceSnapshot
-	deviceOwners       map[string]string
-	agentOwners        map[string]string
-	remoteLeaseSerials map[string]string
-	sessions           map[string]*SessionRecord
-	subscribers        map[uint64]chan HubEvent
-	nextSubID          uint64
-	onLeaseEvicted     func(ev EvictedLease)
+	mu                   sync.RWMutex
+	agents               map[string]*agentEntry
+	devices              map[string]protocol.DeviceSnapshot
+	deviceOwners         map[string]string
+	agentOwners          map[string]string
+	remoteLeaseSerials   map[string]string
+	sessions             map[string]*SessionRecord
+	subscribers          map[uint64]chan HubEvent
+	nextSubID            uint64
+	onLeaseEvicted       func(ev EvictedLease)
+	lastThermalWebhookAt map[string]int64
 
 	rpcMu             sync.Mutex
 	pendingRemoteCtrl map[string]chan remoteCtrlReply
@@ -203,24 +222,37 @@ func NewHub(ctx context.Context, cfg Config) (*Hub, error) {
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 
+	webhookCooldown := cfg.ThermalWebhookCooldown
+	if webhookCooldown <= 0 {
+		webhookCooldown = DefaultThermalWebhookCooldown
+	}
+	httpClient := cfg.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 5 * time.Second}
+	}
+
 	h := &Hub{
-		store:              cfg.Store,
-		coord:              coord,
-		ownsCoord:          ownsCoord,
-		instanceID:         instID,
-		leaseTTL:           leaseTTL,
-		nowFn:              nowFn,
-		bgCtx:              bgCtx,
-		bgCancel:           bgCancel,
-		agents:             make(map[string]*agentEntry),
-		devices:            make(map[string]protocol.DeviceSnapshot),
-		deviceOwners:       make(map[string]string),
-		agentOwners:        make(map[string]string),
-		remoteLeaseSerials: make(map[string]string),
-		sessions:           make(map[string]*SessionRecord),
-		subscribers:        make(map[uint64]chan HubEvent),
-		onLeaseEvicted:     cfg.OnLeaseEvicted,
-		pendingRemoteCtrl:  make(map[string]chan remoteCtrlReply),
+		store:                  cfg.Store,
+		coord:                  coord,
+		ownsCoord:              ownsCoord,
+		instanceID:             instID,
+		leaseTTL:               leaseTTL,
+		thermalWebhookURL:      strings.TrimSpace(cfg.ThermalWebhookURL),
+		thermalWebhookCooldown: webhookCooldown,
+		httpClient:             httpClient,
+		nowFn:                  nowFn,
+		bgCtx:                  bgCtx,
+		bgCancel:               bgCancel,
+		agents:                 make(map[string]*agentEntry),
+		devices:                make(map[string]protocol.DeviceSnapshot),
+		deviceOwners:           make(map[string]string),
+		agentOwners:            make(map[string]string),
+		remoteLeaseSerials:     make(map[string]string),
+		sessions:               make(map[string]*SessionRecord),
+		subscribers:            make(map[uint64]chan HubEvent),
+		onLeaseEvicted:         cfg.OnLeaseEvicted,
+		lastThermalWebhookAt:   make(map[string]int64),
+		pendingRemoteCtrl:      make(map[string]chan remoteCtrlReply),
 	}
 
 	if cfg.Store != nil {
@@ -289,6 +321,7 @@ func (h *Hub) Close() error {
 		if h.ownsCoord && h.coord != nil {
 			closeErr = h.coord.Close()
 		}
+		h.webhookWG.Wait()
 	})
 	return closeErr
 }
@@ -384,9 +417,13 @@ func (h *Hub) RegisterAgent(
 		}
 		delete(h.deviceOwners, ser)
 		prev.State = protocol.DeviceStateOffline
+		prev.HumanTakeoverReason = ""
+		prev.HumanTakeoverAt = 0
 		h.devices[ser] = prev
 		offlineSerials = append(offlineSerials, ser)
 	}
+
+	var webhookAlerts []protocol.DeviceSnapshot
 
 	// Merge incoming online devices, preserving persisted aliases and active valid leases on clean control-channel reconnects.
 	for _, d := range devices {
@@ -402,7 +439,10 @@ func (h *Hub) RegisterAgent(
 		d.ConnectionType = d.EffectiveConnectionType()
 		d.LastOnlineAt = nowMillis
 
+		var prevPtr *protocol.DeviceSnapshot
 		if prev, ok := h.devices[d.Serial]; ok {
+			prevCopy := prev
+			prevPtr = &prevCopy
 			if d.Alias == "" && prev.Alias != "" {
 				d.Alias = prev.Alias
 			}
@@ -443,6 +483,10 @@ func (h *Hub) RegisterAgent(
 			d.Lease = nil
 		}
 
+		if h.applyDeviceHealthAndPreservedStateLocked(&d, prevPtr, nowMillis) {
+			webhookAlerts = append(webhookAlerts, cloneDeviceSnapshot(d))
+		}
+
 		h.devices[d.Serial] = d
 		h.deviceOwners[d.Serial] = h.instanceID
 		cp := cloneDeviceSnapshot(d)
@@ -457,6 +501,10 @@ func (h *Hub) RegisterAgent(
 	}
 	h.broadcastLocked(snapshotToSend)
 	h.mu.Unlock()
+
+	for _, alertDev := range webhookAlerts {
+		h.maybeDispatchThermalWebhook(alertDev, nowMillis)
+	}
 
 	for _, rel := range releasesToCoord {
 		_, _ = h.coord.ReleaseLeaseLock(ctx, rel.workspaceID, rel.serial, rel.leaseID)
@@ -560,6 +608,8 @@ func (h *Hub) UnregisterAgent(ctx context.Context, agentID string, connGen uint6
 			delete(h.deviceOwners, ser)
 		}
 		dev.State = protocol.DeviceStateOffline
+		dev.HumanTakeoverReason = ""
+		dev.HumanTakeoverAt = 0
 		h.devices[ser] = dev
 
 		cp := cloneDeviceSnapshot(dev)
@@ -645,7 +695,10 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 
 	h.mu.Lock()
 	evictCallback = h.onLeaseEvicted
+	var prevPtr *protocol.DeviceSnapshot
 	if prev, ok := h.devices[dev.Serial]; ok {
+		prevCopy := prev
+		prevPtr = &prevCopy
 		if dev.Alias == "" && prev.Alias != "" {
 			dev.Alias = prev.Alias
 		}
@@ -683,6 +736,8 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 		dev.Lease = nil
 	}
 
+	shouldWebhook := h.applyDeviceHealthAndPreservedStateLocked(&dev, prevPtr, nowMillis)
+
 	h.devices[dev.Serial] = dev
 	h.deviceOwners[dev.Serial] = h.instanceID
 	if dev.AgentID != "" {
@@ -697,6 +752,10 @@ func (h *Hub) UpsertDevice(ctx context.Context, agentID string, dev protocol.Dev
 		Serial:    dev.Serial,
 	})
 	h.mu.Unlock()
+
+	if shouldWebhook {
+		h.maybeDispatchThermalWebhook(out, nowMillis)
+	}
 
 	for _, rel := range releasesToCoord {
 		_, _ = h.coord.ReleaseLeaseLock(ctx, rel.workspaceID, rel.serial, rel.leaseID)
@@ -794,6 +853,8 @@ func (h *Hub) MarkDeviceOffline(ctx context.Context, agentID, serial string) {
 		delete(h.deviceOwners, serial)
 	}
 	dev.State = protocol.DeviceStateOffline
+	dev.HumanTakeoverReason = ""
+	dev.HumanTakeoverAt = 0
 	h.devices[serial] = dev
 
 	cp := cloneDeviceSnapshot(dev)
@@ -909,6 +970,190 @@ func (h *Hub) UpdateDeviceAlias(ctx context.Context, workspaceID, serial, alias 
 	})
 
 	return out, nil
+}
+
+// SetHumanTakeover sets or clears (when reason == "") an AI MCP human-intervention banner on serial
+// and broadcasts device.updated immediately to all Web Studio / Device Hub subscribers.
+func (h *Hub) SetHumanTakeover(workspaceID, serial, reason string) (protocol.DeviceSnapshot, error) {
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		workspaceID = protocol.DefaultWorkspaceID
+	}
+	serial = strings.TrimSpace(serial)
+	reason = strings.TrimSpace(reason)
+	if serial == "" {
+		return protocol.DeviceSnapshot{}, ErrDeviceNotFound
+	}
+
+	nowMillis := h.nowFn().UnixMilli()
+
+	h.mu.Lock()
+	dev, ok := h.devices[serial]
+	if !ok || (dev.WorkspaceID != "" && dev.WorkspaceID != workspaceID) {
+		h.mu.Unlock()
+		return protocol.DeviceSnapshot{}, ErrDeviceNotFound
+	}
+	if reason == "" {
+		dev.HumanTakeoverReason = ""
+		dev.HumanTakeoverAt = 0
+	} else {
+		dev.HumanTakeoverReason = reason
+		dev.HumanTakeoverAt = nowMillis
+	}
+	h.devices[serial] = dev
+	ownerHost := h.deviceOwners[serial]
+	out := cloneDeviceSnapshot(dev)
+	evCopy := cloneDeviceSnapshot(dev)
+	h.broadcastLocked(HubEvent{
+		Type:      EventDeviceUpdated,
+		Timestamp: nowMillis,
+		Device:    &evCopy,
+		Serial:    serial,
+	})
+	h.mu.Unlock()
+
+	clusterCopy := cloneDeviceSnapshot(out)
+	_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+		Type:                ClusterEventDeviceUpdated,
+		InstanceID:          h.instanceID,
+		AgentHostInstanceID: ownerHost,
+		Timestamp:           nowMillis,
+		WorkspaceID:         out.WorkspaceID,
+		AgentID:             out.AgentID,
+		Serial:              serial,
+		Device:              &clusterCopy,
+	})
+
+	return out, nil
+}
+
+func (h *Hub) applyDeviceHealthAndPreservedStateLocked(
+	dev *protocol.DeviceSnapshot,
+	prev *protocol.DeviceSnapshot,
+	nowMillis int64,
+) bool {
+	if prev != nil && prev.BatteryTempC > 0 && dev.BatteryTempC <= 0 {
+		dev.BatteryTempC = prev.BatteryTempC
+	}
+
+	// Track continuous 100% full-charge duration for 72h anti-swelling battery protection.
+	if dev.Battery >= 100 {
+		if dev.FullChargeSince <= 0 {
+			if prev != nil && prev.FullChargeSince > 0 {
+				dev.FullChargeSince = prev.FullChargeSince
+			} else {
+				dev.FullChargeSince = nowMillis
+			}
+		}
+	} else if dev.Battery > 0 && dev.Battery < 100 {
+		dev.FullChargeSince = 0
+	} else if dev.FullChargeSince <= 0 && prev != nil {
+		dev.FullChargeSince = prev.FullChargeSince
+	}
+
+	// Compute active health alert ("high_temp" >= 42.0°C, else "prolonged_full_charge" >= 72h at 100%).
+	prolongedMs := int64(ProlongedFullChargeThreshold / time.Millisecond)
+	switch {
+	case dev.BatteryTempC >= HighBatteryTempThresholdC:
+		dev.HealthAlert = protocol.HealthAlertHighTemp
+	case dev.FullChargeSince > 0 && (nowMillis-dev.FullChargeSince) >= prolongedMs:
+		dev.HealthAlert = protocol.HealthAlertProlongedFullCharge
+	default:
+		dev.HealthAlert = protocol.HealthAlertNone
+	}
+
+	// Preserve active AI human-takeover request across periodic Agent battery/flagSecure upserts.
+	if prev != nil && prev.HumanTakeoverReason != "" && dev.HumanTakeoverReason == "" {
+		dev.HumanTakeoverReason = prev.HumanTakeoverReason
+		dev.HumanTakeoverAt = prev.HumanTakeoverAt
+	}
+
+	prevAlert := ""
+	if prev != nil {
+		prevAlert = prev.HealthAlert
+	}
+	return dev.HealthAlert != "" && (prevAlert == "" ||
+		(prevAlert == protocol.HealthAlertProlongedFullCharge && dev.HealthAlert == protocol.HealthAlertHighTemp))
+}
+
+func (h *Hub) resolveThermalWebhookURL(ctx context.Context) string {
+	if h.thermalWebhookURL != "" {
+		return h.thermalWebhookURL
+	}
+	if envURL := strings.TrimSpace(os.Getenv("AEROTEST_THERMAL_WEBHOOK_URL")); envURL != "" {
+		return envURL
+	}
+	if h.store != nil {
+		if val, err := h.store.GetSetting(ctx, thermalWebhookSettingKey); err == nil {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+func (h *Hub) maybeDispatchThermalWebhook(dev protocol.DeviceSnapshot, nowMillis int64) {
+	if dev.HealthAlert == "" {
+		return
+	}
+
+	cooldownMs := h.thermalWebhookCooldown.Milliseconds()
+	rateKey := dev.Serial + "|" + dev.HealthAlert
+
+	h.mu.Lock()
+	if h.bgCtx.Err() != nil {
+		h.mu.Unlock()
+		return
+	}
+	if lastAt, exists := h.lastThermalWebhookAt[rateKey]; exists && (nowMillis-lastAt) < cooldownMs {
+		h.mu.Unlock()
+		return
+	}
+	h.lastThermalWebhookAt[rateKey] = nowMillis
+	h.webhookWG.Add(1)
+	h.mu.Unlock()
+
+	go func() {
+		defer h.webhookWG.Done()
+
+		reqCtx, cancel := context.WithTimeout(h.bgCtx, 5*time.Second)
+		defer cancel()
+
+		webhookURL := h.resolveThermalWebhookURL(reqCtx)
+		if webhookURL == "" {
+			return
+		}
+		if _, err := protocol.ValidateCustomEndpointURL(webhookURL); err != nil {
+			return
+		}
+
+		payload := map[string]any{
+			"event":           "device.health_alert",
+			"alert":           dev.HealthAlert,
+			"serial":          dev.Serial,
+			"model":           dev.Model,
+			"battery":         dev.Battery,
+			"batteryTempC":    dev.BatteryTempC,
+			"fullChargeSince": dev.FullChargeSince,
+			"timestamp":       nowMillis,
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, webhookURL, bytes.NewReader(raw))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+
+		resp, err := h.httpClient.Do(req)
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
 }
 
 // ListDevices returns deterministic sorted deep-copied snapshots of all devices in workspaceID (or all workspaces if empty).
@@ -1142,6 +1387,10 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 	delete(h.remoteLeaseSerials, dev.Serial)
 
 	leasePtr := leaseInfo
+	var maxIdleOverrideMs int64
+	if req.MaxIdleOverride > 0 {
+		maxIdleOverrideMs = req.MaxIdleOverride.Milliseconds()
+	}
 	sessRec := &SessionRecord{
 		SessionID:        sessionID,
 		LeaseID:          leaseID,
@@ -1154,11 +1403,14 @@ func (h *Hub) AcquireLease(ctx context.Context, req AcquireLeaseReq) (SessionRec
 		Quality:          protocol.ResolveQualityPreset(req.QualityPreset),
 		AcquiredAt:       nowMillis,
 		LastActiveAt:     nowMillis,
+		MaxIdleMs:        maxIdleOverrideMs,
 		lastCoordRenewAt: nowMillis,
 	}
 
 	dev.State = protocol.DeviceStateBusy
 	dev.Lease = &leasePtr
+	dev.HumanTakeoverReason = ""
+	dev.HumanTakeoverAt = 0
 	h.devices[dev.Serial] = dev
 	h.sessions[sessionID] = sessRec
 
@@ -1241,7 +1493,11 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 	}
 	nowMillis := h.nowFn().UnixMilli()
 
-	var renewTarget *leaseReleaseTarget
+	var (
+		renewTarget   *leaseReleaseTarget
+		clusterUpdate *protocol.DeviceSnapshot
+		ownerHost     string
+	)
 
 	h.mu.Lock()
 	if sess, ok := h.sessions[sessionID]; ok {
@@ -1255,7 +1511,22 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 				cpLease := *dev.Lease
 				cpLease.LastActiveAt = nowMillis
 				dev.Lease = &cpLease
+				takeoverCleared := dev.HumanTakeoverReason != ""
+				dev.HumanTakeoverReason = ""
+				dev.HumanTakeoverAt = 0
 				h.devices[sess.Serial] = dev
+				if takeoverCleared {
+					ownerHost = h.deviceOwners[sess.Serial]
+					evCopy := cloneDeviceSnapshot(dev)
+					cpCluster := cloneDeviceSnapshot(dev)
+					clusterUpdate = &cpCluster
+					h.broadcastLocked(HubEvent{
+						Type:      EventDeviceUpdated,
+						Timestamp: nowMillis,
+						Device:    &evCopy,
+						Serial:    sess.Serial,
+					})
+				}
 			}
 			rt := leaseReleaseTarget{
 				workspaceID: sess.WorkspaceID,
@@ -1274,6 +1545,18 @@ func (h *Hub) SetViewerAttached(sessionID string, attached bool) {
 
 	if renewTarget != nil {
 		_, _ = h.coord.RenewLeaseLock(context.Background(), renewTarget.workspaceID, renewTarget.serial, renewTarget.leaseID, h.leaseTTL)
+	}
+	if clusterUpdate != nil {
+		_ = h.coord.PublishClusterEvent(context.Background(), ClusterEvent{
+			Type:                ClusterEventDeviceUpdated,
+			InstanceID:          h.instanceID,
+			AgentHostInstanceID: ownerHost,
+			Timestamp:           nowMillis,
+			WorkspaceID:         clusterUpdate.WorkspaceID,
+			AgentID:             clusterUpdate.AgentID,
+			Serial:              clusterUpdate.Serial,
+			Device:              clusterUpdate,
+		})
 	}
 }
 
@@ -1341,6 +1624,8 @@ func (h *Hub) ReleaseLease(serial string, leaseID string) (bool, SessionRecord) 
 		delete(h.remoteLeaseSerials, serial)
 		dev.State = protocol.DeviceStateIdle
 		dev.Lease = nil
+		dev.HumanTakeoverReason = ""
+		dev.HumanTakeoverAt = 0
 		h.devices[serial] = dev
 
 		evCopy := cloneDeviceSnapshot(dev)
@@ -1443,6 +1728,8 @@ func (h *Hub) HandleAgentSessionStopped(sessionID, serial, reason string) {
 	if dev, devOK := h.devices[sess.Serial]; devOK && dev.Lease != nil && dev.Lease.SessionID == sessionID {
 		delete(h.remoteLeaseSerials, sess.Serial)
 		dev.Lease = nil
+		dev.HumanTakeoverReason = ""
+		dev.HumanTakeoverAt = 0
 		if dev.State == protocol.DeviceStateBusy {
 			dev.State = protocol.DeviceStateIdle
 		}
@@ -1534,8 +1821,12 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 	h.mu.Lock()
 	evictCallback = h.onLeaseEvicted
 	for sessionID, sess := range h.sessions {
+		effMaxIdle := maxIdleMillis
+		if !sess.HadViewer && sess.MaxIdleMs > effMaxIdle {
+			effMaxIdle = sess.MaxIdleMs
+		}
 		detachedExpired := sess.HadViewer && !sess.ViewerAttached && nowMillis-sess.ViewerDetachedAt >= graceMillis
-		idleExpired := nowMillis-sess.LastActiveAt >= maxIdleMillis
+		idleExpired := nowMillis-sess.LastActiveAt >= effMaxIdle
 		if !detachedExpired && !idleExpired {
 			continue
 		}
@@ -1566,6 +1857,8 @@ func (h *Hub) sweepExpiredLeases(checkInterval, maxIdle time.Duration) {
 			delete(h.remoteLeaseSerials, sess.Serial)
 			dev.State = protocol.DeviceStateIdle
 			dev.Lease = nil
+			dev.HumanTakeoverReason = ""
+			dev.HumanTakeoverAt = 0
 			h.devices[sess.Serial] = dev
 			evCopy := cloneDeviceSnapshot(dev)
 			cpCluster := cloneDeviceSnapshot(dev)

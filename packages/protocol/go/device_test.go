@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/EricChan-dev/aerotest/packages/protocol"
@@ -135,5 +136,40 @@ func TestDeviceSnapshotHarmonyOSPlatformAndDetection(t *testing.T) {
 	}
 	if plainAndroid.IsHarmonyOS() {
 		t.Fatal("expected IsHarmonyOS() == false for plain Android")
+	}
+}
+
+func TestDeviceSnapshotHealthFlagSecureAndHumanTakeoverJSON(t *testing.T) {
+	snap := protocol.DeviceSnapshot{
+		Serial:              "R5CW123456A",
+		WorkspaceID:         protocol.DefaultWorkspaceID,
+		Platform:            protocol.PlatformAndroid,
+		Model:               "SM-S9180",
+		Battery:             100,
+		BatteryTempC:        43.2,
+		FullChargeSince:     1700000000000,
+		HealthAlert:         protocol.HealthAlertHighTemp,
+		FlagSecure:          true,
+		HumanTakeoverReason: "请协助输入银行短信验证码",
+		HumanTakeoverAt:     1700000050000,
+		State:               protocol.DeviceStateBusy,
+	}
+
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("json.Marshal(DeviceSnapshot): %v", err)
+	}
+
+	var decoded protocol.DeviceSnapshot
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(DeviceSnapshot): %v", err)
+	}
+	if decoded.BatteryTempC != 43.2 ||
+		decoded.FullChargeSince != 1700000000000 ||
+		decoded.HealthAlert != protocol.HealthAlertHighTemp ||
+		!decoded.FlagSecure ||
+		decoded.HumanTakeoverReason != "请协助输入银行短信验证码" ||
+		decoded.HumanTakeoverAt != 1700000050000 {
+		t.Fatalf("unexpected round-tripped DeviceSnapshot fields: %+v", decoded)
 	}
 }

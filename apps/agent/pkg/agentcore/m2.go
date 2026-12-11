@@ -241,6 +241,24 @@ func (r *Runtime) handleM2Control(ctx context.Context, env protocol.ControlEnvel
 		}
 		return protocol.ControlAckPayload{OK: true}, true, nil
 
+	case protocol.CtrlLogcatDump:
+		pl, err := protocol.DecodeControlPayload[protocol.LogcatDumpPayload](env)
+		if err != nil {
+			ack, fErr := failAck(err)
+			return ack, true, fErr
+		}
+		res, err := r.handleLogcatDump(ctx, pl)
+		if err != nil {
+			ack, fErr := failAck(err)
+			return ack, true, fErr
+		}
+		ack, err := protocol.NewControlAckData(res)
+		if err != nil {
+			fAck, fErr := failAck(err)
+			return fAck, true, fErr
+		}
+		return ack, true, nil
+
 	case protocol.CtrlLogcatStart:
 		pl, err := protocol.DecodeControlPayload[protocol.LogcatStartPayload](env)
 		if err != nil {
@@ -558,6 +576,123 @@ func (r *Runtime) handleLogcatClear(ctx context.Context, serial string) error {
 		return fmt.Errorf("adb logcat -c on %s: %w", devSnap.Serial, cCtx.Err())
 	}
 	return nil
+}
+
+// HilogDumper may be optionally implemented by HarmonyProvider (*harmony.Client implements it)
+// for bounded one-shot log snapshots (`hdc -t <udid> shell hilog -x`).
+type HilogDumper interface {
+	DumpHilog(ctx context.Context, udid string, maxLines int) ([]string, error)
+}
+
+func (r *Runtime) handleLogcatDump(ctx context.Context, pl protocol.LogcatDumpPayload) (protocol.LogcatDumpResult, error) {
+	serial := strings.TrimSpace(pl.Serial)
+	if serial == "" {
+		return protocol.LogcatDumpResult{}, errors.New("device.logcat.dump requires non-empty serial")
+	}
+	tokens, err := protocol.ValidateLogcatFilterSpec(pl.FilterSpec)
+	if err != nil {
+		return protocol.LogcatDumpResult{}, err
+	}
+	devSnap, err := r.resolveOnlineDevice(ctx, serial)
+	if err != nil {
+		return protocol.LogcatDumpResult{}, err
+	}
+
+	maxLines := pl.Lines
+	if maxLines <= 0 {
+		maxLines = 200
+	} else if maxLines > 2000 {
+		maxLines = 2000
+	}
+
+	switch devSnap.EffectivePlatform() {
+	case protocol.PlatformHarmonyOS:
+		if dumper, ok := r.harmony.(HilogDumper); ok && dumper != nil {
+			lines, dErr := dumper.DumpHilog(ctx, devSnap.Serial, maxLines)
+			if dErr != nil {
+				return protocol.LogcatDumpResult{}, dErr
+			}
+			if lines == nil {
+				lines = []string{}
+			}
+			return protocol.LogcatDumpResult{Lines: lines}, nil
+		}
+		// Fallback for mock HarmonyProvider without HilogDumper: read briefly from OpenHilogStream.
+		sCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		defer cancel()
+		st, oErr := r.harmony.OpenHilogStream(sCtx, devSnap.Serial, pl.FilterSpec)
+		if oErr != nil {
+			return protocol.LogcatDumpResult{}, oErr
+		}
+		defer st.Close()
+		stopWatch := context.AfterFunc(sCtx, func() { _ = st.Close() })
+		defer stopWatch()
+		raw, _ := io.ReadAll(io.LimitReader(st, 512*1024))
+		return protocol.LogcatDumpResult{Lines: splitAndTailLogLines(string(raw), maxLines)}, nil
+
+	case protocol.PlatformIOS:
+		wda := r.newWDAClient(devSnap.Serial, devSnap.WDAURL)
+		st, pErr := wda.ProbeStatus(ctx)
+		if pErr != nil {
+			return protocol.LogcatDumpResult{
+				Lines: []string{fmt.Sprintf("iOS WDA status unreachable (%s): %v", wda.BaseURL(), pErr)},
+			}, nil
+		}
+		return protocol.LogcatDumpResult{
+			Lines: []string{
+				fmt.Sprintf("iOS device %s (%s) WDA ready=%v session=%s os=%s msg=%s",
+					devSnap.Serial, devSnap.Model, st.Reachable, st.SessionID, st.OSVersion, st.Message),
+			},
+		}, nil
+
+	default:
+		dCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+
+		cmd := fmt.Sprintf("logcat -d -v threadtime -t %d", maxLines)
+		if len(tokens) > 0 {
+			quoted := make([]string, len(tokens))
+			for i, tok := range tokens {
+				quoted[i] = "'" + tok + "'"
+			}
+			cmd += " " + strings.Join(quoted, " ")
+		}
+
+		conn, oErr := r.adb.OpenShellStream(dCtx, devSnap.Serial, cmd)
+		if oErr != nil {
+			return protocol.LogcatDumpResult{}, fmt.Errorf("adb %q on %s: %w", cmd, devSnap.Serial, oErr)
+		}
+		defer conn.Close()
+
+		stopWatch := context.AfterFunc(dCtx, func() { _ = conn.Close() })
+		defer stopWatch()
+		if dl, ok := dCtx.Deadline(); ok {
+			_ = conn.SetDeadline(dl)
+		}
+
+		raw, rErr := io.ReadAll(io.LimitReader(conn, 512*1024))
+		if rErr != nil && len(raw) == 0 {
+			return protocol.LogcatDumpResult{}, fmt.Errorf("adb logcat dump on %s: %w", devSnap.Serial, rErr)
+		}
+		return protocol.LogcatDumpResult{
+			Lines: splitAndTailLogLines(string(raw), maxLines),
+		}, nil
+	}
+}
+
+func splitAndTailLogLines(raw string, maxLines int) []string {
+	lines := make([]string, 0, 64)
+	for _, rawLine := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(trimmed) == "" {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return lines
 }
 
 func (r *Runtime) handleLogcatStart(ctx context.Context, pl protocol.LogcatStartPayload) error {

@@ -17,6 +17,7 @@ const (
 	CtrlFilePush     ControlType = "device.file.push"
 	CtrlUIDump       ControlType = "device.ui.dump"
 	CtrlLogcatClear  ControlType = "device.logcat.clear"
+	CtrlLogcatDump   ControlType = "device.logcat.dump"
 	CtrlLogcatStart  ControlType = "device.logcat.start"
 	CtrlShellStart   ControlType = "device.shell.start"
 	CtrlStreamStop   ControlType = "device.stream.stop"
@@ -191,6 +192,16 @@ type UIDumpPayload struct {
 
 type LogcatClearPayload struct {
 	Serial string `json:"serial"`
+}
+
+type LogcatDumpPayload struct {
+	Serial     string `json:"serial"`
+	Lines      int    `json:"lines,omitempty"`
+	FilterSpec string `json:"filterSpec,omitempty"`
+}
+
+type LogcatDumpResult struct {
+	Lines []string `json:"lines"`
 }
 
 type LogcatStartPayload struct {
