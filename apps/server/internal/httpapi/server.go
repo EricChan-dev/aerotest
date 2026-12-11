@@ -14,7 +14,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,8 +26,10 @@ import (
 	"github.com/EricChan-dev/aerotest/apps/server/internal/auth"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/automation"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/ee"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/harness"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/hub"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/mcp"
+	"github.com/EricChan-dev/aerotest/apps/server/internal/plugins"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/relay"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/store"
 	"github.com/EricChan-dev/aerotest/apps/server/internal/updater"
@@ -53,6 +57,7 @@ type Config struct {
 	Relay             *relay.Manager
 	Store             store.Store
 	HomeDir           string
+	PluginsDir        string
 	TrustedProxies    []string
 	Runner            *automation.Runner
 	SyncGroups        *automation.SyncGroupManager
@@ -60,6 +65,9 @@ type Config struct {
 	AI                *ai.Service
 	EE                *ee.Manager
 	WebRTC            *webrtcbridge.WebRTCBridge
+	Plugins           *plugins.Registry
+	MCPConnectors     *mcp.ConnectorManager
+	Harness           *harness.Engine
 	LogProvider       func() string
 	WebFS             fs.FS
 	WSPingInterval    time.Duration
@@ -85,6 +93,10 @@ type Server struct {
 	webrtc          *webrtcbridge.WebRTCBridge
 	ownsWebRTC      bool
 	mcp             *mcp.Server
+	plugins         *plugins.Registry
+	mcpConnectors   *mcp.ConnectorManager
+	harness         *harness.Engine
+	ownsHarness     bool
 	previews        *devicePreviewCache
 	logProvider     func() string
 	wsPingInterval  time.Duration
@@ -174,6 +186,9 @@ func NewServer(cfg Config) (*Server, error) {
 		ai:              cfg.AI,
 		ee:              cfg.EE,
 		webrtc:          cfg.WebRTC,
+		plugins:         cfg.Plugins,
+		mcpConnectors:   cfg.MCPConnectors,
+		harness:         cfg.Harness,
 		logProvider:     cfg.LogProvider,
 		wsPingInterval:  pingInterval,
 		agentAckTimeout: ackTimeout,
@@ -229,12 +244,40 @@ func NewServer(cfg Config) (*Server, error) {
 		s.runner.SetEnforceWorkspaceQuota(true)
 	}
 
+	allowLocalExec := cfg.Auth.Mode() == auth.ModeLocal || strings.EqualFold(strings.TrimSpace(os.Getenv("AEROTEST_ALLOW_SCRIPT_PLUGINS")), "true")
+	allowPrivateCIDRs, _ := plugins.ParseCIDRList(os.Getenv("AEROTEST_WEBHOOK_ALLOW_PRIVATE_CIDRS"))
+	pluginsDir := strings.TrimSpace(cfg.PluginsDir)
+	if pluginsDir == "" && strings.TrimSpace(cfg.HomeDir) != "" {
+		pluginsDir = filepath.Join(cfg.HomeDir, "plugins")
+	}
+	if s.plugins == nil {
+		plugReg, pErr := plugins.NewRegistry(plugins.Config{
+			Store:              st,
+			PluginsDir:         pluginsDir,
+			AllowScriptPlugins: allowLocalExec,
+			AllowPrivateCIDRs:  allowPrivateCIDRs,
+		})
+		if pErr != nil {
+			shutdownCancel()
+			return nil, fmt.Errorf("httpapi: initialize plugin registry: %w", pErr)
+		}
+		s.plugins = plugReg
+	}
+	if s.mcpConnectors == nil {
+		s.mcpConnectors = mcp.NewConnectorManager(mcp.ConnectorManagerConfig{
+			Store:             st,
+			AllowStdio:        allowLocalExec,
+			AllowPrivateCIDRs: allowPrivateCIDRs,
+		})
+	}
+
 	s.mcp = mcp.NewServer(mcp.Config{
 		Version:          ver,
 		Hub:              s.hub,
 		Relay:            s.relay,
 		Store:            st,
 		EE:               s.ee,
+		Plugins:          s.plugins,
 		RegisterTransfer: s.registerTransfer,
 		DeleteTransfer:   s.deleteTransfer,
 		OnSessionRelease: func(sess hub.SessionRecord, ctrlSender hub.ControlSender, reason string) {
@@ -249,6 +292,17 @@ func NewServer(cfg Config) (*Server, error) {
 		},
 		RecordAudit: s.recordAudit,
 	})
+	s.mcp.SetPlugins(s.plugins)
+
+	if s.harness == nil {
+		s.harness = harness.NewEngine(harness.EngineConfig{
+			Store:         st,
+			DeviceOps:     &harnessDeviceOps{server: s, ctrl: devCtrl},
+			Plugins:       s.plugins,
+			MCPConnectors: s.mcpConnectors,
+		})
+		s.ownsHarness = true
+	}
 
 	s.hub.SetOnLeaseEvicted(s.handleLeaseEvicted)
 	s.registerRoutes()
@@ -280,6 +334,21 @@ func (s *Server) MCP() *mcp.Server {
 	return s.mcp
 }
 
+// Plugins returns the active zero-compile Plugin Registry.
+func (s *Server) Plugins() *plugins.Registry {
+	return s.plugins
+}
+
+// MCPConnectors returns the active Inbound External MCP ConnectorManager.
+func (s *Server) MCPConnectors() *mcp.ConnectorManager {
+	return s.mcpConnectors
+}
+
+// Harness returns the active AeroTest Agentic Harness Engine.
+func (s *Server) Harness() *harness.Engine {
+	return s.harness
+}
+
 // Close cancels all active hijacked WebSocket handlers and background control goroutines,
 // waiting until every handler has exited so underlying stores can be closed safely.
 func (s *Server) Close() error {
@@ -290,6 +359,9 @@ func (s *Server) Close() error {
 	}
 	s.wsMu.Unlock()
 
+	if s.ownsHarness && s.harness != nil {
+		s.harness.Close()
+	}
 	if s.ownsWebRTC && s.webrtc != nil {
 		_ = s.webrtc.Close()
 	}
@@ -387,6 +459,9 @@ func (s *Server) registerRoutes() {
 
 	// Phase 3 Open Core Enterprise (Multi-Tenant RBAC, SSO, Approvals, Audit, Watermark, Cloud Billing) & pion/webrtc Engine
 	s.registerPhase3EEAndWebRTCRoutes()
+
+	// v0.3.0 Agentic Harness, Bidirectional MCP Profiles/Connectors & Pluggable Plugins
+	s.registerV030Routes()
 }
 
 // ServeHTTP dispatches `/api/*` requests to Go 1.22+ `http.ServeMux` and non-API routes to the optional SPA handler.

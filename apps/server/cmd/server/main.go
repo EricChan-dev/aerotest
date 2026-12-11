@@ -145,6 +145,12 @@ func runWithContextAndLogs(
 	if homeDir == "" && filepath.Base(cfg.DataDir) == "data" {
 		homeDir = filepath.Dir(cfg.DataDir)
 	}
+	pluginsDir := os.Getenv("AEROTEST_PLUGINS_DIR")
+	if pluginsDir == "" {
+		if info, statErr := os.Stat("plugins"); statErr == nil && info.IsDir() {
+			pluginsDir = "plugins"
+		}
+	}
 
 	var logProvider func() string
 	if logBuf != nil {
@@ -160,6 +166,7 @@ func runWithContextAndLogs(
 		Relay:             relayMgr,
 		Store:             st,
 		HomeDir:           homeDir,
+		PluginsDir:        pluginsDir,
 		TrustedProxies:    cfg.TrustedProxies,
 		LogProvider:       logProvider,
 		Logger:            logger,

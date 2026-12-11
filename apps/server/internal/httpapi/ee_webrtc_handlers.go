@@ -20,6 +20,8 @@ func (s *Server) registerPhase3EEAndWebRTCRoutes() {
 	// Multi-Tenant Workspaces & Fine-Grained RBAC Members
 	s.apiMux.HandleFunc("GET /api/v1/ee/workspaces", s.handleEEListWorkspaces)
 	s.apiMux.HandleFunc("POST /api/v1/ee/workspaces", s.handleEECreateWorkspace)
+	s.apiMux.HandleFunc("PATCH /api/v1/workspaces/{id}/preferences", s.handleUpdateWorkspacePreferences)
+	s.apiMux.HandleFunc("PATCH /api/v1/ee/workspaces/{id}/preferences", s.handleUpdateWorkspacePreferences)
 	s.apiMux.HandleFunc("GET /api/v1/ee/workspaces/{id}/members", s.handleEEListWorkspaceMembers)
 	s.apiMux.HandleFunc("POST /api/v1/ee/workspaces/{id}/members", s.handleEEUpsertWorkspaceMember)
 	s.apiMux.HandleFunc("DELETE /api/v1/ee/workspaces/{id}/members/{userId}", s.handleEEDeleteWorkspaceMember)
@@ -89,6 +91,15 @@ func requiredPermissionForHTTPRequest(r *http.Request) ee.Permission {
 	case strings.HasPrefix(cleanPath, "/api/v1/ee/workspaces/") && strings.Contains(cleanPath, "/members"):
 		// Note: per-target-workspace admin check is also enforced inside the member handlers.
 		return ee.PermRead
+	case (strings.HasPrefix(cleanPath, "/api/v1/workspaces/") || strings.HasPrefix(cleanPath, "/api/v1/ee/workspaces/")) && strings.HasSuffix(cleanPath, "/preferences"):
+		// Per-target-workspace admin check is enforced inside handleUpdateWorkspacePreferences.
+		return ee.PermRead
+	case cleanPath == "/api/v1/mcp/profile",
+		strings.HasPrefix(cleanPath, "/api/v1/mcp/connectors"),
+		strings.HasPrefix(cleanPath, "/api/v1/plugins"):
+		return ee.PermWorkspaceAdmin
+	case strings.HasPrefix(cleanPath, "/api/v1/harness/"):
+		return ee.PermDeviceControl
 	case cleanPath == "/api/v1/ee/sso/config":
 		return ee.PermWorkspaceAdmin
 	case strings.HasPrefix(cleanPath, "/api/v1/ee/approvals/") && strings.HasSuffix(cleanPath, "/review"):
@@ -234,11 +245,67 @@ func (s *Server) handleEEListWorkspaces(w http.ResponseWriter, r *http.Request) 
 	if list == nil {
 		list = []store.WorkspaceRecord{}
 	}
+	for i := range list {
+		list[i].DefaultEntryMode = protocol.NormalizeWorkspaceEntryMode(list[i].DefaultEntryMode)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workspaces":        list,
 		"activeWorkspaceId": principal.WorkspaceID,
 		"role":              principal.Role,
 	})
+}
+
+func (s *Server) handleUpdateWorkspacePreferences(w http.ResponseWriter, r *http.Request) {
+	wsID := strings.TrimSpace(r.PathValue("id"))
+	principal, ok := s.authorizeWorkspacePathTarget(w, r, wsID, true)
+	if !ok {
+		return
+	}
+	st, ok := s.requireStore(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		DefaultEntryMode      *string `json:"defaultEntryMode"`
+		RequireBorrowApproval *bool   `json:"requireBorrowApproval"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.DefaultEntryMode == nil && req.RequireBorrowApproval == nil {
+		writeError(w, http.StatusBadRequest, "defaultEntryMode or requireBorrowApproval is required")
+		return
+	}
+	if req.DefaultEntryMode != nil {
+		normalized := protocol.NormalizeWorkspaceEntryMode(*req.DefaultEntryMode)
+		if _, err := st.SetWorkspaceDefaultEntryMode(r.Context(), wsID, normalized); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "workspace not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to update defaultEntryMode")
+			return
+		}
+	}
+	if req.RequireBorrowApproval != nil {
+		if err := st.SetWorkspaceBorrowApproval(r.Context(), wsID, *req.RequireBorrowApproval); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "workspace not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to update requireBorrowApproval")
+			return
+		}
+	}
+	updated, err := st.GetWorkspace(r.Context(), wsID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload workspace preferences")
+		return
+	}
+	updated.DefaultEntryMode = protocol.NormalizeWorkspaceEntryMode(updated.DefaultEntryMode)
+	s.recordAudit(r, principal, "workspace.preferences.update", "workspace", wsID, fmt.Sprintf("defaultEntryMode=%s requireBorrowApproval=%t", updated.DefaultEntryMode, updated.RequireBorrowApproval))
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleEECreateWorkspace(w http.ResponseWriter, r *http.Request) {
