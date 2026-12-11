@@ -9,7 +9,7 @@ bin/
 *.out
 coverage.txt
 
-# Node / Frontend / Desktop
+# Node / Frontend / Desktop / Docs Site
 node_modules/
 .pnpm-store/
 apps/web/dist/
@@ -19,6 +19,8 @@ apps/desktop/release/
 packages/protocol/ts/dist/
 apps/server/internal/webdist/dist/*
 !apps/server/internal/webdist/dist/.keep
+docs-site/.vitepress/dist/
+docs-site/.vitepress/cache/
 
 # Runtime Data & Local Cache
 .aerotest/
