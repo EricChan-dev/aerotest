@@ -91,7 +91,7 @@ AeroTest Agents continuously sample battery level and temperature (`batteryTempC
    AEROTEST_THERMAL_WEBHOOK_URL="http://192.168.10.50/api/pdu/cutoff" ./bin/aerotest-server
    ```
 
-   Whenever any device enters `high_temp` or `prolonged_full_charge`, AeroTest dispatches a JSON webhook payload (`serial`, `agentId`, `battery`, `batteryTempC`, `healthAlert`) so your smart PDU or programmable USB hub cuts charging power automatically to cool and discharge the battery (devices connected over LAN ADB/HDC Wi-Fi remain online even while charging power is cycled!).
+   Whenever any device enters `high_temp` or `prolonged_full_charge`, AeroTest dispatches a JSON webhook payload (`event`, `alert`, `serial`, `model`, `battery`, `batteryTempC`, `fullChargeSince`, `timestamp`) so your smart PDU or programmable USB hub cuts charging power automatically to cool and discharge the battery (devices connected over LAN ADB/HDC Wi-Fi remain online even while charging power is cycled!).
 
 ### Layer 3: Dummy-Battery Direct DC Power Modification (Zero-Cell Permanence)
 For dedicated, out-of-warranty Android regression benchmark phones running 365-day stress suites:

@@ -91,7 +91,7 @@ AeroTest Agent 在后台巡检中持续采集每台设备的实时电量与电�
    AEROTEST_THERMAL_WEBHOOK_URL="http://192.168.10.50/api/pdu/cutoff" ./bin/aerotest-server
    ```
 
-   一旦任一在线真机触发 `high_temp`（`>= 42°C`）或 `prolonged_full_charge`（`> 72h` 满电），AeroTest 将自动推送标准 JSON 告警事件（含 `serial`、`agentId`、`battery`、`batteryTempC`、`healthAlert`），联动智能 PDU 插座或程控 USB Hub 自动切断充电电源进行降温放电（注：切电源前若设备已开启同网段 ADB/HDC Wi-Fi 无线调试，断电放电期间依然可保持在线测试）。
+   一旦任一在线真机触发 `high_temp`（`>= 42°C`）或 `prolonged_full_charge`（`> 72h` 满电），AeroTest 将自动推送标准 JSON 告警事件（含 `event`、`alert`、`serial`、`model`、`battery`、`batteryTempC`、`fullChargeSince`、`timestamp`），联动智能 PDU 插座或程控 USB Hub 自动切断充电电源进行降温放电（注：切电源前若设备已开启同网段 ADB/HDC Wi-Fi 无线调试，断电放电期间依然可保持在线测试）。
 
 ### 防线三：核心回归专机「假电池直供电（Dummy Battery）」终极改装
 针对需要 **365 天不间断跑夜间高负载压力测试** 的专用 Android 基准机（已过保测试样机）：
