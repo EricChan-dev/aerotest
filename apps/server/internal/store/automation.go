@@ -176,7 +176,7 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 
 func (s *SQLiteStore) ensureColumnExists(ctx context.Context, table, column, definition string) error {
 	switch table {
-	case "devices", "projects", "test_cases":
+	case "devices", "projects", "test_cases", "workspaces":
 	default:
 		return fmt.Errorf("store: unexpected migration table %q", table)
 	}

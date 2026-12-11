@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
 	plan TEXT NOT NULL DEFAULT 'community',
+	default_entry_mode TEXT NOT NULL DEFAULT 'workbench',
 	max_concurrent_runs INTEGER NOT NULL DEFAULT 2,
 	monthly_ai_credits INTEGER NOT NULL DEFAULT 100,
 	used_ai_credits INTEGER NOT NULL DEFAULT 0,
@@ -219,6 +220,35 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	created_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mcp_outbound_profiles (
+	workspace_id TEXT PRIMARY KEY,
+	mode TEXT NOT NULL DEFAULT 'standard',
+	allowed_tools_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+	expose_plugin_tools INTEGER NOT NULL DEFAULT 1,
+	updated_at BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS mcp_external_connectors (
+	workspace_id TEXT NOT NULL,
+	id TEXT NOT NULL,
+	payload_json JSONB NOT NULL,
+	created_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL,
+	PRIMARY KEY (workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS installed_plugins (
+	workspace_id TEXT NOT NULL,
+	plugin_id TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT 'disk',
+	dir_path TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	manifest_json JSONB NOT NULL,
+	installed_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL,
+	PRIMARY KEY (workspace_id, plugin_id)
+);
+
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT '';
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS connection_type TEXT NOT NULL DEFAULT '';
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS wda_url TEXT NOT NULL DEFAULT '';
@@ -232,6 +262,8 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS updated_at BIGINT NOT NULL DEFAULT
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '';
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'P1';
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS tags_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS default_entry_mode TEXT NOT NULL DEFAULT 'workbench';
 
 CREATE INDEX IF NOT EXISTS idx_users_workspace ON users(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents(workspace_id);
@@ -248,6 +280,8 @@ CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members(user_
 CREATE INDEX IF NOT EXISTS idx_device_approvals_ws_status ON device_approvals(workspace_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_device_approvals_active ON device_approvals(workspace_id, serial, requester_user_id, status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_ws_time ON audit_logs(workspace_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcp_external_connectors_ws ON mcp_external_connectors(workspace_id, created_at ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_installed_plugins_ws ON installed_plugins(workspace_id, installed_at ASC, plugin_id ASC);
 `
 
 // OpenPostgres opens a pure-Go PostgreSQL connection pool via jackc/pgx/v5/stdlib,
@@ -335,14 +369,15 @@ func (s *PostgresStore) migrate(ctx context.Context) error {
 	seedPlan := resolveSeedWorkspacePlan()
 	if _, err := conn.ExecContext(ctx, `
 		INSERT INTO workspaces (
-			id, name, plan, max_concurrent_runs, monthly_ai_credits,
+			id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 			used_ai_credits, used_device_seconds, require_borrow_approval, created_at
-		) VALUES ($1, $2, $3, $4, $5, 0, 0, 0, $6)
+		) VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0, $7)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		protocol.DefaultWorkspaceID,
 		DefaultWorkspaceName,
 		seedPlan,
+		protocol.EntryModeWorkbench,
 		DefaultSeededMaxConcurrency,
 		DefaultSeededMonthlyCredits,
 		now,
@@ -1682,6 +1717,7 @@ func (s *PostgresStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord)
 	if ws.Plan == "" {
 		ws.Plan = protocol.WorkspacePlanCommunity
 	}
+	ws.DefaultEntryMode = protocol.NormalizeWorkspaceEntryMode(ws.DefaultEntryMode)
 	if ws.MaxConcurrentRuns <= 0 {
 		ws.MaxConcurrentRuns = defaultCommunityConcurrency
 	}
@@ -1701,13 +1737,14 @@ func (s *PostgresStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord)
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO workspaces (
-			id, name, plan, max_concurrent_runs, monthly_ai_credits,
+			id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 			used_ai_credits, used_device_seconds, require_borrow_approval, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`,
 		ws.ID,
 		ws.Name,
 		ws.Plan,
+		ws.DefaultEntryMode,
 		ws.MaxConcurrentRuns,
 		ws.MonthlyAICredits,
 		max(0, ws.UsedAICredits),
@@ -1727,7 +1764,7 @@ func (s *PostgresStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord)
 func (s *PostgresStore) GetWorkspace(ctx context.Context, id string) (WorkspaceRecord, error) {
 	id = normalizeWorkspace(id)
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, plan, max_concurrent_runs, monthly_ai_credits,
+		SELECT id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 		       used_ai_credits, used_device_seconds, require_borrow_approval, created_at
 		FROM workspaces
 		WHERE id = $1
@@ -1744,7 +1781,7 @@ func (s *PostgresStore) GetWorkspace(ctx context.Context, id string) (WorkspaceR
 
 func (s *PostgresStore) ListWorkspaces(ctx context.Context) ([]WorkspaceRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, plan, max_concurrent_runs, monthly_ai_credits,
+		SELECT id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 		       used_ai_credits, used_device_seconds, require_borrow_approval, created_at
 		FROM workspaces
 		ORDER BY CASE WHEN id = 'default' THEN 0 ELSE 1 END, created_at ASC, id ASC
@@ -1838,6 +1875,27 @@ func (s *PostgresStore) SetWorkspaceBorrowApproval(ctx context.Context, id strin
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *PostgresStore) SetWorkspaceDefaultEntryMode(ctx context.Context, id, entryMode string) (WorkspaceRecord, error) {
+	id = normalizeWorkspace(id)
+	mode := protocol.NormalizeWorkspaceEntryMode(entryMode)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workspaces
+		SET default_entry_mode = $1
+		WHERE id = $2
+	`, mode, id)
+	if err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("store: set default entry mode for %q: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("store: default entry mode rows affected: %w", err)
+	}
+	if n == 0 {
+		return WorkspaceRecord{}, ErrNotFound
+	}
+	return s.GetWorkspace(ctx, id)
 }
 
 func (s *PostgresStore) ConsumeWorkspaceAICredit(ctx context.Context, id string, delta int) (WorkspaceRecord, error) {
@@ -1977,7 +2035,7 @@ func (s *PostgresStore) ListUserWorkspaces(ctx context.Context, userID string) (
 		return []WorkspaceRecord{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id, w.name, w.plan, w.max_concurrent_runs, w.monthly_ai_credits,
+		SELECT w.id, w.name, w.plan, w.default_entry_mode, w.max_concurrent_runs, w.monthly_ai_credits,
 		       w.used_ai_credits, w.used_device_seconds, w.require_borrow_approval, w.created_at
 		FROM workspaces w
 		INNER JOIN workspace_members m ON m.workspace_id = w.id

@@ -116,6 +116,7 @@ type WorkspaceInfo struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Plan              string `json:"plan"`
+	DefaultEntryMode  string `json:"defaultEntryMode,omitempty"`
 	MaxConcurrentRuns int    `json:"maxConcurrentRuns"`
 	MonthlyAICredits  int    `json:"monthlyAiCredits"`
 	UsedAICredits     int    `json:"usedAiCredits"`

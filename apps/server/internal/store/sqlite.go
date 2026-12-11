@@ -86,8 +86,22 @@ type Store interface {
 	ListWorkspaces(ctx context.Context) ([]WorkspaceRecord, error)
 	UpdateWorkspaceBilling(ctx context.Context, id, plan string, maxConcurrentRuns, monthlyAICredits int, resetUsedCredits bool) (WorkspaceRecord, error)
 	SetWorkspaceBorrowApproval(ctx context.Context, id string, requireApproval bool) error
+	SetWorkspaceDefaultEntryMode(ctx context.Context, id, entryMode string) (WorkspaceRecord, error)
 	ConsumeWorkspaceAICredit(ctx context.Context, id string, delta int) (WorkspaceRecord, error)
 	AddWorkspaceDeviceSeconds(ctx context.Context, id string, seconds int64) (WorkspaceRecord, error)
+
+	GetMCPOutboundProfile(ctx context.Context, workspaceID string) (protocol.MCPOutboundProfile, error)
+	UpsertMCPOutboundProfile(ctx context.Context, profile protocol.MCPOutboundProfile) error
+
+	UpsertExternalMCPConnector(ctx context.Context, conn protocol.ExternalMCPConnector) error
+	GetExternalMCPConnector(ctx context.Context, workspaceID, id string) (protocol.ExternalMCPConnector, error)
+	ListExternalMCPConnectors(ctx context.Context, workspaceID string) ([]protocol.ExternalMCPConnector, error)
+	DeleteExternalMCPConnector(ctx context.Context, workspaceID, id string) error
+
+	UpsertInstalledPlugin(ctx context.Context, rec protocol.InstalledPluginRecord) error
+	GetInstalledPlugin(ctx context.Context, workspaceID, pluginID string) (protocol.InstalledPluginRecord, error)
+	ListInstalledPlugins(ctx context.Context, workspaceID string) ([]protocol.InstalledPluginRecord, error)
+	DeleteInstalledPlugin(ctx context.Context, workspaceID, pluginID string) error
 
 	UpsertWorkspaceMember(ctx context.Context, m protocol.WorkspaceMember) error
 	GetWorkspaceMember(ctx context.Context, workspaceID, userID string) (protocol.WorkspaceMember, error)

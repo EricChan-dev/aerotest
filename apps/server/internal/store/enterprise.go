@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
 	plan TEXT NOT NULL DEFAULT 'community',
+	default_entry_mode TEXT NOT NULL DEFAULT 'workbench',
 	max_concurrent_runs INTEGER NOT NULL DEFAULT 2,
 	monthly_ai_credits INTEGER NOT NULL DEFAULT 100,
 	used_ai_credits INTEGER NOT NULL DEFAULT 0,
@@ -103,19 +104,26 @@ func (s *SQLiteStore) migrateEnterprise(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, enterpriseSchemaDDL); err != nil {
 		return fmt.Errorf("store: migrate enterprise sqlite schema: %w", err)
 	}
+	if err := s.ensureColumnExists(ctx, "workspaces", "default_entry_mode", "TEXT NOT NULL DEFAULT 'workbench'"); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, v030SQLiteSchemaDDL); err != nil {
+		return fmt.Errorf("store: migrate v0.3.0 sqlite schema: %w", err)
+	}
 
 	now := time.Now().UnixMilli()
 	seedPlan := resolveSeedWorkspacePlan()
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO workspaces (
-			id, name, plan, max_concurrent_runs, monthly_ai_credits,
+			id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 			used_ai_credits, used_device_seconds, require_borrow_approval, created_at
-		) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?)
 		ON CONFLICT(id) DO NOTHING
 	`,
 		protocol.DefaultWorkspaceID,
 		DefaultWorkspaceName,
 		seedPlan,
+		protocol.EntryModeWorkbench,
 		DefaultSeededMaxConcurrency,
 		DefaultSeededMonthlyCredits,
 		now,
@@ -142,6 +150,7 @@ func scanWorkspaceRow(scanner interface{ Scan(dest ...any) error }) (WorkspaceRe
 		&rec.ID,
 		&rec.Name,
 		&rec.Plan,
+		&rec.DefaultEntryMode,
 		&rec.MaxConcurrentRuns,
 		&rec.MonthlyAICredits,
 		&rec.UsedAICredits,
@@ -151,6 +160,7 @@ func scanWorkspaceRow(scanner interface{ Scan(dest ...any) error }) (WorkspaceRe
 	); err != nil {
 		return WorkspaceRecord{}, err
 	}
+	rec.DefaultEntryMode = protocol.NormalizeWorkspaceEntryMode(rec.DefaultEntryMode)
 	rec.RequireBorrowApproval = requireApproval != 0
 	rec.UsedDeviceMinutes = secondsToBillableMinutes(rec.UsedDeviceSeconds)
 	return rec, nil
@@ -168,6 +178,7 @@ func (s *SQLiteStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord) e
 	if ws.Plan == "" {
 		ws.Plan = protocol.WorkspacePlanCommunity
 	}
+	ws.DefaultEntryMode = protocol.NormalizeWorkspaceEntryMode(ws.DefaultEntryMode)
 	if ws.MaxConcurrentRuns <= 0 {
 		ws.MaxConcurrentRuns = defaultCommunityConcurrency
 	}
@@ -187,13 +198,14 @@ func (s *SQLiteStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord) e
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO workspaces (
-			id, name, plan, max_concurrent_runs, monthly_ai_credits,
+			id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 			used_ai_credits, used_device_seconds, require_borrow_approval, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		ws.ID,
 		ws.Name,
 		ws.Plan,
+		ws.DefaultEntryMode,
 		ws.MaxConcurrentRuns,
 		ws.MonthlyAICredits,
 		max(0, ws.UsedAICredits),
@@ -213,7 +225,7 @@ func (s *SQLiteStore) CreateWorkspace(ctx context.Context, ws WorkspaceRecord) e
 func (s *SQLiteStore) GetWorkspace(ctx context.Context, id string) (WorkspaceRecord, error) {
 	id = normalizeWorkspace(id)
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, plan, max_concurrent_runs, monthly_ai_credits,
+		SELECT id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 		       used_ai_credits, used_device_seconds, require_borrow_approval, created_at
 		FROM workspaces
 		WHERE id = ?
@@ -230,7 +242,7 @@ func (s *SQLiteStore) GetWorkspace(ctx context.Context, id string) (WorkspaceRec
 
 func (s *SQLiteStore) ListWorkspaces(ctx context.Context) ([]WorkspaceRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, plan, max_concurrent_runs, monthly_ai_credits,
+		SELECT id, name, plan, default_entry_mode, max_concurrent_runs, monthly_ai_credits,
 		       used_ai_credits, used_device_seconds, require_borrow_approval, created_at
 		FROM workspaces
 		ORDER BY CASE WHEN id = 'default' THEN 0 ELSE 1 END, created_at ASC, id ASC
@@ -324,6 +336,27 @@ func (s *SQLiteStore) SetWorkspaceBorrowApproval(ctx context.Context, id string,
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *SQLiteStore) SetWorkspaceDefaultEntryMode(ctx context.Context, id, entryMode string) (WorkspaceRecord, error) {
+	id = normalizeWorkspace(id)
+	mode := protocol.NormalizeWorkspaceEntryMode(entryMode)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workspaces
+		SET default_entry_mode = ?
+		WHERE id = ?
+	`, mode, id)
+	if err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("store: set default entry mode for %q: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("store: default entry mode rows affected: %w", err)
+	}
+	if n == 0 {
+		return WorkspaceRecord{}, ErrNotFound
+	}
+	return s.GetWorkspace(ctx, id)
 }
 
 func (s *SQLiteStore) ConsumeWorkspaceAICredit(ctx context.Context, id string, delta int) (WorkspaceRecord, error) {
@@ -463,7 +496,7 @@ func (s *SQLiteStore) ListUserWorkspaces(ctx context.Context, userID string) ([]
 		return []WorkspaceRecord{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id, w.name, w.plan, w.max_concurrent_runs, w.monthly_ai_credits,
+		SELECT w.id, w.name, w.plan, w.default_entry_mode, w.max_concurrent_runs, w.monthly_ai_credits,
 		       w.used_ai_credits, w.used_device_seconds, w.require_borrow_approval, w.created_at
 		FROM workspaces w
 		INNER JOIN workspace_members m ON m.workspace_id = w.id

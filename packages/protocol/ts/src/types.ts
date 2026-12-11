@@ -709,6 +709,7 @@ export interface WorkspaceInfo {
   id: string;
   name: string;
   plan: WorkspacePlan | string;
+  defaultEntryMode?: WorkspaceEntryMode | string;
   maxConcurrentRuns: number;
   monthlyAiCredits: number;
   usedAiCredits: number;
@@ -801,4 +802,227 @@ export interface WebRTCAnswerResponse {
   sdp: string;
   type: string;
   iceServers: WebRTCICEServer[];
+}
+
+// --- v0.3.0: Workspace Entry Mode, Bidirectional MCP, Pluggable Plugins & Agentic Harness ---
+
+export type WorkspaceEntryMode =
+  | "workbench"
+  | "hub"
+  | "automation"
+  | "extensions";
+
+export const ENTRY_MODE_WORKBENCH: WorkspaceEntryMode = "workbench";
+export const ENTRY_MODE_HUB: WorkspaceEntryMode = "hub";
+export const ENTRY_MODE_AUTOMATION: WorkspaceEntryMode = "automation";
+export const ENTRY_MODE_EXTENSIONS: WorkspaceEntryMode = "extensions";
+
+export function normalizeWorkspaceEntryMode(
+  raw?: string | null
+): WorkspaceEntryMode {
+  const mode = (raw ?? "").trim().toLowerCase();
+  if (
+    mode === "workbench" ||
+    mode === "hub" ||
+    mode === "automation" ||
+    mode === "extensions"
+  ) {
+    return mode;
+  }
+  return "workbench";
+}
+
+export type MCPProfileMode = "readonly" | "standard" | "full" | "custom";
+
+export const MCP_PROFILE_READONLY: MCPProfileMode = "readonly";
+export const MCP_PROFILE_STANDARD: MCPProfileMode = "standard";
+export const MCP_PROFILE_FULL: MCPProfileMode = "full";
+export const MCP_PROFILE_CUSTOM: MCPProfileMode = "custom";
+
+export function normalizeMCPProfileMode(raw?: string | null): MCPProfileMode {
+  const mode = (raw ?? "").trim().toLowerCase();
+  if (
+    mode === "readonly" ||
+    mode === "standard" ||
+    mode === "full" ||
+    mode === "custom"
+  ) {
+    return mode;
+  }
+  return "standard";
+}
+
+export interface MCPOutboundProfile {
+  workspaceId: string;
+  mode: MCPProfileMode;
+  allowedTools?: string[];
+  exposePluginTools: boolean;
+  updatedAt: number;
+}
+
+export type ExternalMCPTransport = "http" | "stdio";
+
+export interface ExternalToolSummary {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface ExternalMCPConnector {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  transport: ExternalMCPTransport;
+  endpointUrl?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  timeoutMs: number;
+  cachedTools?: ExternalToolSummary[];
+  lastSyncAt?: number;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PluginKind = "preset-skill" | "webhook-tool" | "script-runner";
+
+export type PluginHookEvent =
+  | "onTaskStart"
+  | "onStepError"
+  | "onCrashDetected"
+  | "onThermalAlert"
+  | "afterTaskComplete";
+
+export interface PluginPresetSpec {
+  id: string;
+  title: string;
+  description?: string;
+  prompt: string;
+  category?: string;
+  suggestedMaxSteps?: number;
+}
+
+export interface PluginToolSpec {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+  endpointUrl?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  runtime?: string;
+  scriptPath?: string;
+  compositeSteps?: TestStep[];
+}
+
+export interface PluginHookSpec {
+  event: PluginHookEvent;
+  endpointUrl?: string;
+  secret?: string;
+  runtime?: string;
+  scriptPath?: string;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  author?: string;
+  kind: PluginKind;
+  description?: string;
+  enabled: boolean;
+  exposeToMcp: boolean;
+  systemPromptSnippet?: string;
+  presets?: PluginPresetSpec[];
+  tools?: PluginToolSpec[];
+  hooks?: PluginHookSpec[];
+}
+
+export type InstalledPluginSource = "disk" | "store";
+
+export interface InstalledPluginRecord {
+  workspaceId: string;
+  pluginId: string;
+  source: InstalledPluginSource | string;
+  dirPath?: string;
+  enabled: boolean;
+  manifest: PluginManifest;
+  installedAt: number;
+  updatedAt: number;
+}
+
+export type HarnessSessionStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "WAITING_HUMAN"
+  | "PAUSED"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface HarnessPreset {
+  id: string;
+  title: string;
+  description?: string;
+  prompt: string;
+  category?: string;
+  suggestedMaxSteps: number;
+  sourcePluginId?: string;
+}
+
+export interface HarnessStep {
+  index: number;
+  phase: string;
+  thought: string;
+  toolName?: string;
+  toolSource?: string;
+  toolInput?: Record<string, unknown>;
+  toolOutput?: string;
+  status: string;
+  error?: string;
+  screenshotBase64?: string;
+  recordedStep?: TestStep;
+  startedAt: number;
+  durationMs: number;
+}
+
+export interface HarnessMessage {
+  role: string;
+  content: string;
+  timestamp: number;
+}
+
+export interface HarnessSession {
+  id: string;
+  workspaceId: string;
+  projectId?: string;
+  primarySerial: string;
+  secondarySerials?: string[];
+  presetId?: string;
+  goal: string;
+  status: HarnessSessionStatus;
+  waitReason?: string;
+  summary?: string;
+  maxSteps: number;
+  currentStep: number;
+  plannerMode: string;
+  messages?: HarnessMessage[];
+  steps?: HarnessStep[];
+  exportedCaseId?: string;
+  createdBy?: string;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export interface HarnessEvent {
+  seq: number;
+  type: string;
+  timestamp: number;
+  session?: HarnessSession;
+  step?: HarnessStep;
+  message?: string;
 }

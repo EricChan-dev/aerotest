@@ -187,6 +187,10 @@ func TestPostgresDDLAndUniqueViolationClassification(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS workspace_members",
 		"CREATE TABLE IF NOT EXISTS device_approvals",
 		"CREATE TABLE IF NOT EXISTS audit_logs",
+		"CREATE TABLE IF NOT EXISTS mcp_outbound_profiles",
+		"CREATE TABLE IF NOT EXISTS mcp_external_connectors",
+		"CREATE TABLE IF NOT EXISTS installed_plugins",
+		"ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS default_entry_mode",
 	}
 	for _, needle := range requiredTables {
 		if !strings.Contains(postgresSchemaDDL, needle) {
@@ -206,6 +210,7 @@ func TestPostgresDDLAndUniqueViolationClassification(t *testing.T) {
 		"added_at BIGINT",
 		"reviewed_at BIGINT",
 		"expires_at BIGINT",
+		"installed_at BIGINT",
 	} {
 		if !strings.Contains(postgresSchemaDDL, tsCol) {
 			t.Fatalf("postgresSchemaDDL must declare %q as 64-bit BIGINT", tsCol)
@@ -664,5 +669,100 @@ func runSharedStoreContractSuite(t *testing.T, st Store) {
 	}
 	if logs, err := st.ListAuditLogs(ctx, ws.ID, "ha.verify", 10); err != nil || len(logs) != 1 {
 		t.Fatalf("ListAuditLogs() = %+v, err=%v", logs, err)
+	}
+
+	// 7. v0.3.0 Workspace DefaultEntryMode, Outbound MCP Profile, External MCP Connectors & Installed Plugins
+	if defWS.DefaultEntryMode != protocol.EntryModeWorkbench {
+		t.Fatalf("default workspace DefaultEntryMode = %q, want %q", defWS.DefaultEntryMode, protocol.EntryModeWorkbench)
+	}
+	updatedEntryWS, err := st.SetWorkspaceDefaultEntryMode(ctx, ws.ID, "  AUTOMATION ")
+	if err != nil || updatedEntryWS.DefaultEntryMode != protocol.EntryModeAutomation {
+		t.Fatalf("SetWorkspaceDefaultEntryMode() = %+v, err=%v", updatedEntryWS, err)
+	}
+	if _, err := st.SetWorkspaceDefaultEntryMode(ctx, "ws_missing_v030", protocol.EntryModeHub); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetWorkspaceDefaultEntryMode(missing) = %v, want ErrNotFound", err)
+	}
+
+	unconfProfile, err := st.GetMCPOutboundProfile(ctx, ws.ID)
+	if err != nil || unconfProfile.Mode != protocol.MCPProfileStandard || !unconfProfile.ExposePluginTools || unconfProfile.UpdatedAt != 0 {
+		t.Fatalf("GetMCPOutboundProfile(default fallback) = %+v, err=%v", unconfProfile, err)
+	}
+	if err := st.UpsertMCPOutboundProfile(ctx, protocol.MCPOutboundProfile{
+		WorkspaceID:       ws.ID,
+		Mode:              protocol.MCPProfileCustom,
+		AllowedTools:      []string{"list_devices", "dump_ui"},
+		ExposePluginTools: false,
+		UpdatedAt:         1700003000000,
+	}); err != nil {
+		t.Fatalf("UpsertMCPOutboundProfile: %v", err)
+	}
+	savedProfile, err := st.GetMCPOutboundProfile(ctx, ws.ID)
+	if err != nil || savedProfile.Mode != protocol.MCPProfileCustom || savedProfile.ExposePluginTools || len(savedProfile.AllowedTools) != 2 {
+		t.Fatalf("GetMCPOutboundProfile(saved) = %+v, err=%v", savedProfile, err)
+	}
+
+	if emptyConns, err := st.ListExternalMCPConnectors(ctx, ws.ID); err != nil || emptyConns == nil || len(emptyConns) != 0 {
+		t.Fatalf("ListExternalMCPConnectors(empty) = %#v, err=%v", emptyConns, err)
+	}
+	extConn := protocol.ExternalMCPConnector{
+		ID:          "conn_ha_1",
+		WorkspaceID: ws.ID,
+		Name:        "HA Jira MCP",
+		Enabled:     true,
+		Transport:   protocol.ExternalMCPTransportHTTP,
+		EndpointURL: "https://mcp.ha.internal/sse",
+		TimeoutMs:   10000,
+		CreatedAt:   1700003100000,
+		UpdatedAt:   1700003100000,
+	}
+	if err := st.UpsertExternalMCPConnector(ctx, extConn); err != nil {
+		t.Fatalf("UpsertExternalMCPConnector: %v", err)
+	}
+	if gotConn, err := st.GetExternalMCPConnector(ctx, ws.ID, extConn.ID); err != nil || gotConn.Name != extConn.Name {
+		t.Fatalf("GetExternalMCPConnector() = %+v, err=%v", gotConn, err)
+	}
+	if conns, err := st.ListExternalMCPConnectors(ctx, ws.ID); err != nil || len(conns) != 1 {
+		t.Fatalf("ListExternalMCPConnectors() = %+v, err=%v", conns, err)
+	}
+	if err := st.DeleteExternalMCPConnector(ctx, ws.ID, extConn.ID); err != nil {
+		t.Fatalf("DeleteExternalMCPConnector: %v", err)
+	}
+	if err := st.DeleteExternalMCPConnector(ctx, ws.ID, extConn.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteExternalMCPConnector(already deleted) = %v, want ErrNotFound", err)
+	}
+
+	if emptyPlugins, err := st.ListInstalledPlugins(ctx, ws.ID); err != nil || emptyPlugins == nil || len(emptyPlugins) != 0 {
+		t.Fatalf("ListInstalledPlugins(empty) = %#v, err=%v", emptyPlugins, err)
+	}
+	instPlugin := protocol.InstalledPluginRecord{
+		WorkspaceID: ws.ID,
+		PluginID:    "crash-triage",
+		Source:      "store",
+		Enabled:     true,
+		Manifest: protocol.PluginManifest{
+			ID:          "crash-triage",
+			Name:        "Crash Triage",
+			Version:     "0.3.0",
+			Kind:        protocol.PluginKindPresetSkill,
+			Enabled:     true,
+			ExposeToMCP: true,
+		},
+		InstalledAt: 1700003200000,
+		UpdatedAt:   1700003200000,
+	}
+	if err := st.UpsertInstalledPlugin(ctx, instPlugin); err != nil {
+		t.Fatalf("UpsertInstalledPlugin: %v", err)
+	}
+	if gotPlugin, err := st.GetInstalledPlugin(ctx, ws.ID, instPlugin.PluginID); err != nil || gotPlugin.Manifest.Name != "Crash Triage" {
+		t.Fatalf("GetInstalledPlugin() = %+v, err=%v", gotPlugin, err)
+	}
+	if plugins, err := st.ListInstalledPlugins(ctx, ws.ID); err != nil || len(plugins) != 1 {
+		t.Fatalf("ListInstalledPlugins() = %+v, err=%v", plugins, err)
+	}
+	if err := st.DeleteInstalledPlugin(ctx, ws.ID, instPlugin.PluginID); err != nil {
+		t.Fatalf("DeleteInstalledPlugin: %v", err)
+	}
+	if err := st.DeleteInstalledPlugin(ctx, ws.ID, instPlugin.PluginID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteInstalledPlugin(already deleted) = %v, want ErrNotFound", err)
 	}
 }
