@@ -9,7 +9,7 @@
 1. **基础路径**：所有 API 均挂载在 `/api/v1` 前缀下，请求与响应体默认采用 `application/json; charset=utf-8`。
 2. **三种鉴权通道**：
    - **`local` 环回免密模式**：当 `aerotest-server` 仅监听 `127.0.0.1` / `localhost` / `::1` 且 `--mode` 为 `auto` 或 `local` 时，所有 API 自动赋予本地管理员上下文，免传 Token。
-   - **`server` JWT Bearer 模式**：非环回模式下，通过 `POST /api/v1/auth/login`（或 SSO 登录）获取 JWT，后续 HTTP 请求携带请求头 `Authorization: Bearer <jwt>`（支持通过 `X-Workspace-ID: <wsId>` 切换当前多租户工作区上下文）。
+   - **`server` JWT Bearer 模式**：非环回模式下，通过 `POST /api/v1/auth/login`（或 SSO 登录）获取 JWT，后续 HTTP 请求携带请求头 `Authorization: Bearer <jwt>`（支持通过请求头 `X-AeroTest-Workspace: <wsId>` 或查询参数 `?workspaceId=<wsId>` 切换当前多租户工作区上下文）。
    - **浏览器 WebSocket 一次性票据 (`ws-ticket`)**：由于浏览器原生 `new WebSocket(url)` 无法自定义 `Authorization` 头，前端可先调用 `POST /api/v1/auth/ws-ticket` 换取短效一次性 `ticket`，再通过 `?ticket=<ticket>` 建立安全 WebSocket 连接。
    - **CI Webhook 专属密钥**：`POST /api/v1/webhooks/suites/{id}/trigger` 免 JWT，使用套件专属 `X-AeroTest-Webhook-Token` 请求头或 `?token=` 查询参数完成恒定时间鉴权。
 
@@ -22,7 +22,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | 存活与就绪探针，返回 `ok`、`version`、`mode`、`storageDriver` (`sqlite`/`postgres`)、`coordinatorDriver` (`memory`/`redis`) |
-| `GET` | `/api/v1/auth/mode` | 查询当前实例鉴权模式（`local`/`server`）及是否已完成首次管理员初始化 |
+| `GET` | `/api/v1/auth/mode` | 查询当前实例鉴权状态响应（`mode`: `"loopback"` / `"password"`，`setupRequired`，`authenticated`） |
 | `POST` | `/api/v1/auth/setup` | `server` 模式首次启动时初始化首个 `super_admin` 账号密码 |
 | `POST` | `/api/v1/auth/login` | 账号密码登录并签发 JWT |
 | `POST` | `/api/v1/auth/logout` | 退出当前登录会话 |

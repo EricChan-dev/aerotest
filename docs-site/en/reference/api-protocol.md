@@ -9,7 +9,7 @@ This reference documents AeroTest v0.2.0's complete HTTP REST / WebSocket API ca
 1. **Base Prefix**: All endpoints reside under `/api/v1` and exchange UTF-8 `application/json` unless otherwise noted.
 2. **Authentication Modes**:
    - **`local` Loopback Passwordless Mode**: When `aerotest-server` binds strictly to `127.0.0.1` / `localhost` / `::1` with `--mode=auto` or `local`, requests run under a local admin principal without tokens.
-   - **`server` JWT Bearer Mode**: Authenticate via `POST /api/v1/auth/login` (or SSO) and pass `Authorization: Bearer <jwt>` on subsequent HTTP calls (pass `X-Workspace-ID: <wsId>` to scope multi-tenant workspace calls).
+   - **`server` JWT Bearer Mode**: Authenticate via `POST /api/v1/auth/login` (or SSO) and pass `Authorization: Bearer <jwt>` on subsequent HTTP calls (pass header `X-AeroTest-Workspace: <wsId>` or query fallback `?workspaceId=<wsId>` to scope multi-tenant workspace calls).
    - **Browser WebSocket One-Time Ticket (`ws-ticket`)**: Exchange your JWT via `POST /api/v1/auth/ws-ticket` for a short-lived single-use `ticket`, then connect WebSockets with `?ticket=<ticket>`.
    - **CI Webhook Token**: `POST /api/v1/webhooks/suites/{id}/trigger` authenticates without a user JWT via constant-time verification of header `X-AeroTest-Webhook-Token` or query parameter `?token=<webhookToken>`.
 
@@ -22,7 +22,7 @@ This reference documents AeroTest v0.2.0's complete HTTP REST / WebSocket API ca
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Liveness & readiness probe returning `ok`, `version`, `mode`, `storageDriver` (`sqlite`/`postgres`), and `coordinatorDriver` (`memory`/`redis`) |
-| `GET` | `/api/v1/auth/mode` | Query active auth mode (`local`/`server`) and initial admin setup status |
+| `GET` | `/api/v1/auth/mode` | Query active auth mode contract (`mode`: `"loopback"` / `"password"`, `setupRequired`, `authenticated`) |
 | `POST` | `/api/v1/auth/setup` | Bootstrap the initial `super_admin` account on first `server`-mode boot |
 | `POST` | `/api/v1/auth/login` | Authenticate with username/password and receive a signed JWT |
 | `POST` | `/api/v1/auth/logout` | Invalidate current auth session |
