@@ -6,7 +6,12 @@ import { setAccessToken, setCachedAuthMode } from "./lib/api";
 import { copyTextToHostClipboard } from "./lib/clipboard";
 import { useAuthStore } from "./stores/authStore";
 import { useDeviceStore } from "./stores/deviceStore";
+import {
+  PREFERRED_NAV_STORAGE_KEY,
+  useNavigationStore,
+} from "./stores/navigationStore";
 import { useThemeStore } from "./stores/themeStore";
+import { useWorkspaceStore } from "./stores/workspaceStore";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -52,7 +57,7 @@ async function flushAsync(): Promise<void> {
   });
 }
 
-describe("AeroTest React 19 Desktop Studio UI", () => {
+describe("AeroTest v0.3.0 Precision Studio UI", () => {
   let container: HTMLDivElement;
   let root: Root | null = null;
   const OriginalWebSocket = globalThis.WebSocket;
@@ -61,9 +66,18 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
     FakeEventsWebSocket.instances = [];
     globalThis.WebSocket = FakeEventsWebSocket as unknown as typeof WebSocket;
 
+    window.localStorage.removeItem(PREFERRED_NAV_STORAGE_KEY);
+    window.localStorage.removeItem("aerotest_theme_v3");
     setAccessToken(null);
     setCachedAuthMode(null);
     useDeviceStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+    useNavigationStore.setState({
+      activeView: "workbench",
+      hasExplicitUserPreference: false,
+      commandPaletteOpen: false,
+    });
+    useThemeStore.getState().setTheme("light");
     useAuthStore.setState({
       mode: null,
       setupRequired: false,
@@ -86,12 +100,13 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
       root = null;
     }
     useDeviceStore.getState().reset();
+    useWorkspaceStore.getState().reset();
     container.remove();
     globalThis.WebSocket = OriginalWebSocket;
     vi.restoreAllMocks();
   });
 
-  it("auto-enters DeviceHubPage in loopback mode and renders Qin 2 Pro card + live WS updates", async () => {
+  it("auto-enters StudioShell Workbench in loopback mode, switches to DeviceHubPage, and handles live WS updates", async () => {
     const qinDevice = {
       serial: "Qin2Pro1911000823",
       workspaceId: "default",
@@ -126,10 +141,50 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
           { status: 200 }
         );
       }
+      if (url.endsWith("/api/v1/ee/workspaces")) {
+        return new Response(
+          JSON.stringify({
+            workspaces: [
+              {
+                id: "default",
+                name: "默认工作区",
+                plan: "community",
+                defaultEntryMode: "workbench",
+                maxConcurrentRuns: 4,
+                monthlyAiCredits: 1000,
+                usedAiCredits: 0,
+                usedDeviceMinutes: 0,
+                createdAt: 0,
+              },
+            ],
+            activeWorkspaceId: "default",
+            role: "admin",
+          }),
+          { status: 200 }
+        );
+      }
       if (url.endsWith("/api/v1/devices")) {
         return new Response(JSON.stringify({ devices: [qinDevice] }), {
           status: 200,
         });
+      }
+      if (url.endsWith("/api/v1/harness/presets")) {
+        return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
+      if (url.includes("/api/v1/harness/sessions")) {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/plugins")) {
+        return new Response(
+          JSON.stringify({ plugins: [], allowScriptPlugins: false }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/mcp/connectors")) {
+        return new Response(
+          JSON.stringify({ connectors: [], allowStdio: false }),
+          { status: 200 }
+        );
       }
       return new Response(JSON.stringify({ error: "not found" }), {
         status: 404,
@@ -146,12 +201,25 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
     });
     await flushAsync();
 
+    // Default entry is AI Workbench inside StudioShell v0.3.0
+    expect(container.querySelector('[data-testid="studio-shell"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="workbench-page"]')).not.toBeNull();
     expect(container.textContent).toContain("AeroTest");
-    expect(container.textContent).toContain("v0.1.0");
-    expect(container.textContent).toContain("本机直连");
+    expect(container.textContent).toContain("v0.3.0");
+    expect(container.textContent).toContain("支付回归主力机");
+
+    // Switch to Device Hub via ActivityRail
+    const hubNavBtn = container.querySelector(
+      '[data-testid="rail-nav-hub"]'
+    ) as HTMLButtonElement;
+    expect(hubNavBtn).not.toBeNull();
+    await act(async () => {
+      hubNavBtn.click();
+    });
+    await flushAsync();
+
     expect(container.textContent).toContain("Qin 2 Pro");
     expect(container.textContent).toContain("Qin2Pro1911000823");
-    expect(container.textContent).toContain("支付回归主力机");
     expect(container.textContent).toContain("Android 9");
     expect(container.textContent).toContain("API 28");
     expect(container.textContent).toContain("576×1440");
@@ -185,11 +253,10 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
 
     expect(container.textContent).toContain("实时同步");
     expect(container.textContent).toContain("使用中 · Alice");
-    // Admin user can force-takeover a busy device
     expect(container.textContent).toContain("强制接管");
   });
 
-  it("renders initial admin setup in server setupRequired mode and transitions to DeviceHubPage on completion", async () => {
+  it("renders initial admin setup in server setupRequired mode, transitions on completion, and supports logout", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/v1/auth/mode")) {
@@ -216,13 +283,56 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
           { status: 200 }
         );
       }
+      if (url.endsWith("/api/v1/auth/logout") && init?.method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
       if (url.endsWith("/api/v1/devices")) {
         return new Response(JSON.stringify({ devices: [] }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/ee/workspaces")) {
+        return new Response(
+          JSON.stringify({
+            workspaces: [
+              {
+                id: "default",
+                name: "默认工作区",
+                plan: "community",
+                defaultEntryMode: "workbench",
+                maxConcurrentRuns: 4,
+                monthlyAiCredits: 1000,
+                usedAiCredits: 0,
+                usedDeviceMinutes: 0,
+                createdAt: 0,
+              },
+            ],
+            activeWorkspaceId: "default",
+            role: "admin",
+          }),
+          { status: 200 }
+        );
       }
       if (url.endsWith("/api/v1/auth/ws-ticket")) {
         return new Response(JSON.stringify({ ticket: "tkt_1" }), {
           status: 200,
         });
+      }
+      if (url.endsWith("/api/v1/harness/presets")) {
+        return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
+      if (url.includes("/api/v1/harness/sessions")) {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/plugins")) {
+        return new Response(
+          JSON.stringify({ plugins: [], allowScriptPlugins: false }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/mcp/connectors")) {
+        return new Response(
+          JSON.stringify({ connectors: [], allowStdio: false }),
+          { status: 200 }
+        );
       }
       return new Response(JSON.stringify({ error: "not found" }), {
         status: 404,
@@ -237,9 +347,8 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
 
     expect(container.textContent).toContain("初始化 AeroTest 管理员");
     expect(container.textContent).toContain("确认登录密码");
-    expect(container.textContent).not.toContain("暂未发现已接入的 Android 真机");
 
-    // Complete setup via store action & verify immediate transition to DeviceHubPage empty state
+    // Complete setup via store action & verify immediate transition to Workbench empty state
     await act(async () => {
       const ok = await useAuthStore
         .getState()
@@ -248,11 +357,24 @@ describe("AeroTest React 19 Desktop Studio UI", () => {
     });
     await flushAsync();
 
-    expect(container.textContent).toContain("暂未发现已接入的 Android 真机");
+    expect(container.querySelector('[data-testid="workbench-page"]')).not.toBeNull();
+    expect(container.textContent).toContain("暂无在线真机接入");
     expect(container.textContent).toContain("adb devices");
+
+    // Verify logout button in ActivityRail returns to AuthPage
+    const logoutBtn = container.querySelector(
+      '[data-testid="rail-logout-btn"]'
+    ) as HTMLButtonElement;
+    expect(logoutBtn).not.toBeNull();
+    await act(async () => {
+      logoutBtn.click();
+    });
+    await flushAsync();
+
+    expect(useAuthStore.getState().authenticated).toBe(false);
   });
 
-  it("supports theme persistence and non-HTTPS LAN clipboard execCommand fallback", async () => {
+  it("supports theme persistence (aerotest_theme_v3) and non-HTTPS LAN clipboard execCommand fallback", async () => {
     useThemeStore.getState().setTheme("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(window.localStorage.getItem("aerotest_theme_v3")).toBe("dark");

@@ -465,7 +465,7 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
 
     // Navigate to AutomationPage
     const navAutoBtn = container.querySelector(
-      '[data-testid="nav-tab-automation"]'
+      '[data-testid="rail-nav-automation"]'
     ) as HTMLButtonElement;
     await act(async () => {
       navAutoBtn.click();
@@ -1065,7 +1065,15 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
     });
     await flushUi();
 
-    // Click "立即远控" -> receives 403 APPROVAL_REQUIRED -> opens borrow-approval-modal
+    // Switch to Device Hub via ActivityRail, then click "立即远控" -> receives 403 APPROVAL_REQUIRED -> opens borrow-approval-modal
+    const hubNavBtn = container.querySelector(
+      '[data-testid="rail-nav-hub"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      hubNavBtn.click();
+    });
+    await flushUi();
+
     const connectBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.includes("立即远控")
     ) as HTMLButtonElement;
@@ -1380,7 +1388,7 @@ describe("Phase 3 React 19 Frontend: AI Suite, WebRTC P2P, Watermark & Enterpris
     await flushUi();
 
     const navAutoBtn = container.querySelector(
-      '[data-testid="nav-tab-automation"]'
+      '[data-testid="rail-nav-automation"]'
     ) as HTMLButtonElement;
     await act(async () => {
       navAutoBtn.click();

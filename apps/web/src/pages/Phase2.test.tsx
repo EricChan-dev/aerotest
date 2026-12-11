@@ -366,6 +366,15 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     });
     await flushUi();
 
+    // Switch to Device Hub via ActivityRail
+    const hubNavBtn0 = container.querySelector(
+      '[data-testid="rail-nav-hub"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      hubNavBtn0.click();
+    });
+    await flushUi();
+
     // Both Qin 2 Pro (Android) and iPhone 6s (iOS) appear initially
     expect(container.textContent).toContain("Qin 2 Pro");
     expect(container.textContent).toContain("iPhone 6s");
@@ -412,7 +421,7 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     });
 
     const openUpdaterBtn = container.querySelector(
-      '[data-testid="open-updater-diag-btn"]'
+      '[data-testid="rail-open-updater-diag"]'
     ) as HTMLButtonElement;
     await act(async () => {
       openUpdaterBtn.click();
@@ -571,7 +580,15 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     });
     await flushUi();
 
-    // Start remote session on Qin 2 Pro
+    // Switch to Device Hub via ActivityRail, then start remote session on Qin 2 Pro
+    const hubNavBtn = container.querySelector(
+      '[data-testid="rail-nav-hub"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      hubNavBtn.click();
+    });
+    await flushUi();
+
     const connectBtns = Array.from(
       container.querySelectorAll("button")
     ).filter((b) => b.textContent?.includes("立即远控"));
@@ -805,9 +822,9 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     });
     await flushUi();
 
-    // Navigate to top-bar 「自动化与报告」 tab
+    // Navigate to ActivityRail 「测试工程与套件」 tab
     const navAutoBtn = container.querySelector(
-      '[data-testid="nav-tab-automation"]'
+      '[data-testid="rail-nav-automation"]'
     ) as HTMLButtonElement;
     expect(navAutoBtn).not.toBeNull();
     await act(async () => {
@@ -1019,7 +1036,15 @@ describe("Phase 2 React 19 Frontend Capabilities", () => {
     });
     await flushUi();
 
-    // Enter Remote Studio
+    // Switch to Device Hub via ActivityRail, then enter Remote Studio
+    const hubNavBtn2 = container.querySelector(
+      '[data-testid="rail-nav-hub"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      hubNavBtn2.click();
+    });
+    await flushUi();
+
     const connectBtns = Array.from(
       container.querySelectorAll("button")
     ).filter((b) => b.textContent?.includes("立即远控"));
