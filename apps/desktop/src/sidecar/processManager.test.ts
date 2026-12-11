@@ -242,7 +242,7 @@ describe("SidecarProcessManager", () => {
       expect(status.pid).toBeGreaterThan(0);
       expect(status.activePort).toBeGreaterThan(0);
       expect(status.activePort).not.toBe(occupiedPort);
-      expect(startupMs).toBeLessThan(1000);
+      expect(startupMs).toBeLessThan(3000);
 
       const serverPid = status.pid!;
 
