@@ -18,8 +18,9 @@ import {
   Smartphone,
   Thermometer,
 } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDeviceDisplayName } from "../../components/DeviceCard";
+import { fetchDevicePreviewBlob } from "../../lib/api";
 
 export interface LiveDeviceStageProps {
   devices: DeviceSnapshot[];
@@ -37,8 +38,14 @@ export interface LiveDeviceStageProps {
   onQuickSteerKey?: (keyName: "HOME" | "BACK") => void;
 }
 
-function buildPreviewUrl(serial: string, nonce: number): string {
-  return `/api/v1/devices/${encodeURIComponent(serial)}/preview?refresh=1&t=${nonce}`;
+function safeRevokeObjectUrl(url: string | undefined): void {
+  if (
+    url &&
+    typeof URL !== "undefined" &&
+    typeof URL.revokeObjectURL === "function"
+  ) {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function formatPlatformLabel(device: DeviceSnapshot): string {
@@ -73,12 +80,112 @@ export const LiveDeviceStage: React.FC<LiveDeviceStageProps> = ({
   onQuickSteerKey,
 }) => {
   const [previewNonce, setPreviewNonce] = useState<number>(() => Date.now());
-  const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
+  const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
+  const previewUrlsRef = useRef<Map<string, string>>(new Map());
 
-  const onlineDevices = devices.filter((d) => d.state !== "OFFLINE");
-  const wallDevices = onlineDevices.slice(0, 4);
+  const onlineDevices = useMemo(
+    () => devices.filter((d) => d.state !== "OFFLINE"),
+    [devices]
+  );
+  const wallDevices = useMemo(() => onlineDevices.slice(0, 4), [onlineDevices]);
   const isRunning = activeSession?.status === "RUNNING";
   const isWaitingHuman = activeSession?.status === "WAITING_HUMAN";
+
+  const visibleSerialsKey = useMemo(() => {
+    if (stageMode === "single") {
+      return primaryDevice ? primaryDevice.serial : "";
+    }
+    return wallDevices.map((d) => d.serial).join(",");
+  }, [stageMode, primaryDevice, wallDevices]);
+
+  const setSerialPreviewUrl = useCallback(
+    (serial: string, nextUrl: string | null) => {
+      const prevUrl = previewUrlsRef.current.get(serial);
+      if (prevUrl && prevUrl !== nextUrl) {
+        safeRevokeObjectUrl(prevUrl);
+      }
+      if (nextUrl) {
+        previewUrlsRef.current.set(serial, nextUrl);
+        setPreviewUrls((prev) => ({ ...prev, [serial]: nextUrl }));
+      } else {
+        previewUrlsRef.current.delete(serial);
+        setPreviewUrls((prev) => {
+          if (!(serial in prev)) {
+            return prev;
+          }
+          const copy = { ...prev };
+          delete copy[serial];
+          return copy;
+        });
+      }
+    },
+    []
+  );
+
+  // Revoke all active ObjectURLs on unmount
+  useEffect(() => {
+    const mapRef = previewUrlsRef;
+    return () => {
+      for (const url of mapRef.current.values()) {
+        safeRevokeObjectUrl(url);
+      }
+      mapRef.current.clear();
+    };
+  }, []);
+
+  // Fetch authorized preview blobs for visible devices & revoke stale URLs
+  useEffect(() => {
+    const visibleSerials = visibleSerialsKey
+      ? visibleSerialsKey.split(",").filter(Boolean)
+      : [];
+    const visibleSet = new Set(visibleSerials);
+
+    // Revoke URLs for devices no longer visible
+    for (const [serial, url] of Array.from(previewUrlsRef.current.entries())) {
+      if (!visibleSet.has(serial)) {
+        safeRevokeObjectUrl(url);
+        previewUrlsRef.current.delete(serial);
+        setPreviewUrls((prev) => {
+          if (!(serial in prev)) {
+            return prev;
+          }
+          const copy = { ...prev };
+          delete copy[serial];
+          return copy;
+        });
+      }
+    }
+
+    if (visibleSerials.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    void Promise.all(
+      visibleSerials.map(async (serial) => {
+        const blob = await fetchDevicePreviewBlob(serial, true);
+        if (cancelled) {
+          return;
+        }
+        if (
+          blob &&
+          typeof URL !== "undefined" &&
+          typeof URL.createObjectURL === "function"
+        ) {
+          const objUrl = URL.createObjectURL(blob);
+          if (cancelled) {
+            safeRevokeObjectUrl(objUrl);
+            return;
+          }
+          setSerialPreviewUrl(serial, objUrl);
+        }
+      })
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleSerialsKey, previewNonce, setSerialPreviewUrl]);
 
   useEffect(() => {
     if (!isRunning) {
@@ -86,13 +193,11 @@ export const LiveDeviceStage: React.FC<LiveDeviceStageProps> = ({
     }
     const timer = window.setInterval(() => {
       setPreviewNonce(Date.now());
-      setImgFailed({});
     }, 2000);
     return () => window.clearInterval(timer);
   }, [isRunning]);
 
   const handleManualRefresh = () => {
-    setImgFailed({});
     setPreviewNonce(Date.now());
   };
 
@@ -254,15 +359,12 @@ export const LiveDeviceStage: React.FC<LiveDeviceStageProps> = ({
                 <span>{isRunning ? "LIVE · 2s" : "SNAPSHOT"}</span>
               </div>
               <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[14px] border border-subtle bg-canvas">
-                {!imgFailed[primaryDevice.serial] ? (
+                {previewUrls[primaryDevice.serial] ? (
                   <img
-                    src={buildPreviewUrl(primaryDevice.serial, previewNonce)}
+                    src={previewUrls[primaryDevice.serial]}
                     alt={`${formatDeviceDisplayName(primaryDevice)} 实时画面`}
                     onError={() =>
-                      setImgFailed((prev) => ({
-                        ...prev,
-                        [primaryDevice.serial]: true,
-                      }))
+                      setSerialPreviewUrl(primaryDevice.serial, null)
                     }
                     className="h-full w-full object-contain"
                   />
@@ -396,16 +498,11 @@ export const LiveDeviceStage: React.FC<LiveDeviceStageProps> = ({
                     onClick={() => onSelectPrimarySerial(dev.serial)}
                     className="relative flex min-h-[180px] flex-1 items-center justify-center overflow-hidden bg-canvas p-2"
                   >
-                    {!imgFailed[dev.serial] ? (
+                    {previewUrls[dev.serial] ? (
                       <img
-                        src={buildPreviewUrl(dev.serial, previewNonce)}
+                        src={previewUrls[dev.serial]}
                         alt={`${formatDeviceDisplayName(dev)} 预览`}
-                        onError={() =>
-                          setImgFailed((prev) => ({
-                            ...prev,
-                            [dev.serial]: true,
-                          }))
-                        }
+                        onError={() => setSerialPreviewUrl(dev.serial, null)}
                         className="max-h-[240px] w-full object-contain"
                       />
                     ) : (

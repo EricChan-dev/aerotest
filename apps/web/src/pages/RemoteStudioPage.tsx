@@ -1237,7 +1237,7 @@ export const RemoteStudioPage: React.FC<RemoteStudioPageProps> = ({
   ]);
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] w-full flex-col overflow-hidden bg-canvas">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-canvas">
       <input
         ref={toolbarFileInputRef}
         type="file"

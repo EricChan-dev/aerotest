@@ -191,17 +191,37 @@ export const MCPConnectorsTab: React.FC<MCPConnectorsTabProps> = ({
       return;
     }
     let parsedHeaders: Record<string, string> | undefined;
-    if (headersDraft.trim()) {
+    if (transportDraft === "http" && headersDraft.trim()) {
       try {
-        parsedHeaders = JSON.parse(headersDraft.trim()) as Record<
-          string,
-          string
-        >;
+        const rawParsed: unknown = JSON.parse(headersDraft.trim());
+        if (
+          rawParsed === null ||
+          typeof rawParsed !== "object" ||
+          Array.isArray(rawParsed)
+        ) {
+          setError("请求头 Headers 需为键值对 JSON 对象（如 {\"Authorization\": \"Bearer ...\"}）");
+          return;
+        }
+        const coerced: Record<string, string> = {};
+        for (const [k, v] of Object.entries(
+          rawParsed as Record<string, unknown>
+        )) {
+          if (typeof v !== "string") {
+            setError(`请求头 Headers 中键 "${k}" 的值必须为字符串`);
+            return;
+          }
+          coerced[k] = v;
+        }
+        parsedHeaders = coerced;
       } catch {
         setError("请求头 Headers 需为合法 JSON 对象");
         return;
       }
     }
+
+    const editingConnector = editingId
+      ? connectors.find((c) => c.id === editingId)
+      : undefined;
 
     const input: Partial<ExternalMCPConnector> = {
       name: nameDraft.trim(),
@@ -214,9 +234,9 @@ export const MCPConnectorsTab: React.FC<MCPConnectorsTabProps> = ({
         transportDraft === "stdio" && argsDraft.trim()
           ? argsDraft.trim().split(/\s+/)
           : undefined,
-      headers: parsedHeaders,
+      headers: transportDraft === "http" ? parsedHeaders : undefined,
       timeoutMs: Math.max(1000, Number.parseInt(timeoutDraft, 10) || 15000),
-      enabled: true,
+      enabled: editingConnector ? editingConnector.enabled : true,
     };
 
     setSavingConnector(true);

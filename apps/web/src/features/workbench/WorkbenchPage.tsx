@@ -116,6 +116,8 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
 
   const [splitWidth, setSplitWidth] = useState<number>(readInitialSplitWidth);
+  const splitWidthRef = useRef<number>(splitWidth);
+  splitWidthRef.current = splitWidth;
   const draggingRef = useRef(false);
 
   const [presets, setPresets] = useState<HarnessPreset[]>([]);
@@ -123,6 +125,8 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
   const [activeSession, setActiveSession] = useState<HarnessSession | null>(
     null
   );
+  const activeSessionRef = useRef<HarnessSession | null>(activeSession);
+  activeSessionRef.current = activeSession;
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [goalDraft, setGoalDraft] = useState("");
   const [maxSteps, setMaxSteps] = useState<number>(15);
@@ -226,17 +230,17 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
     }
     const unsubscribe = subscribeHarnessEvents(activeSessionId, {
       onEvent: (ev) => {
-        setActiveSession((prev) => {
-          const next = mergeHarnessEvent(prev, ev);
-          if (next) {
-            setSessions((list) => {
-              const exists = list.some((item) => item.id === next.id);
-              return exists
-                ? list.map((item) => (item.id === next.id ? next : item))
-                : [next, ...list];
-            });
-          }
-          return next;
+        const next = mergeHarnessEvent(activeSessionRef.current, ev);
+        if (!next) {
+          return;
+        }
+        activeSessionRef.current = next;
+        setActiveSession(next);
+        setSessions((list) => {
+          const exists = list.some((item) => item.id === next.id);
+          return exists
+            ? list.map((item) => (item.id === next.id ? next : item))
+            : [next, ...list];
         });
       },
       onError: () => {
@@ -263,7 +267,7 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
     onConsumePendingPreset?.();
   }, [pendingPreset, onConsumePendingPreset]);
 
-  // Split pane drag handlers
+  // Split pane drag handlers (registered once using splitWidthRef)
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!draggingRef.current) {
@@ -274,6 +278,7 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
         MAX_SPLIT_PX,
         Math.max(MIN_SPLIT_PX, e.clientX - 44)
       );
+      splitWidthRef.current = next;
       setSplitWidth(next);
     };
     const handleMouseUp = () => {
@@ -282,7 +287,10 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
       }
       draggingRef.current = false;
       try {
-        window.localStorage?.setItem(SPLIT_STORAGE_KEY, String(splitWidth));
+        window.localStorage?.setItem(
+          SPLIT_STORAGE_KEY,
+          String(splitWidthRef.current)
+        );
       } catch {
         // Ignore storage restrictions
       }
@@ -294,7 +302,7 @@ export const WorkbenchPage: React.FC<WorkbenchPageProps> = ({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [splitWidth]);
+  }, []);
 
   const upsertSession = useCallback((session: HarnessSession) => {
     setActiveSession(session);
