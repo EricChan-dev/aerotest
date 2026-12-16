@@ -1,0 +1,74 @@
+# AeroTest Declarative Test Case Example: E-Commerce Checkout Smoke Flow
+# Compatible with Android, iOS, and HarmonyOS NEXT via semantic UI-tree selectors.
+id: case_checkout_smoke_v1
+name: 核心商品搜索加购与结算确认页冒烟
+description: 验证启动应用、清理首屏弹窗、搜索目标商品、加入购物车并进入结算确认页的价格一致性（不含真实扣款）。
+platform: android
+appPackage: com.example.shop
+tags:
+  - smoke
+  - checkout
+  - release-blocker
+
+environment:
+  clearAppDataBeforeRun: false
+  networkThrottlePreset: direct
+  dismissSystemPermissionDialogs: true
+
+popupWatchers:
+  - name: 关闭首屏营销活动弹窗
+    matchSelector:
+      resourceId: com.example.shop:id/dialog_promo_close
+    action: tap
+
+steps:
+  - id: step_01_launch
+    action: launch_app
+    packageName: com.example.shop
+    waitForIdleMs: 1200
+
+  - id: step_02_open_search
+    action: tap
+    selector:
+      resourceId: com.example.shop:id/home_search_bar
+      fallbackText: 搜索商品或品牌
+    timeoutMs: 8000
+
+  - id: step_03_input_keyword
+    action: input_text
+    selector:
+      resourceId: com.example.shop:id/search_edit_text
+    text: "Noise Cancelling Headphones"
+    clearFirst: true
+    pressEnter: true
+
+  - id: step_04_select_first_product
+    action: tap
+    selector:
+      resourceId: com.example.shop:id/product_card_title
+      index: 0
+    timeoutMs: 10000
+
+  - id: step_05_add_to_cart
+    action: tap
+    selector:
+      resourceId: com.example.shop:id/btn_add_to_cart
+      fallbackText: 加入购物车
+
+  - id: step_06_open_cart
+    action: tap
+    selector:
+      resourceId: com.example.shop:id/nav_cart_badge
+    timeoutMs: 6000
+
+  - id: step_07_proceed_to_checkout
+    action: tap
+    selector:
+      resourceId: com.example.shop:id/btn_checkout_proceed
+      fallbackText: 去结算
+
+  - id: step_08_assert_order_summary
+    action: assert_visible
+    selector:
+      resourceId: com.example.shop:id/checkout_total_amount
+    timeoutMs: 8000

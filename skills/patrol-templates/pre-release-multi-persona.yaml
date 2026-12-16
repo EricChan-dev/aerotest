@@ -1,0 +1,85 @@
+# AeroTest Internal Co-Built Patrol Skill Template
+# Import into AeroTest Studio -> AI Workbench / Engineering Studio -> Internal Skills
+apiVersion: aerotest.io/v1
+kind: InternalPatrolSkill
+metadata:
+  id: pre-release-multi-persona
+  name: 发版前多真机多人设全维度探索巡检
+  version: "1.0.0"
+  category: release-gate
+  author: AeroTest QA Engineering
+  description: >
+    针对待发版安装包自动覆盖「深色模式、系统大字号、多语种膨胀与东南亚 4G 弱网抖动」四大人设，
+    结合真实控件树指纹校验无崩溃、无白屏、无文案裸露 Key 与无按钮溢出不可点问题。
+
+spec:
+  platforms:
+    - android
+    - ios
+    - harmonyos
+
+  safetyGuardrails:
+    requireSnapshotIdGuard: true
+    pauseOnHumanVerification:
+      - captcha
+      - sms_otp
+      - biometric_face_touch
+      - real_payment_confirm
+    restoreDeviceEnvironmentOnExit: true
+
+  parameters:
+    - name: packageName
+      label: 目标应用包名 / Bundle ID
+      type: string
+      required: true
+      placeholder: com.company.app
+    - name: entryGoal
+      label: 核心业务走查主路径
+      type: string
+      required: true
+      default: "完成首页浏览 -> 搜索商品 -> 进入详情页 -> 加入购物车 -> 进入结算确认页（停在支付前）"
+    - name: maxStepsPerPersona
+      label: 单人设最大探索步数
+      type: integer
+      default: 18
+
+  personas:
+    - id: dark_mode_large_font
+      title: 深色主题 + 系统 1.3x 关怀大字号人设
+      preconditions:
+        uiDarkMode: true
+        fontScale: 1.3
+        networkPreset: direct
+      prompt: >
+        在深色模式与 1.3 倍系统字体下启动 {{packageName}}，执行「{{entryGoal}}」。
+        每进入一个新页面抓取真实控件树与截图，重点核查：
+        1) 是否存在深色背景下黑字不可读或对比度严重缺失；
+        2) 底部主操作按钮是否被大字号顶出屏幕可视边界（bounds 越界或高度截断为 0）。
+
+    - id: i18n_expansion_audit
+      title: 多语种长文案与裸露 i18n Key 走查人设
+      preconditions:
+        uiDarkMode: false
+        fontScale: 1.0
+        networkPreset: direct
+      prompt: >
+        启动 {{packageName}} 并切换或检查当前语言环境，沿「{{entryGoal}}」逐页采集控件树文本节点。
+        核查是否存在形如 `module.page.key_name` 或 `{{placeholder}}` 的未翻译裸露键值，
+        并记录所有末尾被异常截断或重叠的按钮与标题控件。
+
+    - id: weak_network_resilience
+      title: 东南亚 4G 弱网抖动与断网恢复人设
+      preconditions:
+        uiDarkMode: false
+        fontScale: 1.0
+        networkPreset: sea_4g_jitter
+      prompt: >
+        在东南亚 4G 高抖动弱网（延迟 180ms±90ms，丢包 3%）下启动 {{packageName}}，执行「{{entryGoal}}」。
+        验证骨架屏/Loading 态是否优雅呈现、是否存在连续点击导致重复提交或白屏卡死；
+        在中途切换为断网（offline）5 秒后恢复直连（direct），确认页面具备重试恢复能力且零 Crash / ANR。
+
+  verdictOracle:
+    failOnAppCrashOrAnr: true
+    failOnHttp5xxBurst: true
+    failOnRawI18nKeyPattern: true
+    notTestedOnDeviceDisconnect: true

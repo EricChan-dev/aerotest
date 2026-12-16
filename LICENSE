@@ -1,0 +1,58 @@
+MIT License (Ecosystem SDK, Plugins, Skills, Scripts & Examples)
+
+Copyright (c) 2026 AeroTest Authors & Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files in this public ecosystem
+repository (including `sdk/`, `plugins/`, `skills/`, `examples/`, `scripts/`,
+and documentation) (the "Ecosystem Software"), to deal in the Ecosystem
+Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Ecosystem Software, and to permit persons to whom the Ecosystem Software
+is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Ecosystem Software.
+
+THE ECOSYSTEM SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE ECOSYSTEM SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE ECOSYSTEM SOFTWARE.
+
+-------------------------------------------------------------------------------
+AeroTest Binary Distribution & Edition License Notice
+-------------------------------------------------------------------------------
+
+AeroTest adopts a "Core-Closed, Ecosystem-Open" model:
+
+1. Ecosystem Repository (MIT):
+   All files hosted in this public repository (`sdk/`, `plugins/`, `skills/`,
+   `examples/`, `scripts/`, and documentation) are open-source under the MIT
+   License above. Community contributions via Pull Requests are welcome.
+
+2. Pre-built AeroTest Core Binaries, Desktop Apps & Container Images:
+   Official AeroTest runtime binaries (`aerotest`, `aerotest-server`,
+   `aerotest-agent`, AeroTest Desktop, and official Docker images) distributed
+   via GitHub Releases, npm, GHCR, and Docker Hub are proprietary software
+   governed by the AeroTest Binary End-User License Terms:
+
+   - Personal Tier (Free):
+     Free for individual developers and local evaluation without registration
+     or nag prompts. Restricted to local loopback (`127.0.0.1`) access with up
+     to 2 concurrent local USB devices, plus a built-in one-click 14-day local
+     Team trial.
+   - Team Tier (Commercial License Key):
+     Unlocks `0.0.0.0` LAN team sharing (up to 15 concurrent devices on a
+     single host), the 4-stage Test Engineering Studio, remote LAN CLI/MCP
+     access, and standard `iframe` embedding.
+   - Enterprise Tier (Commercial License Key):
+     Unlocks multi-host distributed `aerotest-agent` clusters, PostgreSQL /
+     Redis HA, SSO (OIDC/SAML), 5-role RBAC, dynamic blind watermarks, pure-Go
+     `/wd/hub` Appium gateway, 7x24 smart-PDU battery watchdog, and white-label
+     cross-origin `iframe` embedding.
+
+   Reverse engineering, decompiling, redistributing modified core binaries, or
+   tampering with cryptographic Ed25519 license verification is prohibited.

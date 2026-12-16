@@ -1,0 +1,22 @@
+{
+  "id": "i18n-inspector",
+  "name": "i18n Copy & Truncation Inspector",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Audits live UI hierarchy text nodes for untranslated i18n keys, locale expansion overflow, and bounding-box truncation risks.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "clipboard:write",
+    "storage:plugin"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "i18n 走查",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

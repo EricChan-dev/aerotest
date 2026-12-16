@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — i18n Copy & Truncation Inspector</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    select, button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    select {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 8px;
+      outline: none;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover {
+      opacity: 0.9;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .node-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+
+    .node-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+    }
+
+    .badge.danger {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.warn {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.ok {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .node-text {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .node-meta {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="m5 8 6 6" />
+          <path d="m4 14 6-6 2-3" />
+          <path d="M2 5h12" />
+          <path d="M7 2h1" />
+          <path d="m22 22-5-10-5 10" />
+          <path d="M14 18h6" />
+        </svg>
+      </span>
+      <div>
+        <h1>多语种文案与截断走查</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="localeTarget" aria-label="目标膨胀率基准语言">
+        <option value="1.35">德语 / 俄语 (+35% 膨胀预估)</option>
+        <option value="1.25">法语 / 西语 (+25% 膨胀预估)</option>
+        <option value="1.45">印尼语 / 葡语 (+45% 膨胀预估)</option>
+      </select>
+      <button type="button" class="primary" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>扫描当前屏幕</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyReportBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制走查报告</span>
+    </button>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">文本节点总数</div>
+      <div id="totalCount" class="metric-val mono">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">疑似裸露 Key</div>
+      <div id="rawKeyCount" class="metric-val mono" style="color: var(--status-danger)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">超长截断风险</div>
+      <div id="overflowCount" class="metric-val mono" style="color: var(--status-warn)">0</div>
+    </div>
+  </section>
+
+  <main id="nodeList" class="list" aria-label="文案节点走查列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+
+      // Fallback demo UI snapshot when opened standalone outside AeroTest Studio
+      const DEMO_NODES = [
+        {
+          refId: "#E2",
+          resourceId: "com.shop.app:id/header_title",
+          text: "Confirm Order & Payment",
+          bounds: { x: 48, y: 112, width: 620, height: 64 }
+        },
+        {
+          refId: "#E5",
+          resourceId: "com.shop.app:id/coupon_badge",
+          text: "checkout.promo.untranslated_key_v2",
+          bounds: { x: 700, y: 340, width: 310, height: 48 }
+        },
+        {
+          refId: "#E9",
+          resourceId: "com.shop.app:id/submit_pay_btn",
+          text: "Immediate One-Click Checkout",
+          bounds: { x: 640, y: 2140, width: 184, height: 88 }
+        },
+        {
+          refId: "#E12",
+          resourceId: "com.shop.app:id/price_total",
+          text: "USD 128.00",
+          bounds: { x: 48, y: 2152, width: 340, height: 72 }
+        }
+      ];
+
+      let currentNodes = DEMO_NODES.slice();
+      let latestReportJson = "[]";
+
+      function isRawI18nKey(text) {
+        return /^[a-z0-9_]+(\.[a-z0-9_]+){2,}$/i.test(text.trim()) ||
+          /\{\{[^}]+\}\}/.test(text);
+      }
+
+      function flattenTextNodes(node, acc) {
+        if (!node || typeof node !== "object") return acc;
+        const txt = String(node.text || node.contentDesc || "").trim();
+        if (txt.length > 0) {
+          acc.push({
+            refId: node.refId || "#E?",
+            resourceId: node.resourceId || node.accessibilityId || node.className || "node",
+            text: txt,
+            bounds: node.bounds || { x: 0, y: 0, width: 320, height: 48 }
+          });
+        }
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            flattenTextNodes(child, acc);
+          }
+        }
+        return acc;
+      }
+
+      function evaluateNodes(nodes, expansionFactor) {
+        return nodes.map(function (n) {
+          const rawKey = isRawI18nKey(n.text);
+          const estimatedPxPerChar = 11;
+          const projectedWidth = Math.round(n.text.length * estimatedPxPerChar * expansionFactor);
+          const availableWidth = Math.max(1, Number(n.bounds?.width || 300));
+          const ratio = projectedWidth / availableWidth;
+
+          let status = "ok";
+          let reason = "宽度充裕";
+          if (rawKey) {
+            status = "danger";
+            reason = "未翻译裸露 Key";
+          } else if (ratio > 1.0 || n.text.endsWith("...")) {
+            status = "warn";
+            reason = "预计溢出 (" + Math.round(ratio * 100) + "% 盒宽)";
+          }
+          return Object.assign({}, n, {
+            status: status,
+            reason: reason,
+            projectedWidth: projectedWidth
+          });
+        });
+      }
+
+      function render() {
+        const factor = parseFloat(document.getElementById("localeTarget").value) || 1.35;
+        const audited = evaluateNodes(currentNodes, factor);
+        latestReportJson = JSON.stringify(audited, null, 2);
+
+        const rawKeys = audited.filter(function (item) { return item.status === "danger"; }).length;
+        const overflows = audited.filter(function (item) { return item.status === "warn"; }).length;
+
+        document.getElementById("totalCount").textContent = String(audited.length);
+        document.getElementById("rawKeyCount").textContent = String(rawKeys);
+        document.getElementById("overflowCount").textContent = String(overflows);
+
+        const listEl = document.getElementById("nodeList");
+        listEl.innerHTML = "";
+
+        audited.forEach(function (item) {
+          const card = document.createElement("div");
+          card.className = "node-card";
+          card.addEventListener("mouseenter", function () {
+            window.parent.postMessage({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: item.bounds }
+            }, "*");
+          });
+          card.addEventListener("mouseleave", function () {
+            window.parent.postMessage({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            }, "*");
+          });
+
+          const top = document.createElement("div");
+          top.className = "node-top";
+
+          const refSpan = document.createElement("span");
+          refSpan.className = "mono";
+          refSpan.style.fontWeight = "600";
+          refSpan.textContent = item.refId + " · " + item.resourceId;
+
+          const badge = document.createElement("span");
+          badge.className = "badge " + item.status;
+          badge.textContent = item.reason;
+
+          top.appendChild(refSpan);
+          top.appendChild(badge);
+
+          const body = document.createElement("div");
+          body.className = "node-text";
+          body.textContent = item.text;
+
+          const meta = document.createElement("div");
+          meta.className = "node-meta mono";
+          meta.textContent =
+            "容器宽: " + item.bounds.width + "px · 预估膨胀宽: " + item.projectedWidth + "px";
+
+          card.appendChild(top);
+          card.appendChild(body);
+          card.appendChild(meta);
+          listEl.appendChild(card);
+        });
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 1800);
+
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          window.parent.postMessage({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          }, "*");
+        });
+      }
+
+      window.addEventListener("message", function (event) {
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          if (msg.payload?.theme === "dark") {
+            document.documentElement.classList.add("dark");
+          } else {
+            document.documentElement.classList.remove("dark");
+          }
+          const dev = msg.payload?.activeDevice;
+          if (dev) {
+            document.getElementById("deviceLabel").textContent =
+              (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")";
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          const dev = msg.payload?.device;
+          document.getElementById("deviceLabel").textContent = dev
+            ? (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")"
+            : "当前未选中在线真机";
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error?.message || "rpc-failed"));
+          }
+        }
+      });
+
+      document.getElementById("scanBtn").addEventListener("click", function () {
+        callHostRpc("uiTree.capture", { includeInvisible: false })
+          .then(function (snapshot) {
+            const extracted = flattenTextNodes(snapshot?.root, []);
+            if (extracted.length > 0) {
+              currentNodes = extracted;
+            }
+            render();
+          })
+          .catch(function () {
+            render();
+          });
+      });
+
+      document.getElementById("localeTarget").addEventListener("change", render);
+
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+
+      let copyTimer = null;
+      const CHECK_SVG =
+        '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG =
+        '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      document.getElementById("copyReportBtn").addEventListener("click", function () {
+        const writePromise =
+          navigator.clipboard && typeof navigator.clipboard.writeText === "function"
+            ? navigator.clipboard.writeText(latestReportJson).catch(function () {
+                return callHostRpc("clipboard.writeText", { text: latestReportJson });
+              })
+            : callHostRpc("clipboard.writeText", { text: latestReportJson }).catch(function () {});
+
+        Promise.resolve(writePromise).finally(function () {
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制走查报告";
+          }, 2000);
+        });
+      });
+
+      window.parent.postMessage({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "i18n-inspector", sdkVersion: "1.0" }
+      }, "*");
+
+      render();
+    })();
+  </script>
+</body>
+</html>

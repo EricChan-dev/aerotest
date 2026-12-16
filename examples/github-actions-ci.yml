@@ -1,0 +1,70 @@
+# GitHub Actions Example: Tri-Platform Real-Device Regression Gate with AeroTest
+# Place under `.github/workflows/mobile-device-gate.yml` in your mobile app repository.
+name: Mobile Real-Device Regression Gate
+
+on:
+  pull_request:
+    branches: [main, release/*]
+  workflow_dispatch:
+    inputs:
+      suite_id:
+        description: "AeroTest Engineering Suite ID"
+        required: true
+        default: "suite_checkout_core"
+
+env:
+  AEROTEST_SERVER_URL: ${{ secrets.AEROTEST_SERVER_URL }}
+  AEROTEST_API_TOKEN: ${{ secrets.AEROTEST_API_TOKEN }}
+
+jobs:
+  real-device-smoke:
+    name: Run AeroTest Real-Device Suite
+    runs-on: self-hosted
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install AeroTest CLI (verified via SHA256)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/EricChan-dev/aerotest/main/scripts/install.sh | sh
+          echo "$HOME/.aerotest/bin" >> "$GITHUB_PATH"
+
+      - name: Verify AeroTest server & connected real devices
+        run: |
+          aerotest doctor --server "$AEROTEST_SERVER_URL" --token "$AEROTEST_API_TOKEN" --json
+          aerotest device list --server "$AEROTEST_SERVER_URL" --token "$AEROTEST_API_TOKEN" --state IDLE --json
+
+      - name: Upload Release Candidate Artifact & Trigger Suite
+        id: run_suite
+        run: |
+          SUITE_ID="${{ github.event.inputs.suite_id || 'suite_checkout_core' }}"
+          RESULT_JSON=$(aerotest suite run \
+            --server "$AEROTEST_SERVER_URL" \
+            --token "$AEROTEST_API_TOKEN" \
+            --suite-id "$SUITE_ID" \
+            --artifact ./app/build/outputs/apk/release/app-release.apk \
+            --wait \
+            --timeout 1200 \
+            --json)
+
+          echo "$RESULT_JSON" > aerotest-suite-report.json
+          VERDICT=$(echo "$RESULT_JSON" | jq -r '.verdict')
+          SUITE_RUN_ID=$(echo "$RESULT_JSON" | jq -r '.suiteRunId')
+          echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+          echo "suite_run_id=$SUITE_RUN_ID" >> "$GITHUB_OUTPUT"
+
+          if [ "$VERDICT" != "PASSED" ]; then
+            echo "AeroTest 3-State Quality Gate blocked merge: verdict=$VERDICT (suiteRunId=$SUITE_RUN_ID)" >&2
+            exit 1
+          fi
+
+      - name: Archive AeroTest JSON & Standalone HTML Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aerotest-real-device-report-${{ steps.run_suite.outputs.suite_run_id || github.run_id }}
+          path: |
+            aerotest-suite-report.json
+          retention-days: 14

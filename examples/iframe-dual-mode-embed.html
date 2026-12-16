@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Dual-Mode Iframe Embed Showcase (Full Portal vs Chromeless)</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      padding: 24px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .bar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 16px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    h1 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .config-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    input, select, button {
+      height: 32px;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+
+    input, select {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      padding: 0 10px;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+    }
+
+    input.host {
+      width: 240px;
+    }
+
+    input.token {
+      width: 260px;
+    }
+
+    button {
+      padding: 0 14px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    button.active, button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    .frame-shell {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+      height: 760px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .frame-meta {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    iframe {
+      width: 100%;
+      flex: 1;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="bar">
+      <div>
+        <h1>AeroTest 双模受限作用域 iframe 嵌入集成演示</h1>
+        <p class="desc">
+          无需第三方 Cookie：通过 HMAC-SHA256 签名的 embedToken 一键切换「整站门户嵌入 (layout=full)」与「单视图无框嵌入 (layout=chromeless)」
+        </p>
+      </div>
+
+      <div class="config-row">
+        <button type="button" id="modeFullBtn" class="active">
+          整站完整嵌入 (layout=full)
+        </button>
+        <button type="button" id="modeChromelessBtn">
+          单视图无框嵌入 (layout=chromeless)
+        </button>
+      </div>
+    </header>
+
+    <section class="bar">
+      <div class="config-row">
+        <input id="hostInput" class="host" type="text" value="http://127.0.0.1:8080" aria-label="AeroTest 服务地址" />
+        <select id="scopeSelect" aria-label="嵌入作用域">
+          <option value="workspace">scope=workspace (全工作区)</option>
+          <option value="device">scope=device (锁定单台真机)</option>
+          <option value="run">scope=run (锁定单份报告)</option>
+        </select>
+        <input id="targetInput" type="text" placeholder="targetId (serial 或 runId)" aria-label="目标设备或报告 ID" />
+        <select id="readonlySelect" aria-label="读写权限">
+          <option value="1">readonly=1 (只读观摩)</option>
+          <option value="0">readonly=0 (允许交互)</option>
+        </select>
+        <input id="tokenInput" class="token" type="text" placeholder="粘贴签发的 at_emb_... 令牌" aria-label="embedToken" />
+        <button type="button" id="applyBtn" class="primary">加载嵌入视图</button>
+      </div>
+    </section>
+
+    <main class="frame-shell">
+      <div id="urlPreview" class="frame-meta">URL: --</div>
+      <iframe
+        id="aerotestFrame"
+        title="AeroTest Embedded Studio"
+        allow="clipboard-read; clipboard-write"
+        loading="lazy"
+      ></iframe>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      let currentLayout = "full";
+
+      function buildUrl() {
+        const base = document.getElementById("hostInput").value.trim().replace(/\/+$/, "") || "http://127.0.0.1:8080";
+        const scope = document.getElementById("scopeSelect").value;
+        const targetId = document.getElementById("targetInput").value.trim();
+        const readonly = document.getElementById("readonlySelect").value;
+        const token = document.getElementById("tokenInput").value.trim();
+
+        const params = new URLSearchParams();
+        params.set("embed", "1");
+        params.set("layout", currentLayout);
+        params.set("scope", scope);
+        if (scope !== "workspace" && targetId) {
+          params.set("targetId", targetId);
+        }
+        params.set("readonly", readonly);
+        if (token) {
+          params.set("embedToken", token);
+        }
+        return base + "/?" + params.toString();
+      }
+
+      function refreshFrame() {
+        const url = buildUrl();
+        document.getElementById("urlPreview").textContent = "iframe src: " + url;
+        document.getElementById("aerotestFrame").src = url;
+      }
+
+      document.getElementById("modeFullBtn").addEventListener("click", function () {
+        currentLayout = "full";
+        this.classList.add("active");
+        document.getElementById("modeChromelessBtn").classList.remove("active");
+        refreshFrame();
+      });
+
+      document.getElementById("modeChromelessBtn").addEventListener("click", function () {
+        currentLayout = "chromeless";
+        this.classList.add("active");
+        document.getElementById("modeFullBtn").classList.remove("active");
+        refreshFrame();
+      });
+
+      document.getElementById("applyBtn").addEventListener("click", refreshFrame);
+      refreshFrame();
+    })();
+  </script>
+</body>
+</html>
