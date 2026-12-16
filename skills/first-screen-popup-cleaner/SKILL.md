@@ -68,13 +68,19 @@ MCP `tools/call` (`run_skill`):
 
 ```yaml aerotest-steps
 steps:
-  - id: wait_splash
+  - id: optional_launch_app
     order: 1
-    name: 等待首屏与开屏弹窗稳定
-    type: waitMs
-    durationMs: 800
-  - id: dismiss_privacy_agree_cn
+    name: 按需启动目标应用 {{packageName}}
+    type: launchApp
+    packageName: "{{packageName}}"
+    onError: continue
+  - id: wait_splash
     order: 2
+    name: 等待首屏与开屏弹窗稳定 ({{settleWaitMs}}ms)
+    type: waitMs
+    durationMs: "{{settleWaitMs}}"
+  - id: dismiss_privacy_agree_cn
+    order: 3
     name: 清理隐私政策同意按钮
     type: ifExistsTap
     strategy: text
@@ -82,7 +88,7 @@ steps:
     timeoutMs: 1200
     onError: continue
   - id: dismiss_agree_short_cn
-    order: 3
+    order: 4
     name: 清理通用同意按钮
     type: ifExistsTap
     strategy: text
@@ -90,7 +96,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: dismiss_splash_skip_cn
-    order: 4
+    order: 5
     name: 跳过中文开屏广告
     type: ifExistsTap
     strategy: text
@@ -98,7 +104,7 @@ steps:
     timeoutMs: 1200
     onError: continue
   - id: dismiss_splash_skip_en
-    order: 5
+    order: 6
     name: 跳过英文开屏广告
     type: ifExistsTap
     strategy: text
@@ -106,7 +112,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: allow_perm_while_using_cn
-    order: 6
+    order: 7
     name: 授权仅在使用期间允许权限
     type: ifExistsTap
     strategy: text
@@ -114,7 +120,7 @@ steps:
     timeoutMs: 1200
     onError: continue
   - id: allow_perm_while_using_ios_cn
-    order: 7
+    order: 8
     name: 授权使用App时允许权限
     type: ifExistsTap
     strategy: text
@@ -122,7 +128,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: allow_perm_while_using_en
-    order: 8
+    order: 9
     name: 授权英文仅在使用期间允许权限
     type: ifExistsTap
     strategy: text
@@ -130,7 +136,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: allow_perm_generic_cn
-    order: 9
+    order: 10
     name: 授权系统允许按钮
     type: ifExistsTap
     strategy: text
@@ -138,7 +144,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: allow_perm_generic_en
-    order: 10
+    order: 11
     name: 授权英文系统允许按钮
     type: ifExistsTap
     strategy: text
@@ -146,7 +152,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: dismiss_guide_got_it
-    order: 11
+    order: 12
     name: 关闭新手引导我知道了弹窗
     type: ifExistsTap
     strategy: text
@@ -154,7 +160,7 @@ steps:
     timeoutMs: 1000
     onError: continue
   - id: dismiss_promo_close_desc
-    order: 12
+    order: 13
     name: 关闭营销活动弹窗关闭图标
     type: ifExistsTap
     strategy: accessibilityId
@@ -166,5 +172,9 @@ steps:
 ## AI Harness Exploratory Goal (`ai_goal`)
 
 ```prompt aerotest-goal
-采集当前设备真实控件树（dump_ui_hierarchy），识别顶层遮挡主界面的开屏跳过按钮、隐私协议同意弹窗、系统定位/通知权限框或活动营销关闭按钮，始终携带 expectedSnapshotId 逐一安全清理，直至主业务导航控件可见且无遮挡。
+你正在执行【首屏开屏广告与系统权限弹窗清理】：
+- 目标冷启动应用包名（若非空则先调用 launch_app 拉起）：{{packageName}}
+- 首屏渲染稳定等待时长：{{settleWaitMs}}ms
+
+若 packageName 非空则先拉起应用并等待 {{settleWaitMs}}ms；随后采集当前设备真实控件树（dump_ui_hierarchy），识别顶层遮挡主界面的开屏跳过按钮、隐私协议同意弹窗、系统定位/通知权限框或活动营销关闭按钮，始终携带 expectedSnapshotId 逐一安全清理，直至主业务导航控件可见且无遮挡。
 ```

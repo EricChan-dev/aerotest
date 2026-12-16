@@ -156,5 +156,5 @@ steps:
 ## AI Harness Exploratory Goal (`ai_goal`)
 
 ```prompt aerotest-goal
-启动应用 {{packageName}}，若当前页面存在测试环境切换入口则先切换至 {{envName}} 环境；随后在账号输入框填入 {{username}}，在密码输入框填入脱敏口令（严禁在回复中回显明文密码），勾选必要的用户协议后点击登录按钮；若触发图形验证码或短信二次校验，立即调用 request_human_takeover 请求人工协助完成验证。
+启动应用 {{packageName}}，若当前页面存在测试环境切换入口则先切换至 {{envName}} 环境；随后使用真实控件树（#E1 + expectedSnapshotId）在账号输入框填入 {{username}}，在密码输入框调用 input_text 填入登录口令 {{password}}（该参数受 secret:true 全链路脱敏保护，严禁在思考或总结文本中复述口令），勾选必要的用户协议后点击登录按钮；若触发图形验证码或短信二次校验，立即调用 request_human_takeover 请求人工协助完成验证。
 ```
