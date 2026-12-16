@@ -10,8 +10,7 @@
   "permissions": [
     "device:read",
     "ui-tree:read",
-    "clipboard:write",
-    "storage:plugin"
+    "clipboard:write"
   ],
   "ui": {
     "position": "third-pane",

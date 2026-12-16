@@ -1,6 +1,12 @@
 #!/usr/bin/env sh
 # AeroTest Universal Binary Installer (macOS & Linux · amd64 / arm64)
-# Supports Global GitHub Releases + China Mirror Speed-Probe Fallback + Mandatory SHA256 Verification
+# Supports Global GitHub Releases + China Mirror Speed-Probe Fallback + Strict SHA256 Supply-Chain Verification
+#
+# Supply-Chain Trust Boundary:
+#   - Binary archives (.tar.gz) may be downloaded from an accelerated mirror when direct GitHub is slow/unreachable.
+#   - Verification hashes are ALWAYS anchored to `AEROTEST_EXPECTED_SHA256` (if pinned by caller) or fetched
+#     directly from official GitHub (`PRIMARY_BASE`). Mirror fallback for `checksums.txt` is DISABLED by default
+#     and only permitted when the operator explicitly opts in with `AEROTEST_ALLOW_MIRROR_CHECKSUM=1`.
 # License: MIT
 
 set -eu
@@ -10,6 +16,8 @@ VERSION="${AEROTEST_VERSION:-latest}"
 INSTALL_DIR="${AEROTEST_INSTALL_DIR:-$HOME/.aerotest/bin}"
 PRIMARY_BASE="${AEROTEST_GITHUB_BASE:-https://github.com}"
 CN_MIRROR_BASE="${AEROTEST_CN_MIRROR:-https://mirror.ghproxy.com/https://github.com}"
+ALLOW_MIRROR_CHECKSUM="${AEROTEST_ALLOW_MIRROR_CHECKSUM:-0}"
+EXPECTED_SHA256_PIN="${AEROTEST_EXPECTED_SHA256:-}"
 
 log_info() {
   printf "[AeroTest] %s\n" "$*"
@@ -24,6 +32,14 @@ need_cmd() {
     log_err "Required command '$1' was not found in PATH."
     exit 1
   fi
+}
+
+to_lower() {
+  printf "%s" "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+is_valid_sha256() {
+  printf "%s\n" "$1" | grep -Eq '^[0-9a-f]{64}$'
 }
 
 detect_os() {
@@ -70,16 +86,16 @@ select_download_base() {
     return
   fi
 
-  # Probe GitHub connectivity within 3 seconds; fall back to accelerated mirror if unreachable or slow
-  if curl -fsSLI --connect-timeout 3 --max-time 4 "${PRIMARY_BASE}/${REPO}" >/dev/null 2>&1; then
+  # Probe GitHub connectivity within 3 seconds; fall back to accelerated mirror for archive payload if unreachable
+  if curl -fsSLI --connect-timeout 3 --max-time 4 "${PRIMARY_BASE%/}/${REPO}" >/dev/null 2>&1; then
     printf "%s" "${PRIMARY_BASE%/}"
   else
-    log_info "Direct GitHub probe timed out; falling back to accelerated mirror (${CN_MIRROR_BASE})." >&2
+    log_info "Direct GitHub probe timed out; using accelerated mirror for binary archive (${CN_MIRROR_BASE%/})." >&2
     printf "%s" "${CN_MIRROR_BASE%/}"
   fi
 }
 
-download_with_fallback() {
+download_archive_with_fallback() {
   rel_path="$1"
   dest_file="$2"
   chosen_base="$3"
@@ -88,14 +104,14 @@ download_with_fallback() {
     return 0
   fi
 
-  if [ "$chosen_base" != "$CN_MIRROR_BASE" ]; then
-    log_info "Retrying download via mirror: ${CN_MIRROR_BASE}/${rel_path}"
-    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${CN_MIRROR_BASE}/${rel_path}"; then
+  if [ "$chosen_base" != "${CN_MIRROR_BASE%/}" ]; then
+    log_info "Retrying archive download via mirror: ${CN_MIRROR_BASE%/}/${rel_path}"
+    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${CN_MIRROR_BASE%/}/${rel_path}"; then
       return 0
     fi
-  elif [ "$chosen_base" != "$PRIMARY_BASE" ]; then
-    log_info "Retrying download via primary GitHub Releases: ${PRIMARY_BASE}/${rel_path}"
-    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${PRIMARY_BASE}/${rel_path}"; then
+  elif [ "$chosen_base" != "${PRIMARY_BASE%/}" ]; then
+    log_info "Retrying archive download via primary GitHub Releases: ${PRIMARY_BASE%/}/${rel_path}"
+    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${PRIMARY_BASE%/}/${rel_path}"; then
       return 0
     fi
   fi
@@ -104,10 +120,37 @@ download_with_fallback() {
   exit 1
 }
 
+download_checksums_authoritative() {
+  rel_path="$1"
+  dest_file="$2"
+  primary_clean="${PRIMARY_BASE%/}"
+  mirror_clean="${AEROTEST_MIRROR:-$CN_MIRROR_BASE}"
+  mirror_clean="${mirror_clean%/}"
+
+  if curl -fL --retry 2 --connect-timeout 8 -o "$dest_file" "${primary_clean}/${rel_path}"; then
+    return 0
+  fi
+
+  if [ "$ALLOW_MIRROR_CHECKSUM" = "1" ]; then
+    log_info "WARNING: Official GitHub checksum endpoint unreachable; fetching checksums.txt from mirror because AEROTEST_ALLOW_MIRROR_CHECKSUM=1 is set."
+    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${mirror_clean}/${rel_path}"; then
+      return 0
+    fi
+  fi
+
+  log_err "Failed to fetch authoritative checksums.txt directly from official GitHub (${primary_clean})."
+  log_err "For supply-chain safety, mirror checksums are blocked by default. Either:"
+  log_err "  1) Pin an explicit hash via AEROTEST_EXPECTED_SHA256=<64-hex-sha256> (recommended), or"
+  log_err "  2) Opt in explicitly via AEROTEST_ALLOW_MIRROR_CHECKSUM=1 if you trust the configured mirror."
+  exit 1
+}
+
 main() {
   need_cmd curl
   need_cmd tar
   need_cmd awk
+  need_cmd grep
+  need_cmd tr
 
   os="$(detect_os)"
   arch="$(detect_arch)"
@@ -121,23 +164,41 @@ main() {
     release_prefix="${REPO}/releases/download/v${clean_ver}"
   fi
 
+  if [ -n "$EXPECTED_SHA256_PIN" ]; then
+    expected_hash="$(to_lower "$EXPECTED_SHA256_PIN")"
+    if ! is_valid_sha256 "$expected_hash"; then
+      log_err "Invalid AEROTEST_EXPECTED_SHA256 value (expected 64 lowercase/uppercase hex characters)."
+      exit 1
+    fi
+  else
+    expected_hash=""
+  fi
+
   base_url="$(select_download_base)"
   tmp_dir="$(mktemp -d 2>/dev/null || mktemp -d -t aerotest_install)"
   trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
   log_info "Detected platform: ${os}/${arch} (version: ${VERSION})"
-  log_info "Downloading ${archive_name} and ${checksums_name}..."
+  log_info "Downloading ${archive_name}..."
+  download_archive_with_fallback "${release_prefix}/${archive_name}" "${tmp_dir}/${archive_name}" "$base_url"
 
-  download_with_fallback "${release_prefix}/${archive_name}" "${tmp_dir}/${archive_name}" "$base_url"
-  download_with_fallback "${release_prefix}/${checksums_name}" "${tmp_dir}/${checksums_name}" "$base_url"
-
-  expected_hash="$(awk -v target="$archive_name" '$2 == target || $2 == ("*" target) {print $1; exit}' "${tmp_dir}/${checksums_name}")"
   if [ -z "$expected_hash" ]; then
-    log_err "Could not find SHA256 entry for ${archive_name} in ${checksums_name}."
+    log_info "Fetching authoritative ${checksums_name}..."
+    download_checksums_authoritative "${release_prefix}/${checksums_name}" "${tmp_dir}/${checksums_name}"
+    raw_expected="$(awk -v target="$archive_name" '$2 == target || $2 == ("*" target) {print $1; exit}' "${tmp_dir}/${checksums_name}")"
+    expected_hash="$(to_lower "$raw_expected")"
+    if ! is_valid_sha256 "$expected_hash"; then
+      log_err "Invalid or missing 64-char hex SHA256 entry for ${archive_name} in ${checksums_name}."
+      exit 1
+    fi
+  fi
+
+  actual_hash="$(to_lower "$(compute_sha256 "${tmp_dir}/${archive_name}")")"
+  if ! is_valid_sha256 "$actual_hash"; then
+    log_err "Failed to compute valid 64-char hex SHA256 digest for ${archive_name}."
     exit 1
   fi
 
-  actual_hash="$(compute_sha256 "${tmp_dir}/${archive_name}")"
   if [ "$expected_hash" != "$actual_hash" ]; then
     log_err "SHA256 verification failed for ${archive_name}!"
     log_err "Expected: ${expected_hash}"
@@ -152,8 +213,12 @@ main() {
   installed_count=0
   for bin_name in aerotest aerotest-server aerotest-agent; do
     if [ -f "${tmp_dir}/${bin_name}" ]; then
-      cp "${tmp_dir}/${bin_name}" "${INSTALL_DIR}/${bin_name}"
-      chmod +x "${INSTALL_DIR}/${bin_name}"
+      # Atomic same-directory temp file + chmod 0755 + mv -f prevents ETXTBSY on running Linux binaries
+      staged_bin="${INSTALL_DIR}/.${bin_name}.tmp.$$"
+      rm -f "$staged_bin"
+      cp "${tmp_dir}/${bin_name}" "$staged_bin"
+      chmod 0755 "$staged_bin"
+      mv -f "$staged_bin" "${INSTALL_DIR}/${bin_name}"
       installed_count=$((installed_count + 1))
     fi
   done

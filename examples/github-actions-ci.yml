@@ -38,8 +38,10 @@ jobs:
 
       - name: Upload Release Candidate Artifact & Trigger Suite
         id: run_suite
+        env:
+          INPUT_SUITE_ID: ${{ inputs.suite_id }}
         run: |
-          SUITE_ID="${{ github.event.inputs.suite_id || 'suite_checkout_core' }}"
+          SUITE_ID="${INPUT_SUITE_ID:-suite_checkout_core}"
           RESULT_JSON=$(aerotest suite run \
             --server "$AEROTEST_SERVER_URL" \
             --token "$AEROTEST_API_TOKEN" \

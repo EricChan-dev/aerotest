@@ -347,6 +347,17 @@
       const CHANNEL = "aerotest-plugin-v1";
       let reqSeq = 0;
       const pending = new Map();
+      // Locked upon first verified `aerotest:plugin:init` handshake from `window.parent`
+      let hostOrigin = null;
+
+      function postToHost(payload) {
+        if (window.parent === window) {
+          return;
+        }
+        const targetOrigin =
+          hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
 
       // Fallback demo UI snapshot when opened standalone outside AeroTest Studio
       const DEMO_NODES = [
@@ -447,18 +458,18 @@
           const card = document.createElement("div");
           card.className = "node-card";
           card.addEventListener("mouseenter", function () {
-            window.parent.postMessage({
+            postToHost({
               channel: CHANNEL,
               type: "aerotest:plugin:highlight-bounds",
               payload: { bounds: item.bounds }
-            }, "*");
+            });
           });
           card.addEventListener("mouseleave", function () {
-            window.parent.postMessage({
+            postToHost({
               channel: CHANNEL,
               type: "aerotest:plugin:highlight-bounds",
               payload: { bounds: null }
-            }, "*");
+            });
           });
 
           const top = document.createElement("div");
@@ -505,21 +516,27 @@
           }, 1800);
 
           pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
-          window.parent.postMessage({
+          postToHost({
             channel: CHANNEL,
             type: "aerotest:plugin:rpc-request",
             requestId: requestId,
             method: method,
             params: params || {}
-          }, "*");
+          });
         });
       }
 
       window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+
         const msg = event.data;
         if (!msg || msg.channel !== CHANNEL) return;
 
         if (msg.type === "aerotest:plugin:init") {
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
           if (msg.payload?.theme === "dark") {
             document.documentElement.classList.add("dark");
           } else {
@@ -576,30 +593,70 @@
       const COPY_SVG =
         '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 
-      document.getElementById("copyReportBtn").addEventListener("click", function () {
-        const writePromise =
-          navigator.clipboard && typeof navigator.clipboard.writeText === "function"
-            ? navigator.clipboard.writeText(latestReportJson).catch(function () {
-                return callHostRpc("clipboard.writeText", { text: latestReportJson });
-              })
-            : callHostRpc("clipboard.writeText", { text: latestReportJson }).catch(function () {});
+      async function copyReportSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {
+            // Fall through to host RPC / execCommand fallback
+          }
+        }
 
-        Promise.resolve(writePromise).finally(function () {
-          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
-          document.getElementById("copyBtnText").textContent = "已复制";
-          if (copyTimer) clearTimeout(copyTimer);
-          copyTimer = setTimeout(function () {
-            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
-            document.getElementById("copyBtnText").textContent = "复制走查报告";
-          }, 2000);
-        });
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) {
+            return true;
+          }
+        } catch (_err) {
+          // Fall through to hidden textarea fallback in standalone mode
+        }
+
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            ta = null;
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) {
+              ta.parentNode.removeChild(ta);
+            }
+          }
+        }
+
+        return false;
+      }
+
+      document.getElementById("copyReportBtn").addEventListener("click", function () {
+        copyReportSafe(latestReportJson)
+          .then(function (copied) {
+            if (!copied) return;
+            document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+            document.getElementById("copyBtnText").textContent = "已复制";
+            if (copyTimer) clearTimeout(copyTimer);
+            copyTimer = setTimeout(function () {
+              document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+              document.getElementById("copyBtnText").textContent = "复制走查报告";
+            }, 2000);
+          })
+          .catch(function () {});
       });
 
-      window.parent.postMessage({
+      postToHost({
         channel: CHANNEL,
         type: "aerotest:plugin:ready",
         payload: { pluginId: "i18n-inspector", sdkVersion: "1.0" }
-      }, "*");
+      });
 
       render();
     })();
