@@ -1,6 +1,8 @@
-# Plugins SDK & Dual-Mode Embed
+# Plugins SDK & Seamless System Embedding
 
-AeroTest v1.0.0 follows a **Core-Closed, Ecosystem-Open** philosophy: you can extend the **3rd-pane companion slot** inside the AI Omni-Workbench using the MIT TypeScript Plugin SDK, or embed AeroTest directly inside your company's DevOps / QA portal via **dual-mode `?embed=1` iframes**.
+AeroTest v1.0.1 follows a **Core-Closed, Ecosystem-Open** philosophy: you can extend the **3rd-pane companion slot** inside the AI Omni-Workbench using the MIT TypeScript Plugin SDK, or integrate AeroTest directly into your company's R&D portal or issue tracker via **Seamless System Embedding (Full & Chromeless)**.
+
+![Sandboxed 3rd-Pane Plugin Slot](/screenshots/05-plugin-sandbox.png)
 
 ---
 
@@ -43,16 +45,16 @@ console.log("Captured nodes:", snapshot.nodes.length);
 
 ---
 
-## 2. Dual-Mode `?embed=1` Iframe Integration
+## 2. Seamless System Embedding (Full & Chromeless)
 
-Embed AeroTest cleanly into your internal R&D portal, CI dashboard, or Jira/Feishu ticket viewer using scoped `?embed=1` URLs. A working interactive showcase is provided in [`examples/iframe-dual-mode-embed.html`](https://github.com/yingshuaichen/aerotest/blob/main/examples/iframe-dual-mode-embed.html).
+Embed AeroTest cleanly into your internal R&D portal, CI dashboard, or Jira/Feishu ticket viewer in either Full Portal mode or distraction-free Chromeless mode. A working interactive showcase is provided in [`examples/iframe-dual-mode-embed.html`](https://github.com/yingshuaichen/aerotest/blob/main/examples/iframe-dual-mode-embed.html).
 
 ### Two Layout Modes
 
-| Mode | Query Parameter | Best For |
+| Mode | Layout Option | Best For |
 | :--- | :--- | :--- |
-| **Full Portal Mode** | `?embed=1&layout=full` | Embedding the complete AeroTest Studio (Device Matrix, AI Workbench, Diagnostics Lab, Test Projects) inside a company R&D portal tab. |
-| **Chromeless Mode** | `?embed=1&layout=chromeless` | Embedding a distraction-free single real-device screen (`scope=device`) or a single test execution report (`scope=run`) inside a bug ticket or CI detail drawer. |
+| **Full Portal Mode** | `layout=full` | Embedding the complete AeroTest Studio (Device Matrix, AI Workbench, Diagnostics Lab, Test Projects) inside a company R&D portal tab. |
+| **Chromeless Mode** | `layout=chromeless` | Embedding a distraction-free single real-device screen (`scope=device`) or a single test execution report (`scope=run`) inside a bug ticket or CI detail drawer. |
 
 ### Complete Query Parameters & Security Controls
 
@@ -79,6 +81,6 @@ Embed AeroTest cleanly into your internal R&D portal, CI dashboard, or Jira/Feis
 
 ### Edition Availability & Security Hardening
 
-- **`Personal`**: Localhost (`127.0.0.1`) `?embed=1` preview for development and testing.
+- **`Personal`**: Localhost (`127.0.0.1`) embed preview for development and testing.
 - **`Team`**: Intranet `full` & `chromeless` embedding with scoped `at_emb_...` tokens and configurable `Content-Security-Policy: frame-ancestors` origin allowlists.
 - **`Enterprise`**: White-label `hideBranding=1`, SSO session bridging, blind watermarks, and 5-tier RBAC audit trails.

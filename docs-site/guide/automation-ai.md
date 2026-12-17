@@ -51,6 +51,8 @@ aerotest run ./tests/checkout-smoke.yaml \
 
 - Also supports the **4-Stage Test Engineering Studio** (live-preview YAML authoring → multi-device suites with 3-state gates `passed / failed / not_tested` → HTML matrix reports with visual diff heatmaps → CI Webhooks) and **3-tier AI locator self-healing** when UI IDs shift slightly.
 
+![Multi-Device Suites & 3-State Release Gates](/screenshots/07-suites-and-gates.png)
+
 ---
 
 ## 4. Visual Regression, Cron Patrols & ChatOps Alerts
@@ -58,6 +60,8 @@ aerotest run ./tests/checkout-smoke.yaml \
 - **Pure-Go Visual Regression (`assertVisual`)**: Capture baseline screenshots in **Test Projects → Visual Baselines (`⌘4`)** with automatic status-bar masking and custom normalized ignore regions. Add `assertVisual` steps in YAML cases or call `compare_visual_baseline` from AI/MCP to inspect heatmap / side-by-side / curtain-slider diffs and approve UI updates in 1 click.
 - **Scheduled Cron Patrols**: Configure recurring 5-field Cron or `@every` schedules in **Test Projects → Scheduled Patrols (`⌘4`)** to run saved suites, test cases, or AI smoke patrols automatically with overlap protection.
 - **Multi-Channel Alerting**: Connect **Feishu**, **DingTalk** (HMAC-SHA256 signed), **WeCom**, **Slack** (Block Kit), or custom signed **Webhooks** in **Extensions → Alert Channels (`⌘6`)** for suite/patrol/visual failures, unexpected device disconnects, and battery thermal alerts (`≥ 42°C`).
+
+![Unified Execution Runs & Reports](/screenshots/08-unified-runs.png)
 
 ::: tip Migrating Large Legacy W3C WebDriver Suites?
 **AeroTest Enterprise** includes a built-in pure-Go `/wd/hub` W3C WebDriver gateway so existing Python/Java/JS W3C WebDriver suites can target your AeroTest fleet directly without maintaining heavy external hub clusters.

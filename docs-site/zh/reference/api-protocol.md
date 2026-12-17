@@ -1,6 +1,6 @@
 # API、CLI 与二进制通信协议参考
 
-面向自动化脚本、CI 集成与内部平台对接的 `v1.0.0` 精简技术速查手册。
+面向自动化脚本、CI 集成与内部平台对接的 `v1.0.1` 精简技术速查手册。
 
 ---
 
@@ -65,7 +65,7 @@
 | `POST` | `/api/v1/mcp` | Streamable HTTP MCP JSON-RPC 2.0 端点（`?profile=readonly\|standard\|full`，12/32/34 个内置工具） |
 | `GET` / `PUT` / `POST` / `DELETE` | `/api/v1/mcp/profile` · `/mcp/connectors` · `/plugins` | 管理 MCP 权限档位、外部连接器与沙箱插件 |
 | `GET` / `POST` | `/api/v1/skills`（`/import-md`、`/{id}/export-md`、`/{id}/fork`） | 管理双栖 `SKILL.md` 技能模板、Markdown 导入导出与团队派生 |
-| `POST` | `/api/v1/embed/tokens` | 签发短期作用域 `at_emb_...` 令牌用于 `?embed=1` 嵌入 |
+| `POST` | `/api/v1/embed/tokens` | 签发短期作用域 `at_emb_...` 令牌用于系统无缝嵌入（整站与单页无框模式） |
 
 ### Enterprise 企业旗舰版（`AERO1` 集群许可）
 | 方法 | 路径 | 说明 |

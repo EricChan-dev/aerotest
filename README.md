@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./docs-site/public/logo.svg" width="56" height="56" alt="AeroTest Logo" />
+
 # AeroTest
 
 **Real-Device Verification Infrastructure for the AI Era**
@@ -97,7 +99,7 @@ aerotest skill install --target cursor
 aerotest devices --json
 ```
 
-> Looking for Docker deployment, LAN sharing, HTTPS reverse-proxy setup, or dual-mode iframe embedding? See the [Official Documentation](https://yingshuaichen.github.io/aerotest/guide/getting-started).
+> Looking for Docker deployment, LAN sharing, HTTPS reverse-proxy setup, or seamless system embedding (Full & Chromeless)? See the [Official Documentation](https://yingshuaichen.github.io/aerotest/guide/getting-started).
 
 ---
 

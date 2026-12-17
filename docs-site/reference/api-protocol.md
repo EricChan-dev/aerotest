@@ -1,6 +1,6 @@
 # REST API, CLI & Binary Wire Protocol
 
-Quick technical reference for integrating AeroTest `v1.0.0` into scripts, CI pipelines, and internal platforms.
+Quick technical reference for integrating AeroTest `v1.0.1` into scripts, CI pipelines, and internal platforms.
 
 ---
 
@@ -65,7 +65,7 @@ Quick technical reference for integrating AeroTest `v1.0.0` into scripts, CI pip
 | `POST` | `/api/v1/mcp` | Streamable HTTP MCP JSON-RPC 2.0 endpoint (`?profile=readonly\|standard\|full`, 12/32/34 built-in tools) |
 | `GET` / `PUT` / `POST` / `DELETE` | `/api/v1/mcp/profile` · `/mcp/connectors` · `/plugins` | Manage MCP profiles, inbound connectors & sandboxed plugins |
 | `GET` / `POST` | `/api/v1/skills` (`/import-md`, `/{id}/export-md`, `/{id}/fork`) | Manage Dual-Habitat `SKILL.md` templates, Markdown import/export & team forks |
-| `POST` | `/api/v1/embed/tokens` | Issue scoped, short-lived `at_emb_...` tokens for `?embed=1` iframes |
+| `POST` | `/api/v1/embed/tokens` | Issue scoped, short-lived `at_emb_...` tokens for seamless system embedding (Full & Chromeless) |
 
 ### Enterprise (`AERO1` Cluster License)
 | Method | Endpoint | Purpose |

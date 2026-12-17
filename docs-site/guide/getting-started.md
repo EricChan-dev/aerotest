@@ -1,6 +1,6 @@
 # 30-Second Quick Start
 
-AeroTest v1.0.0 ships as a **single zero-dependency binary** (`aerotest`) across macOS, Linux, and Windows — no Java, Python, Node.js, or external database required.
+AeroTest v1.0.1 ships as a **single zero-dependency binary** (`aerotest`) across macOS, Linux, and Windows — no Java, Python, Node.js, or external database required.
 
 ---
 
@@ -36,7 +36,7 @@ docker run -d \
   --name aerotest \
   -p 8080:8080 \
   -v aerotest-data:/data \
-  ghcr.io/yingshuaichen/aerotest:v1.0.0
+  ghcr.io/yingshuaichen/aerotest:v1.0.1
 ```
 
 > Direct binary archives and `SHA256SUMS.txt` are also available on [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases).
@@ -108,4 +108,4 @@ aerotest devices --json
 - Connect physical hardware: [Connect Devices (Android / iOS / HarmonyOS)](/guide/devices)
 - Master the tri-pane console: [AI Omni-Workbench](/guide/agent-workbench)
 - Wire up AI IDEs & CLI: [CLI, MCP & Skills](/guide/mcp-server)
-- Build plugins or embed iframes: [Plugins SDK & Dual-Mode Embed](/guide/plugins-and-harness)
+- Build plugins or embed into your R&D portal: [Plugins SDK & Seamless System Embedding](/guide/plugins-and-harness)

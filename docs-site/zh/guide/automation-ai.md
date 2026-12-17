@@ -51,6 +51,8 @@ aerotest run ./tests/checkout-smoke.yaml \
 
 - 同时内置 **四阶测试工程中心**（左侧 YAML 用例编排联动右侧真机实时预览 → 多机套件与三态门禁 `通过 / 失败 / 未测` → 单文件离线 HTML 多机报告与视觉热力图 → CI Webhook 触发）以及 **三级 AI 定位自愈**。
 
+![多机测试套件与三态发版门禁](/screenshots/07-suites-and-gates.png)
+
 ---
 
 ## 4. 视觉回归基线、定时 Cron 巡检与多通道告警
@@ -58,6 +60,8 @@ aerotest run ./tests/checkout-smoke.yaml \
 - **纯 Go 视觉回归（`assertVisual`）**：在 **测试工程 → 视觉基线（`⌘4`）** 一键采集基准图，支持状态栏自动屏蔽与自定义忽略区域；在 YAML 用例中添加 `assertVisual` 或通过 AI/MCP 调用 `compare_visual_baseline`，在页面内通过热力图 / 并排 / 卷帘滑块对比差异并一键批准更新基线。
 - **定时 Cron 巡检**：在 **测试工程 → 定时巡检（`⌘4`）** 配置标准 5 段 Cron 或 `@every` 表达式，按计划自动调度测试套件、单条用例或 AI 冒烟巡检（内置防重叠锁）。
 - **多通道 ChatOps 告警**：在 **扩展 → 告警通知（`⌘6`）** 接入 **飞书、钉钉（HMAC-SHA256 加签）、企业微信、Slack 或自定义 Webhook**，自动推送套件/巡检/视觉回归失败、设备意外离线与电池高温（`≥ 42°C`）预警。
+
+![统一执行记录与测试报告](/screenshots/08-unified-runs.png)
 
 ::: tip 有大量存量 W3C WebDriver 脚本需要平滑迁移？
 **AeroTest Enterprise** 内置纯 Go `/wd/hub` W3C WebDriver 兼容网关，现有 Python/Java/JS W3C WebDriver 自动化脚本改个地址即可直连 AeroTest 集群，告别沉重的外部代理节点运维。

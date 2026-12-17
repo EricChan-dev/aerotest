@@ -76,7 +76,7 @@ Exploratory AI runs are ideal for discovering paths and diagnosing edge cases, w
 
 AeroTest ships as **one unified binary** across `Personal` (free forever + 1-click 14-day Team trial), `Team` (LAN collaboration), and `Enterprise` (multi-site HA clusters), unlocking tiers in place via offline Ed25519 `AERO1` licenses with zero reinstallation.
 
-Around the core engine, the **TypeScript Plugin SDK** (for sandboxed 3rd-pane `iframe` panels), **official plugins**, **Dual-Habitat `SKILL.md` catalog**, and **CI / `?embed=1` integration examples** are fully **MIT open source**.
+Around the core engine, the **TypeScript Plugin SDK** (for sandboxed 3rd-pane `iframe` panels), **official plugins**, **Dual-Habitat `SKILL.md` catalog**, and **CI & Seamless System Embedding examples** are fully **MIT open source**.
 
 ---
 

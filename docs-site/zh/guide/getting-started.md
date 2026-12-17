@@ -1,6 +1,6 @@
 # 30 秒快速上手
 
-AeroTest v1.0.0 以**统一单文件二进制（`aerotest`）**交付，原生支持 macOS、Linux 与 Windows，无需安装 Java、Python、Node.js 或外部数据库。
+AeroTest v1.0.1 以**统一单文件二进制（`aerotest`）**交付，原生支持 macOS、Linux 与 Windows，无需安装 Java、Python、Node.js 或外部数据库。
 
 ---
 
@@ -37,7 +37,7 @@ docker run -d \
   --name aerotest \
   -p 8080:8080 \
   -v aerotest-data:/data \
-  ghcr.io/yingshuaichen/aerotest:v1.0.0
+  ghcr.io/yingshuaichen/aerotest:v1.0.1
 ```
 
 > 如需离线安装包或校验值，可直接前往 [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases) 下载对应架构压缩包与 `SHA256SUMS.txt`。
@@ -109,4 +109,4 @@ aerotest devices --json
 - 接入物理手机：[接入移动真机（Android / iOS / 鸿蒙）](/zh/guide/devices)
 - 掌握三联屏工作台：[AI 全域总控台](/zh/guide/agent-workbench)
 - 接入 Cursor / Claude Code：[CLI、MCP 与 Skill](/zh/guide/mcp-server)
-- 开发插件或嵌入研发门户：[插件 SDK 与双模嵌入](/zh/guide/plugins-and-harness)
+- 开发插件或嵌入研发门户：[插件 SDK 与系统无缝嵌入](/zh/guide/plugins-and-harness)

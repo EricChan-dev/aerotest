@@ -1,15 +1,122 @@
 import { defineConfig } from "vitepress";
 
+const enSidebar = [
+  {
+    text: "Getting Started",
+    items: [
+      { text: "What is AeroTest", link: "/guide/why-aerotest" },
+      { text: "30-Second Quick Start", link: "/guide/getting-started" },
+      { text: "Craft & Highlights", link: "/guide/highlights" },
+    ],
+  },
+  {
+    text: "1. Device Coverage & Remote Control",
+    items: [
+      { text: "Connect Devices (Android / iOS / HarmonyOS)", link: "/guide/devices" },
+      { text: "Deep Diagnostics Lab", link: "/guide/diagnostics-lab" },
+    ],
+  },
+  {
+    text: "2. AI-Native Workbench",
+    items: [
+      { text: "AI Omni-Workbench", link: "/guide/agent-workbench" },
+    ],
+  },
+  {
+    text: "3. Open Plugin & Skill Ecosystem",
+    items: [
+      { text: "Plugins SDK & Seamless System Embedding", link: "/guide/plugins-and-harness" },
+      { text: "CLI, MCP & Dual-Habitat Skills", link: "/guide/mcp-server" },
+    ],
+  },
+  {
+    text: "4. Test Engineering & Delivery",
+    items: [
+      { text: "4-Stage Studio, Matrix & CI Gate", link: "/guide/automation-ai" },
+    ],
+  },
+  {
+    text: "Editions & Security",
+    items: [
+      { text: "Editions & Enterprise HA", link: "/guide/enterprise-ha" },
+      { text: "Financial App Testing", link: "/guide/financial-security" },
+      { text: "Device Lab Hardware BOM", link: "/guide/hardware-lab-bom" },
+    ],
+  },
+  {
+    text: "Reference",
+    items: [
+      { text: "Architecture Overview", link: "/guide/architecture" },
+      { text: "API, CLI & Wire Protocol", link: "/reference/api-protocol" },
+    ],
+  },
+];
+
+const zhSidebar = [
+  {
+    text: "快速入门",
+    items: [
+      { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
+      { text: "30 秒快速上手", link: "/zh/guide/getting-started" },
+      { text: "细节与亮点合集", link: "/zh/guide/highlights" },
+    ],
+  },
+  {
+    text: "1. 设备覆盖与实时远控",
+    items: [
+      { text: "接入移动真机（Android / iOS / 鸿蒙）", link: "/zh/guide/devices" },
+      { text: "深度诊断实验室", link: "/zh/guide/diagnostics-lab" },
+    ],
+  },
+  {
+    text: "2. AI 原生工作台",
+    items: [
+      { text: "AI 全域总控台", link: "/zh/guide/agent-workbench" },
+    ],
+  },
+  {
+    text: "3. 开放插件与技能生态",
+    items: [
+      { text: "插件 SDK 与系统无缝嵌入", link: "/zh/guide/plugins-and-harness" },
+      { text: "CLI、MCP 与双栖 Skill", link: "/zh/guide/mcp-server" },
+    ],
+  },
+  {
+    text: "4. 测试工程化能力",
+    items: [
+      { text: "四阶测试工程中心、矩阵与 CI", link: "/zh/guide/automation-ai" },
+    ],
+  },
+  {
+    text: "版本体系与安全",
+    items: [
+      { text: "版本体系与企业高可用", link: "/zh/guide/enterprise-ha" },
+      { text: "金融与高安全测试", link: "/zh/guide/financial-security" },
+      { text: "真机机柜 BOM 指南", link: "/zh/guide/hardware-lab-bom" },
+    ],
+  },
+  {
+    text: "技术参考",
+    items: [
+      { text: "架构概览", link: "/zh/guide/architecture" },
+      { text: "API、CLI 与通信协议", link: "/zh/reference/api-protocol" },
+    ],
+  },
+];
+
 export default defineConfig({
   base: "/aerotest/",
   cleanUrls: true,
   lastUpdated: true,
   head: [
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/aerotest/favicon.svg" }],
+    ["link", { rel: "apple-touch-icon", href: "/aerotest/logo.png" }],
     ["meta", { name: "theme-color", content: "#2563eb" }],
     ["meta", { name: "og:type", content: "website" }],
     ["meta", { name: "og:site_name", content: "AeroTest" }],
   ],
   themeConfig: {
+    logo: "/logo.svg",
     search: {
       provider: "local",
       options: {
@@ -54,16 +161,37 @@ export default defineConfig({
         nav: [
           { text: "Home", link: "/" },
           { text: "What is AeroTest", link: "/guide/why-aerotest" },
+          { text: "Highlights", link: "/guide/highlights" },
           { text: "Quick Start", link: "/guide/getting-started" },
           {
             text: "Features",
             items: [
-              { text: "AI Omni-Workbench", link: "/guide/agent-workbench" },
-              { text: "Device Setup (Android / iOS / HarmonyOS)", link: "/guide/devices" },
-              { text: "Diagnostics Lab", link: "/guide/diagnostics-lab" },
-              { text: "CLI, MCP & Skills", link: "/guide/mcp-server" },
-              { text: "Plugins SDK & Dual-Mode Embed", link: "/guide/plugins-and-harness" },
-              { text: "4-Stage Studio, Matrix & CI", link: "/guide/automation-ai" },
+              {
+                text: "1. Device Coverage & Remote Control",
+                items: [
+                  { text: "Connect Devices (Android / iOS / HarmonyOS)", link: "/guide/devices" },
+                  { text: "Deep Diagnostics Lab", link: "/guide/diagnostics-lab" },
+                ],
+              },
+              {
+                text: "2. AI-Native Workbench",
+                items: [
+                  { text: "AI Omni-Workbench", link: "/guide/agent-workbench" },
+                ],
+              },
+              {
+                text: "3. Open Plugin & Skill Ecosystem",
+                items: [
+                  { text: "Plugins SDK & Seamless System Embedding", link: "/guide/plugins-and-harness" },
+                  { text: "CLI, MCP & Dual-Habitat Skills", link: "/guide/mcp-server" },
+                ],
+              },
+              {
+                text: "4. Test Engineering & Delivery",
+                items: [
+                  { text: "4-Stage Studio, Matrix & CI Gate", link: "/guide/automation-ai" },
+                ],
+              },
             ],
           },
           {
@@ -76,10 +204,10 @@ export default defineConfig({
           },
           { text: "API", link: "/reference/api-protocol" },
           {
-            text: "v1.0.0",
+            text: "v1.0.1",
             items: [
               {
-                text: "Download v1.0.0 Releases",
+                text: "Download v1.0.1 Releases",
                 link: "https://github.com/yingshuaichen/aerotest/releases",
               },
               {
@@ -93,47 +221,16 @@ export default defineConfig({
             ],
           },
         ],
-        sidebar: [
-          {
-            text: "Getting Started",
-            items: [
-              { text: "What is AeroTest", link: "/guide/why-aerotest" },
-              { text: "30-Second Quick Start", link: "/guide/getting-started" },
-              { text: "Connect Devices", link: "/guide/devices" },
-            ],
-          },
-          {
-            text: "Core Features",
-            items: [
-              { text: "AI Omni-Workbench", link: "/guide/agent-workbench" },
-              { text: "Diagnostics Lab", link: "/guide/diagnostics-lab" },
-              { text: "CLI, MCP & Skills", link: "/guide/mcp-server" },
-              { text: "4-Stage Studio, Matrix & CI", link: "/guide/automation-ai" },
-              { text: "Plugins SDK & Dual-Mode Embed", link: "/guide/plugins-and-harness" },
-            ],
-          },
-          {
-            text: "Editions & Security",
-            items: [
-              { text: "Editions & Enterprise HA", link: "/guide/enterprise-ha" },
-              { text: "Financial App Testing", link: "/guide/financial-security" },
-              { text: "Device Lab Hardware BOM", link: "/guide/hardware-lab-bom" },
-            ],
-          },
-          {
-            text: "Reference",
-            items: [
-              { text: "Architecture Overview", link: "/guide/architecture" },
-              { text: "API, CLI & Wire Protocol", link: "/reference/api-protocol" },
-            ],
-          },
-        ],
+        sidebar: {
+          "/guide/": enSidebar,
+          "/reference/": enSidebar,
+        },
         outline: {
           label: "On this page",
           level: [2, 3],
         },
         footer: {
-          message: "Core-Closed, Ecosystem-Open (MIT) · AeroTest v1.0.0",
+          message: "Core-Closed, Ecosystem-Open (MIT) · AeroTest v1.0.1",
           copyright: "Copyright © 2026 AeroTest Contributors",
         },
       },
@@ -154,16 +251,37 @@ export default defineConfig({
         nav: [
           { text: "首页", link: "/zh/" },
           { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
+          { text: "亮点合集", link: "/zh/guide/highlights" },
           { text: "快速上手", link: "/zh/guide/getting-started" },
           {
             text: "核心功能",
             items: [
-              { text: "AI 全域总控台", link: "/zh/guide/agent-workbench" },
-              { text: "移动真机接入", link: "/zh/guide/devices" },
-              { text: "深度诊断实验室", link: "/zh/guide/diagnostics-lab" },
-              { text: "CLI、MCP 与 Skill", link: "/zh/guide/mcp-server" },
-              { text: "插件 SDK 与双模嵌入", link: "/zh/guide/plugins-and-harness" },
-              { text: "四阶工程中心、矩阵与 CI", link: "/zh/guide/automation-ai" },
+              {
+                text: "1. 设备覆盖与实时远控",
+                items: [
+                  { text: "接入移动真机（Android / iOS / 鸿蒙）", link: "/zh/guide/devices" },
+                  { text: "深度诊断实验室", link: "/zh/guide/diagnostics-lab" },
+                ],
+              },
+              {
+                text: "2. AI 原生工作台",
+                items: [
+                  { text: "AI 全域总控台", link: "/zh/guide/agent-workbench" },
+                ],
+              },
+              {
+                text: "3. 开放插件与技能生态",
+                items: [
+                  { text: "插件 SDK 与系统无缝嵌入", link: "/zh/guide/plugins-and-harness" },
+                  { text: "CLI、MCP 与双栖 Skill", link: "/zh/guide/mcp-server" },
+                ],
+              },
+              {
+                text: "4. 测试工程化能力",
+                items: [
+                  { text: "四阶测试工程中心、矩阵与 CI", link: "/zh/guide/automation-ai" },
+                ],
+              },
             ],
           },
           {
@@ -176,10 +294,10 @@ export default defineConfig({
           },
           { text: "API 参考", link: "/zh/reference/api-protocol" },
           {
-            text: "v1.0.0",
+            text: "v1.0.1",
             items: [
               {
-                text: "下载 v1.0.0 正式版",
+                text: "下载 v1.0.1 正式版",
                 link: "https://github.com/yingshuaichen/aerotest/releases",
               },
               {
@@ -193,41 +311,10 @@ export default defineConfig({
             ],
           },
         ],
-        sidebar: [
-          {
-            text: "快速入门",
-            items: [
-              { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
-              { text: "30 秒快速上手", link: "/zh/guide/getting-started" },
-              { text: "接入移动真机", link: "/zh/guide/devices" },
-            ],
-          },
-          {
-            text: "核心功能",
-            items: [
-              { text: "AI 全域总控台", link: "/zh/guide/agent-workbench" },
-              { text: "深度诊断实验室", link: "/zh/guide/diagnostics-lab" },
-              { text: "CLI、MCP 与 Skill", link: "/zh/guide/mcp-server" },
-              { text: "四阶工程中心、矩阵与 CI", link: "/zh/guide/automation-ai" },
-              { text: "插件 SDK 与双模嵌入", link: "/zh/guide/plugins-and-harness" },
-            ],
-          },
-          {
-            text: "版本体系与安全",
-            items: [
-              { text: "版本体系与企业高可用", link: "/zh/guide/enterprise-ha" },
-              { text: "金融与高安全测试", link: "/zh/guide/financial-security" },
-              { text: "真机机柜 BOM 指南", link: "/zh/guide/hardware-lab-bom" },
-            ],
-          },
-          {
-            text: "技术参考",
-            items: [
-              { text: "架构概览", link: "/zh/guide/architecture" },
-              { text: "API、CLI 与通信协议", link: "/zh/reference/api-protocol" },
-            ],
-          },
-        ],
+        sidebar: {
+          "/zh/guide/": zhSidebar,
+          "/zh/reference/": zhSidebar,
+        },
         outline: {
           label: "本页目录",
           level: [2, 3],
@@ -240,7 +327,7 @@ export default defineConfig({
           text: "最后更新于",
         },
         footer: {
-          message: "Core-Closed, Ecosystem-Open（MIT 开放生态）· AeroTest v1.0.0",
+          message: "Core-Closed, Ecosystem-Open（MIT 开放生态）· AeroTest v1.0.1",
           copyright: "Copyright © 2026 AeroTest Contributors",
         },
       },

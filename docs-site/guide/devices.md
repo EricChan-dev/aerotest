@@ -2,6 +2,8 @@
 
 AeroTest automatically discovers connected USB devices across all three mobile platforms — no manual daemon juggling required.
 
+![Multi-Platform Device Hub](/screenshots/03-device-hub.png)
+
 ---
 
 ## Android (4.4 – 15+)

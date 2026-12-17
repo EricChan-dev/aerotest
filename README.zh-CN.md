@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./docs-site/public/logo.svg" width="56" height="56" alt="AeroTest Logo" />
+
 # AeroTest
 
 **AI 时代的移动真机测试与验证基础设施**

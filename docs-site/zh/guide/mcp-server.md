@@ -1,10 +1,12 @@
 # CLI、MCP 与双栖 Skill 接入指南
 
-AeroTest v1.0.0 通过三套统一接口，将外部 AI 编程工具（**Cursor、Claude Code、OpenAI Codex、Trae、Antigravity**）与 CI 流水线无缝接入 Android、iOS 及 HarmonyOS NEXT 真机池：
+AeroTest v1.0.1 通过三套统一接口，将外部 AI 编程工具（**Cursor、Claude Code、OpenAI Codex、Trae、Antigravity**）与 CI 流水线无缝接入 Android、iOS 及 HarmonyOS NEXT 真机池：
 
 1. **统一 `aerotest --json` CLI**：面向自动化脚本与具备 Shell 能力的 Agent。
 2. **三档安全门禁 MCP Server**：内置 **34 个** 真机与 WebView CDP 工具，并支持反向挂载外部 MCP 服务。
 3. **内外部双栖 `SKILL.md` 技能库**：同一份 Markdown 技能规范在外部 AI 编程工具与内部 AI 总控台无损互通。
+
+![内外部双栖技能库](/screenshots/06-skills-library.png)
 
 ---
 

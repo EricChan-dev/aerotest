@@ -1,5 +1,7 @@
 ---
 layout: page
+sidebar: false
+aside: false
 title: AeroTest — Real-Device Infrastructure for the AI Testing Era
 description: One zero-dependency binary for Android, iOS, and HarmonyOS NEXT. Drive real phones via deterministic UI trees and crystallize AI explorations into auditable engineering assets.
 ---
@@ -79,39 +81,85 @@ import { withBase } from 'vitepress'
   <section class="at-band at-band-surface">
     <div class="at-container">
       <div class="at-section-header">
-        <span class="at-eyebrow">Product Walkthrough</span>
-        <h2 class="at-section-title">Four Integrated Studios in One Binary</h2>
+        <span class="at-eyebrow">Core Capabilities</span>
+        <h2 class="at-section-title">Four Core Pillars in One Zero-Dependency Binary</h2>
         <p class="at-section-subtitle">
-          Every workspace shares the same low-latency device transport, deterministic UI tree, and diagnostics pipeline. Click any screenshot to inspect in full resolution.
+          Device control, AI-native execution, open plugin &amp; skill ecosystem, and test engineering share the same low-latency transport and deterministic UI-tree protocol. Click any screenshot to inspect in full resolution.
         </p>
       </div>
       <div class="at-showcase-list">
         <!-- 01 -->
         <div class="at-showcase-item">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">01 · AI OMNI-WORKBENCH</div>
-            <h3>AI Tri-Pane Console</h3>
+            <div class="at-showcase-kicker">01 · DEVICE COVERAGE &amp; REMOTE CONTROL</div>
+            <h3>Device Coverage, Remote Control &amp; Diagnostics</h3>
             <p class="at-showcase-lead">
-              Drive physical phones in natural language with real-time execution traces, live mid-run steering, and seamless human-AI handoff.
+              Plug in physical Android, iOS, and HarmonyOS NEXT phones over USB for sub-40ms H.264 remote control, batch ops, 1-to-N sync walls, and zero-root diagnostics.
             </p>
             <ul class="at-showcase-points">
-              <li>4-state device control mutex lock with instant 60fps human takeover on OTP, CAPTCHA, or biometric prompts.</li>
-              <li><code>#E1</code> + <code>snapshotId</code> verification rejects stale clicks when splash ads or permission dialogs appear mid-step.</li>
-              <li>Sandboxed 3rd-pane extension slot for live UI hierarchy inspection and MIT TypeScript SDK companion plugins.</li>
+              <li>Pure-Go hardware engine with 6-state self-healing watchdogs, concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, and 1-to-N mirror walls with live anomaly alerts.</li>
+              <li>Built-in Deep Diagnostics Lab: real-time CPU, PSS memory, FPS/Jank, and thermal curves alongside USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough.</li>
+              <li>Natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted AI Bug Forensics bundles.</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/guide/agent-workbench')">Explore AI Omni-Workbench →</a>
+            <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Coverage →</a>
+            &nbsp;&nbsp;·&nbsp;&nbsp;
+            <a class="at-inline-link" :href="withBase('/guide/diagnostics-lab')">Deep Diagnostics Lab →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/01-ai-workbench.png')" alt="AeroTest AI Omni-Workbench" loading="lazy" />
+              <img :src="withBase('/screenshots/03-device-hub.png')" alt="AeroTest Device Coverage & Remote Control" loading="lazy" />
             </div>
           </div>
         </div>
         <!-- 02 -->
         <div class="at-showcase-item is-reversed">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">02 · TEST ENGINEERING STUDIO</div>
-            <h3>4-Stage Test Engineering &amp; Release Gates</h3>
+            <div class="at-showcase-kicker">02 · AI-NATIVE WORKBENCH</div>
+            <h3>AI Omni-Workbench</h3>
+            <p class="at-showcase-lead">
+              Drive physical phones in natural language with real-time execution traces, live mid-run steering, and seamless human-AI handoff.
+            </p>
+            <ul class="at-showcase-points">
+              <li>4-state device control mutex lock with instant 60fps human takeover on OTP, CAPTCHA, or biometric prompts.</li>
+              <li><code>#E1</code> + <code>snapshotId</code> verification rejects stale clicks when splash ads or permission dialogs appear mid-step.</li>
+              <li>Protected password and payment screens auto-render a 1:1 interactive overlay so verification never goes blind.</li>
+            </ul>
+            <a class="at-inline-link" :href="withBase('/guide/agent-workbench')">Explore AI Omni-Workbench →</a>
+          </div>
+          <div class="at-showcase-media">
+            <div class="at-media-frame">
+              <img :src="withBase('/screenshots/01-ai-workbench.png')" alt="AeroTest AI-Native Workbench" loading="lazy" />
+            </div>
+          </div>
+        </div>
+        <!-- 03 -->
+        <div class="at-showcase-item">
+          <div class="at-showcase-copy">
+            <div class="at-showcase-kicker">03 · OPEN PLUGIN &amp; SKILL ECOSYSTEM</div>
+            <h3>Open Plugin SDK, MCP &amp; Dual-Habitat Skills</h3>
+            <p class="at-showcase-lead">
+              Extend the 3rd-pane companion slot with an MIT TypeScript Plugin SDK, share Dual-Habitat <code>SKILL.md</code> workflows with external AI IDEs, and embed AeroTest seamlessly into enterprise portals.
+            </p>
+            <ul class="at-showcase-points">
+              <li>Sandboxed 3rd-pane <code>iframe</code> plugins (such as <code>i18n-inspector</code>) synced live with the active device and selected <code>#E1</code> UI node.</li>
+              <li>Unified <code>aerotest --json</code> CLI, 34 tiered MCP tools, and Dual-Habitat <code>SKILL.md</code> catalog for Cursor, Claude Code, Codex, Trae, and Antigravity.</li>
+              <li>Seamless System Embedding (Full &amp; Chromeless) for integrating real-device views or test reports directly into R&amp;D portals and bug trackers.</li>
+            </ul>
+            <a class="at-inline-link" :href="withBase('/guide/plugins-and-harness')">Explore Plugins &amp; Embedding →</a>
+            &nbsp;&nbsp;·&nbsp;&nbsp;
+            <a class="at-inline-link" :href="withBase('/guide/mcp-server')">CLI, MCP &amp; Skills →</a>
+          </div>
+          <div class="at-showcase-media">
+            <div class="at-media-frame">
+              <img :src="withBase('/screenshots/05-plugin-sandbox.png')" alt="AeroTest Open Plugin & Skill Ecosystem" loading="lazy" />
+            </div>
+          </div>
+        </div>
+        <!-- 04 -->
+        <div class="at-showcase-item is-reversed">
+          <div class="at-showcase-copy">
+            <div class="at-showcase-kicker">04 · TEST ENGINEERING &amp; DELIVERY</div>
+            <h3>4-Stage Test Engineering Studio &amp; CI Gates</h3>
             <p class="at-showcase-lead">
               Turn exploratory runs into maintainable YAML suites that gate every pull request and scheduled patrol across your device fleet.
             </p>
@@ -120,53 +168,11 @@ import { withBase } from 'vitepress'
               <li>Multi-device suites with strict 3-state release verdicts (<code>passed</code> / <code>failed</code> / <code>not_tested</code>) and JUnit CI output.</li>
               <li>Built-in pure-Go visual regression baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore 4-Stage Studio &amp; CI →</a>
+            <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore Test Engineering &amp; CI →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest 4-Stage Test Engineering Studio" loading="lazy" />
-            </div>
-          </div>
-        </div>
-        <!-- 03 -->
-        <div class="at-showcase-item">
-          <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">03 · MULTI-PLATFORM DEVICE HUB</div>
-            <h3>Android, iOS &amp; HarmonyOS NEXT Matrix</h3>
-            <p class="at-showcase-lead">
-              Plug in physical phones over USB for sub-40ms H.264 remote control, unified batch operations, and 1-to-N synchronized verification.
-            </p>
-            <ul class="at-showcase-points">
-              <li>Zero-dependency pure-Go hardware engine covering Android, iOS, and HarmonyOS NEXT in one view.</li>
-              <li>Concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> batch install and 1-to-N sync wall with live anomaly red-border alerts.</li>
-              <li>6-state self-healing hardware watchdog and multi-tier compatibility fallback for legacy devices and restricted ROMs.</li>
-            </ul>
-            <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Setup →</a>
-          </div>
-          <div class="at-showcase-media">
-            <div class="at-media-frame">
-              <img :src="withBase('/screenshots/03-device-hub.png')" alt="AeroTest Multi-Platform Device Hub" loading="lazy" />
-            </div>
-          </div>
-        </div>
-        <!-- 04 -->
-        <div class="at-showcase-item is-reversed">
-          <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">04 · DEEP DIAGNOSTICS LAB</div>
-            <h3>Zero-Root Profiler, Capture &amp; Bug Forensics</h3>
-            <p class="at-showcase-lead">
-              Correlate system telemetry, network waterfalls, and crash logs directly beside the live screen — without rooting phones or juggling external proxies.
-            </p>
-            <ul class="at-showcase-points">
-              <li>Real-time CPU, PSS memory, render FPS/Jank, and battery thermal curves with CSV/JSON export.</li>
-              <li>USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough, natural-language API mocking, and 6 overseas weak-network presets.</li>
-              <li>1-click redacted Bug Forensics bundle (screenshot, failing requests, crash logs, metrics, root-cause triage).</li>
-            </ul>
-            <a class="at-inline-link" :href="withBase('/guide/diagnostics-lab')">Explore Diagnostics Lab →</a>
-          </div>
-          <div class="at-showcase-media">
-            <div class="at-media-frame">
-              <img :src="withBase('/screenshots/04-diagnostics-lab.png')" alt="AeroTest Deep Diagnostics Lab" loading="lazy" />
+              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest Test Engineering & Delivery" loading="lazy" />
             </div>
           </div>
         </div>

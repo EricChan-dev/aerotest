@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="aero-bg" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F4F4F6" />
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#aero-bg)" stroke="#CBD0D8" stroke-width="2.5" />
+  <g transform="translate(14, 14.5) scale(2.25)" fill="#18181B">
+    <path d="M8 1.75L14 13H11.2L8 6.85L4.8 13H2L8 1.75Z" />
+    <rect x="6.5" y="10.75" width="3" height="2.25" />
+  </g>
+</svg>

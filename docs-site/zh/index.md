@@ -1,5 +1,7 @@
 ---
 layout: page
+sidebar: false
+aside: false
 title: AeroTest — AI 时代的移动真机验证基础设施
 description: 单文件零依赖覆盖 Android、iOS 与 HarmonyOS NEXT。以确定性控件树操控真机，把 AI 探索沉淀为可审计的测试工程资产。
 ---
@@ -75,98 +77,102 @@ import { withBase } from 'vitepress'
       </div>
     </div>
   </section>
-  <!-- 3. 四大核心工作台 -->
+  <!-- 3. 四大核心功能 -->
   <section class="at-band at-band-surface">
     <div class="at-container">
       <div class="at-section-header">
-        <span class="at-eyebrow">Product Walkthrough</span>
-        <h2 class="at-section-title">四大核心工作台，同源单二进制交付</h2>
+        <span class="at-eyebrow">Core Capabilities</span>
+        <h2 class="at-section-title">四大核心功能，同源单二进制交付</h2>
         <p class="at-section-subtitle">
-          AI 控机、测试工程、多平台真机矩阵与深度诊断共享同一套低延迟真机通道与控件树协议，点击任意截图可全屏放大检视细节。
+          设备覆盖与实时远控、AI 原生工作台、开放插件与技能生态以及测试工程化能力共享同一套低延迟真机通道与控件树协议，点击任意截图可全屏放大检视细节。
         </p>
       </div>
       <div class="at-showcase-list">
         <!-- 01 -->
         <div class="at-showcase-item">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">01 · AI OMNI-WORKBENCH</div>
-            <h3>AI 三联总控台</h3>
+            <div class="at-showcase-kicker">01 · DEVICE COVERAGE &amp; REMOTE CONTROL</div>
+            <h3>设备覆盖与实时远控</h3>
             <p class="at-showcase-lead">
-              左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布，右侧控件检视与沙箱插件槽，完整打通人机协同闭环。
+              统一纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，提供亚 40ms 低延迟远控、批量并发操作、1 控 N 同步镜像墙与零 Root 深度诊断。
             </p>
             <ul class="at-showcase-points">
-              <li>4 态控机互斥锁保障人机不抢触控，遇验证码或生物识别 60fps 一键人工接管并断点续跑。</li>
-              <li><code>#E1</code> + <code>snapshotId</code> 双重指纹校验，开屏广告或弹窗瞬变时精准拦截陈旧误触。</li>
-              <li>第 3 栏开放沙箱插件槽，可挂载多语种截断走查、测试造数等 MIT 插件 SDK 扩展面板。</li>
+              <li>零依赖纯 Go 硬件引擎，内置 6 态断连自愈看门狗、多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）与 1 控 N 异常红框预警墙。</li>
+              <li>同源深度诊断实验室：实时采集 CPU、PSS 内存、渲染 FPS / Jank 与电池温度曲线，并支持 Android USB 零配抓包与 SSL Pinning 智能透传。</li>
+              <li>支持自然语言一句话改 Mock、6 档出海弱网预设，以及一键导出自动脱敏的 AI 故障取证包。</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/zh/guide/agent-workbench')">了解 AI 三联总控台 →</a>
+            <a class="at-inline-link" :href="withBase('/zh/guide/devices')">了解移动真机接入 →</a>
+            &nbsp;&nbsp;·&nbsp;&nbsp;
+            <a class="at-inline-link" :href="withBase('/zh/guide/diagnostics-lab')">了解深度诊断实验室 →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/01-ai-workbench.png')" alt="AeroTest AI 三联总控台" loading="lazy" />
+              <img :src="withBase('/screenshots/03-device-hub.png')" alt="AeroTest 设备覆盖与实时远控" loading="lazy" />
             </div>
           </div>
         </div>
         <!-- 02 -->
         <div class="at-showcase-item is-reversed">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">02 · TEST ENGINEERING STUDIO</div>
-            <h3>四阶测试工程中心</h3>
+            <div class="at-showcase-kicker">02 · AI-NATIVE WORKBENCH</div>
+            <h3>AI 原生工作台</h3>
             <p class="at-showcase-lead">
-              将单次探索平滑升级为团队级自动化资产：从声明式 YAML 创作、多机套件编排到 CI 门禁与定时巡检。
+              左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布，右侧控件检视与沙箱插件槽，完整打通人机协同闭环。
             </p>
             <ul class="at-showcase-points">
-              <li>左侧编排 YAML 用例、右侧联动真机实时预览，支持从 AI 会话或手动录制一键导出。</li>
-              <li>多机套件执行内置严格三态门禁（<code>通过 / 失败 / 未测</code>），原生输出 JUnit 报告接入 CI/CD。</li>
-              <li>内置纯 Go 视觉回归基线对比、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警推送。</li>
+              <li>4 态控机互斥锁保障人机不抢触控，遇验证码或生物识别 60fps 一键人工接管并断点续跑。</li>
+              <li><code>#E1</code> + <code>snapshotId</code> 双重指纹校验，开屏广告或弹窗瞬变时精准拦截陈旧误触。</li>
+              <li>遇到密码与支付黑屏保护页自动生成 1:1 可交互模拟盖板，实现密码页安全模拟点击。</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/zh/guide/automation-ai')">了解四阶测试工程中心 →</a>
+            <a class="at-inline-link" :href="withBase('/zh/guide/agent-workbench')">了解 AI 全域总控台 →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest 四阶测试工程中心" loading="lazy" />
+              <img :src="withBase('/screenshots/01-ai-workbench.png')" alt="AeroTest AI 原生工作台" loading="lazy" />
             </div>
           </div>
         </div>
         <!-- 03 -->
         <div class="at-showcase-item">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">03 · MULTI-PLATFORM DEVICE HUB</div>
-            <h3>多平台真机矩阵</h3>
+            <div class="at-showcase-kicker">03 · OPEN PLUGIN &amp; SKILL ECOSYSTEM</div>
+            <h3>开放插件与技能生态</h3>
             <p class="at-showcase-lead">
-              在一个统一视图中纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，实现亚 40ms 低延迟远控与批量并发操作。
+              MIT 开源 TypeScript 插件 SDK 赋能第 3 栏沙箱扩展，双栖 <code>SKILL.md</code> 与分级 MCP 打通外部 AI 编程工具，并支持系统无缝嵌入企业研发门户。
             </p>
             <ul class="at-showcase-points">
-              <li>零依赖纯 Go 硬件引擎，插线即连，无需额外折腾多套语言运行环境与外置数据库。</li>
-              <li>支持多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）与 1 控 N 同步镜像墙，异常从机实时红框预警。</li>
-              <li>内置 6 态断连自愈看门狗与多级老旧机型 / 定制 ROM 兼容方案，长时间挂机稳定不黑屏。</li>
+              <li>第 3 栏开放沙箱插件槽，可挂载多语种截断走查（<code>i18n-inspector</code>）、测试造数等业务扩展面板，实时同步设备与选中控件。</li>
+              <li>统一 <code>aerotest --json</code> CLI、34 个分级 MCP 工具与双栖 <code>SKILL.md</code> 技能库，一键直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。</li>
+              <li>支持系统无缝嵌入（整站与单页无框模式），轻松将真机画面或测试报告嵌入企业研发门户与缺陷工单系统。</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/zh/guide/devices')">了解移动真机接入 →</a>
+            <a class="at-inline-link" :href="withBase('/zh/guide/plugins-and-harness')">了解插件 SDK 与系统无缝嵌入 →</a>
+            &nbsp;&nbsp;·&nbsp;&nbsp;
+            <a class="at-inline-link" :href="withBase('/zh/guide/mcp-server')">了解 CLI、MCP 与双栖 Skill →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/03-device-hub.png')" alt="AeroTest 多平台真机矩阵" loading="lazy" />
+              <img :src="withBase('/screenshots/05-plugin-sandbox.png')" alt="AeroTest 开放插件与技能生态" loading="lazy" />
             </div>
           </div>
         </div>
         <!-- 04 -->
         <div class="at-showcase-item is-reversed">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">04 · DEEP DIAGNOSTICS LAB</div>
-            <h3>深度诊断实验室</h3>
+            <div class="at-showcase-kicker">04 · TEST ENGINEERING &amp; DELIVERY</div>
+            <h3>测试工程化能力</h3>
             <p class="at-showcase-lead">
-              无需 Root 手机、无需外挂代理，在真机画面旁一站式完成性能示波、抓包、接口 Mock、出海弱网与故障取证。
+              将单次探索平滑升级为团队级自动化资产：从声明式 YAML 创作、多机套件编排到三态发版门禁、视觉回归与定时巡检。
             </p>
             <ul class="at-showcase-points">
-              <li>实时采集 CPU、PSS 内存、渲染 FPS / Jank 与电池温度曲线，支持导出 CSV / JSON 归档。</li>
-              <li>Android USB 零配抓包且拔线自动还原代理，支持 SSL Pinning 智能透传、自然语言 Mock 与 6 档出海弱网预设。</li>
-              <li>一键导出自动脱敏的 AI 故障取证包（画面截图、异常请求、崩溃日志、性能摘要与根因归类）。</li>
+              <li>左侧编排 YAML 用例、右侧联动真机实时预览，支持从 AI 会话或手动录制一键导出。</li>
+              <li>多机套件执行内置严格三态门禁（<code>通过 / 失败 / 未测</code>），原生输出 JUnit 报告接入 CI/CD。</li>
+              <li>内置纯 Go 视觉回归基线对比、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警推送。</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/zh/guide/diagnostics-lab')">了解深度诊断实验室 →</a>
+            <a class="at-inline-link" :href="withBase('/zh/guide/automation-ai')">了解测试工程化与 CI 门禁 →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/04-diagnostics-lab.png')" alt="AeroTest 深度诊断实验室" loading="lazy" />
+              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest 测试工程化能力" loading="lazy" />
             </div>
           </div>
         </div>

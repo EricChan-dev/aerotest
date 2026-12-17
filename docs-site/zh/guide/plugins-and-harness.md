@@ -1,6 +1,8 @@
-# 插件 SDK 与双模嵌入指南
+# 插件 SDK 与系统无缝嵌入
 
-AeroTest v1.0.0 遵循 **Core-Closed, Ecosystem-Open** 理念：你既可以使用 MIT 开源的 TypeScript 插件 SDK 在 10 分钟内为 AI 总控台开发**第 3 栏沙箱伴随插件**，也可以通过 **双模 `?embed=1` `iframe`** 将 AeroTest 无缝嵌入企业内部研发门户、CI 看板或缺陷系统。
+AeroTest v1.0.1 遵循 **Core-Closed, Ecosystem-Open** 理念：你既可以使用 MIT 开源的 TypeScript 插件 SDK 在 10 分钟内为 AI 总控台开发**第 3 栏沙箱伴随插件**，也可以通过**系统无缝嵌入（整站与单页无框模式）**，将 AeroTest 直接嵌入企业内部研发门户、CI 看板或工单系统。
+
+![第 3 栏沙箱插件扩展槽](/screenshots/05-plugin-sandbox.png)
 
 ---
 
@@ -43,16 +45,16 @@ console.log("当前控件总数:", snapshot.nodes.length);
 
 ---
 
-## 2. 双模 `?embed=1` `iframe` 嵌入完整指南
+## 2. 系统无缝嵌入（整站与单页无框模式）
 
-通过带作用域的 `?embed=1` URL，可将 AeroTest 安全嵌入企业研发效能平台、CI 流水线详情页或缺陷工单。完整交互示例见 [`examples/iframe-dual-mode-embed.html`](https://github.com/yingshuaichen/aerotest/blob/main/examples/iframe-dual-mode-embed.html)。
+支持将 AeroTest 安全嵌入企业研发效能平台、CI 流水线详情页或缺陷工单系统，按需选择整站门户模式或极简无框单视图模式。完整交互示例见 [`examples/iframe-dual-mode-embed.html`](https://github.com/yingshuaichen/aerotest/blob/main/examples/iframe-dual-mode-embed.html)。
 
 ### 两种嵌入布局模式
 
-| 布局模式 | 查询参数 | 典型场景 |
+| 布局模式 | 布局选项 | 典型场景 |
 | :--- | :--- | :--- |
-| **整站门户模式（Full）** | `?embed=1&layout=full` | 将完整 AeroTest 工作台（设备矩阵、AI 总控台、诊断实验室、测试工程）作为一级菜单嵌入企业研发门户。 |
-| **无框组件模式（Chromeless）** | `?embed=1&layout=chromeless` | 去除顶部与侧边导航栏，仅嵌入单台真机实时画面（`scope=device`）或单份执行报告（`scope=run`），适合放进 Bug 工单或 CI 抽屉。 |
+| **整站门户模式（Full）** | `layout=full` | 将完整 AeroTest 工作台（设备矩阵、AI 总控台、诊断实验室、测试工程）作为一级菜单嵌入企业研发门户。 |
+| **无框组件模式（Chromeless）** | `layout=chromeless` | 去除顶部与侧边导航栏，仅嵌入单台真机实时画面（`scope=device`）或单份执行报告（`scope=run`），适合放进 Bug 工单或 CI 抽屉。 |
 
 ### 核心参数与安全控制一览
 
@@ -79,6 +81,6 @@ console.log("当前控件总数:", snapshot.nodes.length);
 
 ### 版本支持与安全加固
 
-- **`Personal`**：支持本机回环（`127.0.0.1`）`?embed=1` 嵌入调试与预览。
-- **`Team`**：支持内网 `full` / `chromeless` 双模嵌入、短效作用域 `at_emb_...` 令牌以及 `Content-Security-Policy: frame-ancestors` 域名白名单。
+- **`Personal`**：支持本机回环（`127.0.0.1`）嵌入调试与预览。
+- **`Team`**：支持内网整站与单页无框嵌入、短效作用域 `at_emb_...` 令牌以及 `Content-Security-Policy: frame-ancestors` 域名白名单。
 - **`Enterprise`**：支持 `hideBranding=1` 企业白标去角标、SSO 身份透传、防泄密盲水印与 5 级 RBAC 审计留痕。
