@@ -1,4 +1,6 @@
-# Exclude static HTML demos and docs-site styling from GitHub Linguist primary language stats
-examples/*.html linguist-detectable=false
-plugins/**/*.html linguist-detectable=false
-docs-site/** linguist-documentation
+# Ensure TypeScript SDK declarations & client are counted accurately and exclude static HTML demos
+*.html linguist-detectable=false
+sdk/*.ts linguist-detectable=true
+docs-site/* linguist-documentation
+docs-site/*/* linguist-documentation
+docs-site/*/*/* linguist-documentation
