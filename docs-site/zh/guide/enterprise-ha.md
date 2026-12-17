@@ -1,6 +1,6 @@
 # 版本体系与企业高可用
 
-AeroTest v1.0.1 采用清晰的 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，外围生态 MIT 开源）** 架构：**同一个单文件二进制 `aerotest`** 包含全部版本能力（`Personal`、`Team`、`Enterprise`），通过离线许可证原地升级解锁，无需重装或迁移数据。周边生态（TypeScript 插件 SDK、官方插件、双栖 `SKILL.md` 技能库与 CI/嵌入示例）全部在 [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest) 以 MIT 协议开源。
+AeroTest v1.1.0 采用清晰的 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，外围生态 MIT 开源）** 架构：**同一个单文件二进制 `aerotest`** 包含全部版本能力（`Personal`、`Team`、`Enterprise`），通过离线许可证原地升级解锁，无需重装或迁移数据。周边生态（TypeScript 插件 SDK、官方插件、双栖 `SKILL.md` 技能库与 CI/嵌入示例）全部在 [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest) 以 MIT 协议开源。
 
 ---
 
@@ -27,5 +27,5 @@ AeroTest v1.0.1 采用清晰的 **Core-Closed, Ecosystem-Open（核心引擎闭�
 
 ## 试用与商业授权咨询
 
-- **立即体验**：在 AeroTest v1.0.1 界面内即可一键开启 **14 天 Team 免费试用**。
+- **立即体验**：在 AeroTest v1.1.0 界面内即可一键开启 **14 天 Team 免费试用**。
 - **商业与 POC 咨询**：发送邮件至 [chenyingshuaieric@gmail.com](mailto:chenyingshuaieric@gmail.com)，说明预计纳管真机数量、部署方式（局域网 / 内网离线 / 多机房）与目标平台即可。

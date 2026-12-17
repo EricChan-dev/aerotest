@@ -1,6 +1,6 @@
 # AI Omni-Workbench (`⌘2`)
 
-The **AI Omni-Workbench** is AeroTest v1.0.1's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
+The **AI Omni-Workbench** is AeroTest v1.1.0's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
 
 ![AI Omni-Workbench](/screenshots/01-ai-workbench.png)
 
@@ -61,7 +61,7 @@ Pane 3 is an open extension slot powered by the MIT [`sdk/plugin-runtime.d.ts` &
 
 ## 5. Model Setup: Free Fallback + BYOK
 
-- **Zero-Config Free Fallback**: Fresh AeroTest v1.0.1 installations include a built-in free fallback model quota so you can experience natural-language testing right after `aerotest up`.
+- **Zero-Config Free Fallback**: Fresh AeroTest v1.1.0 installations include a built-in free fallback model quota so you can experience natural-language testing right after `aerotest up`.
 - **BYOK (Bring Your Own Key)**: Open **AI Config** to connect OpenAI, DeepSeek, Qwen, Gemini, or private **Ollama / vLLM** endpoints.
 - **Team & Enterprise**: `Team` unlocks shared team model profiles; `Enterprise` adds private LLM gateway routing and full audit logs.
 

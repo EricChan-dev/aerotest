@@ -16,7 +16,7 @@ import { withBase } from 'vitepress'
     <div class="at-container at-container-hero at-hero">
       <div class="at-hero-badge">
         <span class="at-hero-dot"></span>
-        <span>AEROTEST v1.0.1 · ANDROID · iOS · HARMONYOS NEXT</span>
+        <span>AEROTEST v1.1.0 · ANDROID · iOS · HARMONYOS NEXT</span>
       </div>
       <h1 class="at-hero-title">AI 时代的移动真机验证基础设施</h1>
       <p class="at-hero-tagline">
@@ -97,9 +97,9 @@ import { withBase } from 'vitepress'
               统一纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，提供亚 40ms 流畅远控、任意多机实时同步墙与零 Root 深度诊断。
             </p>
             <ul class="at-showcase-points">
-              <li><strong>三端真机即插即用</strong>：原生覆盖 Android（4.4–15+）、iOS（兼容主流老机型与最新系统，macOS 内置 WDA 一键托管）与纯血鸿蒙 HarmonyOS NEXT，纯 Go 引擎内置 6 态断连自愈看门狗。</li>
+              <li><strong>全平台真机即插即用</strong>：原生覆盖 Android（4.4–15+）、iOS（兼容主流老机型与最新系统，macOS 内置 WDA 一键托管）与纯血鸿蒙 HarmonyOS NEXT，纯 Go 引擎内置 6 态断连自愈看门狗与画布内远控异常引导。</li>
               <li><strong>亚 40ms 流畅远控与批量运维</strong>：60fps 低延迟画面操控，支持多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）、批量清理数据、强停与远程真机隧道直连。</li>
-              <li><strong>任意多机实时墙与 1 控 N 同步协同</strong>：自适应网格同时监控任意多台真机（不限 2×2 数量），操作一台主机即可让其余从机按语义同步响应，任意设备报错立即红框脉冲预警。</li>
+              <li><strong>任意多机实时墙与 1 控 N 同步协同</strong>：自适应网格同时监控任意多台真机（支持 <strong>2 / 3 / 4 列自由切换</strong>，不限 2×2 数量），操作一台主机即可让其余从机按语义同步响应，任意设备报错立即红框脉冲预警。</li>
               <li><strong>同源内置深度诊断实验室</strong>：无需 Root 实时联动 CPU / 内存 / FPS / 电池温度曲线、Android USB 零配抓包与 SSL Pinning 透传、自然语言改 Mock、6 档出海弱网预设及一键脱敏故障取证包。</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/zh/guide/devices')">了解移动真机接入 →</a>
@@ -234,7 +234,7 @@ import { withBase } from 'vitepress'
         <span class="at-eyebrow">Quick Start</span>
         <h2 class="at-section-title">30 秒极速启动</h2>
         <p class="at-section-subtitle">
-          启动后浏览器访问 <code>http://localhost:8080</code>，插上手机即可开测，并通过统一 CLI、MCP 与 <code>SKILL.md</code> 直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。
+          支持桌面客户端安装包（<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>）、一键安装脚本或 <code>npx aerotest up</code> 免安装直启。v1.1.0 默认英文界面，<strong>右上角一键切换简体中文</strong>，并通过统一 CLI、MCP 与 <code>SKILL.md</code> 直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。
         </p>
       </div>
       <div class="at-quickstart-grid">
@@ -244,15 +244,57 @@ import { withBase } from 'vitepress'
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">Windows (PowerShell)</div>
+          <div class="at-cmd-label">Windows (PowerShell · amd64 · arm64)</div>
           <pre class="at-cmd-code"><code>irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">一键自更新与环境体检</div>
-          <pre class="at-cmd-code"><code>aerotest upgrade
-<span class="at-cmd-comment"># 一键检测移动真机驱动与连接状态：</span>
-aerotest doctor</code></pre>
+          <div class="at-cmd-label">npx 免安装直启（aerotest@1.1.0）</div>
+          <pre class="at-cmd-code"><code>npx --registry=https://registry.npmmirror.com aerotest up
+<span class="at-cmd-comment"># 或使用官方 npm 源：</span>
+npx aerotest up</code></pre>
+        </div>
+      </div>
+      <div class="at-downloads-grid">
+        <div class="at-dl-card">
+          <div class="at-dl-head">
+            <h3>桌面客户端安装包（v1.1.0）</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          </div>
+          <div class="at-dl-table-wrap">
+            <table class="at-dl-table">
+              <thead>
+                <tr><th>平台架构</th><th>直链下载</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.zip">.zip</a></td></tr>
+                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.zip">.zip</a></td></tr>
+                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.zip">.zip</a></td></tr>
+                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-amd64.deb">.deb</a></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="at-dl-card">
+          <div class="at-dl-head">
+            <h3>6 平台单文件二进制（v1.1.0）</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          </div>
+          <div class="at-dl-table-wrap">
+            <table class="at-dl-table">
+              <thead>
+                <tr><th>平台架构</th><th>二进制压缩包</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-arm64.tar.gz">aerotest-v1.1.0-darwin-arm64.tar.gz</a></td></tr>
+                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-amd64.tar.gz">aerotest-v1.1.0-darwin-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-amd64.tar.gz">aerotest-v1.1.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-arm64.tar.gz">aerotest-v1.1.0-linux-arm64.tar.gz</a></td></tr>
+                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-amd64.zip">aerotest-v1.1.0-windows-amd64.zip</a></td></tr>
+                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-arm64.zip">aerotest-v1.1.0-windows-arm64.zip</a></td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
       <div class="at-section-footer">

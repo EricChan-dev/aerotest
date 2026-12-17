@@ -16,7 +16,7 @@ import { withBase } from 'vitepress'
     <div class="at-container at-container-hero at-hero">
       <div class="at-hero-badge">
         <span class="at-hero-dot"></span>
-        <span>AEROTEST v1.0.1 · ANDROID · iOS · HARMONYOS NEXT</span>
+        <span>AEROTEST v1.1.0 · ANDROID · iOS · HARMONYOS NEXT</span>
       </div>
       <h1 class="at-hero-title">Real-Device Verification for the AI Era</h1>
       <p class="at-hero-tagline">
@@ -97,9 +97,9 @@ import { withBase } from 'vitepress'
               Plug in physical Android, iOS, and HarmonyOS NEXT phones over USB for sub-40ms remote control, unlimited adaptive device walls, 1-to-N sync, and zero-root diagnostics.
             </p>
             <ul class="at-showcase-points">
-              <li><strong>Plug-and-play tri-platform coverage</strong>: Native support for Android (4.4–15+), iOS (from mainstream legacy models to the latest iOS with 1-click managed WDA on macOS), and HarmonyOS NEXT, backed by a 6-state self-healing hardware watchdog.</li>
+              <li><strong>Plug-and-play multi-platform coverage</strong>: Native support for Android (4.4–15+), iOS (from mainstream legacy models to the latest iOS with 1-click managed WDA on macOS), and HarmonyOS NEXT, backed by a 6-state self-healing hardware watchdog and built-in remote-control anomaly guidance.</li>
               <li><strong>Sub-40ms 60fps remote control &amp; batch ops</strong>: Smooth low-latency control with concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, batch app resets, and transparent remote device tunnels.</li>
-              <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid (not capped at 2×2), drive one master while followers replicate actions semantically, and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
+              <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid with <strong>2/3/4-column layout switching</strong> (not capped at 2×2), drive one master while followers replicate actions semantically, and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
               <li><strong>Built-in Deep Diagnostics Lab</strong>: Zero-root live CPU, PSS memory, FPS/Jank, and thermal curves paired with USB zero-config HTTP/HTTPS capture, SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics packs.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Coverage →</a>
@@ -234,7 +234,7 @@ import { withBase } from 'vitepress'
         <span class="at-eyebrow">Quick Start</span>
         <h2 class="at-section-title">Up and Running in 30 Seconds</h2>
         <p class="at-section-subtitle">
-          Launch the local studio at <code>http://localhost:8080</code>, plug in any phone over USB, and connect Cursor, Claude Code, Codex, Trae, or Antigravity via CLI or MCP.
+          Install via native desktop app (<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>), 1-line CLI script, or zero-install <code>npx aerotest up</code>. AeroTest v1.1.0 defaults to <strong>English</strong> with <strong>1-click switching to Simplified Chinese</strong> in the top-right corner, and connects Cursor, Claude Code, Codex, Trae, or Antigravity via CLI or MCP.
         </p>
       </div>
       <div class="at-quickstart-grid">
@@ -244,15 +244,57 @@ import { withBase } from 'vitepress'
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">Windows (PowerShell)</div>
+          <div class="at-cmd-label">Windows (PowerShell · amd64 · arm64)</div>
           <pre class="at-cmd-code"><code>irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">1-Command Self-Upgrade &amp; Doctor</div>
-          <pre class="at-cmd-code"><code>aerotest upgrade
-<span class="at-cmd-comment"># Diagnose connected devices &amp; drivers:</span>
-aerotest doctor</code></pre>
+          <div class="at-cmd-label">Zero-Install npx (aerotest@1.1.0)</div>
+          <pre class="at-cmd-code"><code>npx aerotest up
+<span class="at-cmd-comment"># Mainland China mirror:</span>
+npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
+        </div>
+      </div>
+      <div class="at-downloads-grid">
+        <div class="at-dl-card">
+          <div class="at-dl-head">
+            <h3>Desktop App Installers (v1.1.0)</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          </div>
+          <div class="at-dl-table-wrap">
+            <table class="at-dl-table">
+              <thead>
+                <tr><th>Platform</th><th>Downloads</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.zip">.zip</a></td></tr>
+                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.zip">.zip</a></td></tr>
+                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.zip">.zip</a></td></tr>
+                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-amd64.deb">.deb</a></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="at-dl-card">
+          <div class="at-dl-head">
+            <h3>6-Platform Single-File Binaries (v1.1.0)</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+          </div>
+          <div class="at-dl-table-wrap">
+            <table class="at-dl-table">
+              <thead>
+                <tr><th>Platform</th><th>Binary Archive</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-arm64.tar.gz">aerotest-v1.1.0-darwin-arm64.tar.gz</a></td></tr>
+                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-amd64.tar.gz">aerotest-v1.1.0-darwin-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-amd64.tar.gz">aerotest-v1.1.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-arm64.tar.gz">aerotest-v1.1.0-linux-arm64.tar.gz</a></td></tr>
+                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-amd64.zip">aerotest-v1.1.0-windows-amd64.zip</a></td></tr>
+                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-arm64.zip">aerotest-v1.1.0-windows-arm64.zip</a></td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
       <div class="at-section-footer">

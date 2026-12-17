@@ -4,7 +4,7 @@
 # Supply-Chain Trust Boundary:
 #   - Binary archives (.zip) may fall back to an accelerated mirror when direct GitHub is slow/unreachable.
 #   - Verification hashes are ALWAYS anchored to `AEROTEST_EXPECTED_SHA256` (if pinned) or fetched directly
-#     from official GitHub (`$PrimaryBase`). Mirror fallback for `checksums.txt` is blocked unless the user
+#     from official GitHub (`$PrimaryBase`). Mirror fallback for `SHA256SUMS.txt` is blocked unless the user
 #     explicitly opts in via `AEROTEST_ALLOW_MIRROR_CHECKSUM=1`.
 # License: MIT
 
@@ -67,11 +67,11 @@ function Invoke-AuthoritativeChecksumDownload([string]$RelPath, [string]$OutFile
   } catch {
     if ($AllowMirrorChecksum) {
       $MirrorBase = if ($env:AEROTEST_MIRROR) { $env:AEROTEST_MIRROR.TrimEnd("/") } else { $CnMirrorBase }
-      Write-AeroInfo "WARNING: Official GitHub checksum endpoint unreachable; fetching checksums.txt from mirror because AEROTEST_ALLOW_MIRROR_CHECKSUM=1 is set."
+      Write-AeroInfo "WARNING: Official GitHub checksum endpoint unreachable; fetching SHA256SUMS.txt from mirror because AEROTEST_ALLOW_MIRROR_CHECKSUM=1 is set."
       Invoke-WebRequest -Uri "$MirrorBase/$RelPath" -OutFile $OutFile -TimeoutSec 30 -UseBasicParsing
       return
     }
-    throw "Failed to fetch authoritative checksums.txt from official GitHub ($PrimaryBase). Pin AEROTEST_EXPECTED_SHA256=<64-hex-sha256> or explicitly opt in via AEROTEST_ALLOW_MIRROR_CHECKSUM=1."
+    throw "Failed to fetch authoritative SHA256SUMS.txt from official GitHub ($PrimaryBase). Pin AEROTEST_EXPECTED_SHA256=<64-hex-sha256> or explicitly opt in via AEROTEST_ALLOW_MIRROR_CHECKSUM=1."
   }
 }
 
@@ -80,14 +80,31 @@ if ($PinnedSha256 -and -not (Test-ValidSha256 $PinnedSha256)) {
 }
 
 $Arch = Get-TargetArch
-$ArchiveName = "aerotest_windows_$Arch.zip"
-$ChecksumsName = "checksums.txt"
+$ChecksumsName = "SHA256SUMS.txt"
 
 if ($Version -eq "latest") {
-  $ReleasePrefix = "$Repo/releases/latest/download"
+  $ResolvedTag = ""
+  try {
+    $ReleaseMeta = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "AeroTest-Installer" } -TimeoutSec 10
+    if ($ReleaseMeta -and $ReleaseMeta.tag_name) {
+      $ResolvedTag = [string]$ReleaseMeta.tag_name
+    }
+  } catch {
+    $ResolvedTag = ""
+  }
+
+  if ($ResolvedTag) {
+    $CleanVer = $ResolvedTag.TrimStart("v")
+    $Version = "v$CleanVer"
+    $ReleasePrefix = "$Repo/releases/download/v$CleanVer"
+    $ArchiveName = "aerotest-v$CleanVer-windows-$Arch.zip"
+  } else {
+    throw "Failed to resolve latest release tag from https://api.github.com/repos/$Repo/releases/latest. Set `$env:AEROTEST_VERSION='v1.1.0' and retry."
+  }
 } else {
   $CleanVer = $Version.TrimStart("v")
   $ReleasePrefix = "$Repo/releases/download/v$CleanVer"
+  $ArchiveName = "aerotest-v$CleanVer-windows-$Arch.zip"
 }
 
 $BaseUrl = Select-DownloadBase
@@ -145,6 +162,15 @@ try {
       Move-Item -Path $StagedBin -Destination (Join-Path $InstallDir $Bin) -Force
       $Installed++
     }
+  }
+
+  # Ensure unified 'aerotest.exe' command exists even when archive packages 'aerotest-server.exe'
+  $UnifiedBin = Join-Path $InstallDir "aerotest.exe"
+  $ServerBin = Join-Path $InstallDir "aerotest-server.exe"
+  if ((-not (Test-Path $UnifiedBin)) -and (Test-Path $ServerBin)) {
+    $StagedUnified = Join-Path $InstallDir (".aerotest.exe.tmp.$PID")
+    Copy-Item -Path $ServerBin -Destination $StagedUnified -Force
+    Move-Item -Path $StagedUnified -Destination $UnifiedBin -Force
   }
 
   if ($Installed -eq 0) {

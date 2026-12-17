@@ -1,6 +1,6 @@
 # HarmonyOS NEXT Troubleshooting
 
-AeroTest v1.0.1 natively supports **HarmonyOS NEXT**, covering 60fps remote control, `.hap`/`.hsp` installation, UI hierarchy inspection (`uitest`), ArkWeb WebView CDP debugging, transparent remote HDC tunnels, and live `hilog` streaming.
+AeroTest v1.1.0 natively supports **HarmonyOS NEXT**, covering 60fps remote control, `.hap`/`.hsp` installation, UI hierarchy inspection (`uitest`), ArkWeb WebView CDP debugging, transparent remote HDC tunnels, and live `hilog` streaming.
 
 ---
 

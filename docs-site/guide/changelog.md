@@ -4,7 +4,23 @@ Track official AeroTest releases, new capabilities, and reliability hardening. U
 
 ---
 
-## v1.0.1 (Current Release)
+## v1.1.0 (Current Release)
+
+**Theme: Native Desktop App Distribution, `npx` Zero-Install, English-First i18n & Remote-Control UX Polish**
+
+### New Features & Distribution
+- **Native Desktop App Installers (macOS / Windows / Linux)**: Official signed-ready desktop bundles for macOS Apple Silicon (`AeroTest-Desktop-1.1.0-mac-arm64.dmg` / `.zip`), macOS Intel (`AeroTest-Desktop-1.1.0-mac-x64.dmg` / `.zip`), Windows x64 (`AeroTest-Desktop-1.1.0-win-x64.exe` / `.zip`), and Linux (`AeroTest-Desktop-1.1.0-linux-x86_64.AppImage` / `AeroTest-Desktop-1.1.0-linux-amd64.deb`).
+- **6-Platform Single-File Binaries & `npx aerotest up`**: Unified versioned release archives (`aerotest-v1.1.0-{darwin,linux,windows}-{arm64,amd64}`) with `SHA256SUMS.txt`, plus official npm package `aerotest@1.1.0` for zero-install startup (`npx aerotest up` and `npx --registry=https://registry.npmmirror.com aerotest up`).
+- **English-First UI with 1-Click Chinese Toggle**: Defaults to English on fresh startup for global teams, with a 1-click switch to Simplified Chinese in the top-right header.
+- **In-Canvas Remote-Control Anomaly Guidance**: Detects stream stalls, unauthorized USB debugging, WDA/HDC disconnects, and secure-screen conditions directly inside the remote-control canvas and displays step-by-step recovery guidance.
+- **Multi-Device Wall 2 / 3 / 4-Column Switching**: Added 1-click 2-column, 3-column, and 4-column density controls on the adaptive multi-device live wall so teams can inspect any number of physical phones comfortably across laptop and ultrawide screens.
+
+### Fixes & Installer Improvements
+- **Installer Script Alignment**: Updated `scripts/install.sh` and `scripts/install.ps1` to resolve the latest GitHub Release tag automatically, verify against authoritative `SHA256SUMS.txt`, and guarantee the unified `aerotest` CLI entry point.
+
+---
+
+## v1.0.1
 
 **Theme: Production Reliability Hardening, Zero-Config AI Onboarding & Workbench Polish**
 

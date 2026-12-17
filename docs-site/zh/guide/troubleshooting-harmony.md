@@ -1,6 +1,6 @@
 # HarmonyOS NEXT 专项排障
 
-AeroTest v1.0.1 原生支持纯血鸿蒙 **HarmonyOS NEXT**，完整覆盖实时投屏远控、`.hap` / `.hsp` 安装、控件树检视（`uitest`）、ArkWeb WebView CDP 调试、透明远程 HDC 隧道与实时 `hilog` 日志。本页汇总了鸿蒙真机接入与调试的高频排障方法。
+AeroTest v1.1.0 原生支持纯血鸿蒙 **HarmonyOS NEXT**，完整覆盖实时投屏远控、`.hap` / `.hsp` 安装、控件树检视（`uitest`）、ArkWeb WebView CDP 调试、透明远程 HDC 隧道与实时 `hilog` 日志。本页汇总了鸿蒙真机接入与调试的高频排障方法。
 
 ---
 

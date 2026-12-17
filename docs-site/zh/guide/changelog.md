@@ -4,7 +4,23 @@
 
 ---
 
-## v1.0.1（当前最新正式版）
+## v1.1.0（当前最新正式版）
+
+**核心主题：全平台桌面客户端正式发布、`npx` 免安装直启、英文优先国际化与远控体验升级**
+
+### 新特性与分发升级
+- **全平台原生桌面客户端正式发布**：提供 macOS Apple Silicon（`AeroTest-Desktop-1.1.0-mac-arm64.dmg` / `.zip`）、macOS Intel（`AeroTest-Desktop-1.1.0-mac-x64.dmg` / `.zip`）、Windows x64（`AeroTest-Desktop-1.1.0-win-x64.exe` / `.zip`）与 Linux（`AeroTest-Desktop-1.1.0-linux-x86_64.AppImage` / `AeroTest-Desktop-1.1.0-linux-amd64.deb`）完整安装包，双击即用。
+- **6 平台单文件二进制与 `npx aerotest up` 正式上线**：统一版本号命名规范（`aerotest-v1.1.0-{darwin,linux,windows}-{arm64,amd64}`）并附带 `SHA256SUMS.txt`；正式发布 npm 包 `aerotest@1.1.0`，支持 `npx aerotest up` 及国内镜像 `npx --registry=https://registry.npmmirror.com aerotest up` 免安装直启。
+- **默认英文界面 + 右上角一键切换中文**：首次启动默认采用英文界面，满足国际化团队协作需求，同时在页面右上角提供一键切换简体中文入口。
+- **画布内远控异常引导**：当出现 USB 未授权、ADB/WDA/HDC 通道断开、视频流卡顿或受保护黑屏时，远控画布内置智能引导卡片，直接给出可执行的分步修复建议。
+- **多机实时墙 2 / 3 / 4 列自由切换**：在任意多机自适应实时墙顶部新增 2 列、3 列、4 列密度一键切换，兼顾笔记本单屏与超宽屏下的多机同屏观察体验。
+
+### 修复与安装脚本优化
+- **全平台安装脚本对齐**：同步升级 `scripts/install.sh` 与 `scripts/install.ps1`，自动解析最新 GitHub Release `tag_name`、严格基于官方 `SHA256SUMS.txt` 校验并统一提供 `aerotest` 命令入口。
+
+---
+
+## v1.0.1
 
 **核心主题：实战稳定性加固、开箱即用 AI 体验与企业级细节打磨**
 

@@ -19,7 +19,7 @@ When you run into an unrecognized device, a black screen, UI hierarchy timeouts,
 
 ## 2. 1-Minute Root-Cause Check: `aerotest doctor`
 
-`aerotest doctor` is AeroTest v1.0.1's built-in environment health inspector. It scans the host and all connected physical devices for drivers, ports, toolchains, and device health, and prints copy-pasteable fix commands.
+`aerotest doctor` is AeroTest v1.1.0's built-in environment health inspector. It scans the host and all connected physical devices for drivers, ports, toolchains, and device health, and prints copy-pasteable fix commands.
 
 ```bash
 # Human-readable terminal report with actionable fix suggestions
@@ -69,7 +69,7 @@ All diagnostics and forensics bundles exported by AeroTest pass through a built-
 
 ## 5. Checklist Before Filing an Issue
 
-1. AeroTest version (`aerotest --version`, e.g., `v1.0.1`) and OS/arch (e.g., `macOS arm64`, `Linux amd64`, `Windows amd64`).
+1. AeroTest version (`aerotest --version`, e.g., `v1.1.0`) and OS/arch (e.g., `macOS arm64`, `Linux amd64`, `Windows amd64`).
 2. Output of `aerotest doctor --json`.
 3. Target device model, OS version (e.g., `Android 14`, `iOS 17.5`, `HarmonyOS NEXT 5.0`), and redacted device serial/UDID.
 4. Minimal reproduction steps and blast radius (single device, single view, or all devices).

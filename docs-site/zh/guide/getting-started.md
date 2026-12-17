@@ -1,10 +1,19 @@
 # 30 秒快速上手
 
-AeroTest v1.0.1 以**统一单文件二进制（`aerotest`）**交付，原生支持 macOS、Linux 与 Windows，无需安装 Java、Python、Node.js 或外部数据库。
+AeroTest v1.1.0 同时提供**原生桌面客户端安装包**（`.dmg` / `.exe` / `.AppImage` / `.deb`）与**统一单文件二进制（`aerotest`）**，原生支持 macOS、Linux 与 Windows，无需安装 Java、Python、Node.js 或外部数据库。
 
 ---
 
-## 1. 一条命令安装并启动（`aerotest up`）
+## 1. 安装并启动（`v1.1.0`）
+
+### 原生桌面客户端安装包（`.dmg` / `.exe` / `.AppImage`，双击即用）
+
+| 平台架构 | 推荐安装包 | 绿色版 / 系统包 | 校验文件 |
+| :--- | :--- | :--- | :--- |
+| **macOS Apple Silicon (`arm64`)** | [AeroTest-Desktop-1.1.0-mac-arm64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.dmg) | [AeroTest-Desktop-1.1.0-mac-arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **macOS Intel (`x64`)** | [AeroTest-Desktop-1.1.0-mac-x64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.dmg) | [AeroTest-Desktop-1.1.0-mac-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows (`x64`)** | [AeroTest-Desktop-1.1.0-win-x64.exe](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.exe) | [AeroTest-Desktop-1.1.0-win-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`x86_64` / `amd64`)** | [AeroTest-Desktop-1.1.0-linux-x86_64.AppImage](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-x86_64.AppImage) | [AeroTest-Desktop-1.1.0-linux-amd64.deb](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-amd64.deb) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
 
 ### macOS & Linux（`arm64` / `amd64`）
 
@@ -13,14 +22,14 @@ curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts
 aerotest up
 ```
 
-### Windows（PowerShell）
+### Windows（PowerShell · `amd64` / `arm64`）
 
 ```powershell
 irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up
 ```
 
-### `npx` 免安装直启（支持国内镜像）
+### `npx` 免安装直启（`aerotest@1.1.0`，支持国内镜像）
 
 ```bash
 # 国内高速镜像推荐
@@ -30,6 +39,17 @@ npx --registry=https://registry.npmmirror.com aerotest up
 npx aerotest up
 ```
 
+### 6 平台单文件二进制（`v1.1.0`）
+
+| 平台架构 | 二进制压缩包 | 校验文件 |
+| :--- | :--- | :--- |
+| **macOS Apple Silicon (`arm64`)** | [aerotest-v1.1.0-darwin-arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **macOS Intel (`amd64`)** | [aerotest-v1.1.0-darwin-amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`amd64`)** | [aerotest-v1.1.0-linux-amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`arm64`)** | [aerotest-v1.1.0-linux-arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows x64 (`amd64`)** | [aerotest-v1.1.0-windows-amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows ARM64 (`arm64`)** | [aerotest-v1.1.0-windows-arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+
 ### Docker 单容器 *（Linux 实验室主机 · `amd64` / `arm64`）*
 
 ```bash
@@ -37,10 +57,10 @@ docker run -d \
   --name aerotest \
   -p 8080:8080 \
   -v aerotest-data:/data \
-  ghcr.io/yingshuaichen/aerotest:v1.0.1
+  ghcr.io/yingshuaichen/aerotest:v1.1.0
 ```
 
-> 如需离线安装包或校验值，可直接前往 [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases) 下载对应架构压缩包与 `SHA256SUMS.txt`。
+> 全部正式版安装包、二进制归档与 `SHA256SUMS.txt` 均发布于 [GitHub Releases（`v1.1.0`）](https://github.com/yingshuaichen/aerotest/releases/tag/v1.1.0)。
 
 ---
 
@@ -48,8 +68,8 @@ docker run -d \
 
 运行 `aerotest up` 后：
 
-1. **本机免密直连**：浏览器打开 **`http://127.0.0.1:8080`**，`Personal` 模式默认安全绑定本机回环，免登录直接进入工作台。
-2. **插上手机即用**：通过 USB 连接 Android、iOS 或 HarmonyOS NEXT 真机，系统自动识别并建立亚 40ms 60fps 画面通道。
+1. **本机免密直连与语言切换**：浏览器打开 **`http://127.0.0.1:8080`**（或直接启动桌面客户端），`Personal` 模式默认安全绑定本机回环，免登录直接进入工作台。`v1.1.0` 默认界面为**英文**，可在页面**右上角一键切换为简体中文**。
+2. **插上手机即用**：通过 USB 连接 Android、iOS 或 HarmonyOS NEXT 真机，系统自动识别并建立亚 40ms 60fps 画面通道；多机实时墙支持 **2 / 3 / 4 列自由切换**，遇到连接或画面异常时画布内置**远控异常引导**直接给出分步修复建议。
 3. **开箱即用 AI 免费兜底 + BYOK**：首次启动引导内置免费兜底模型配额，无需配置 API Key 即可体验自然语言控机；随时可切换为自备 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、Gemini 或内网 **Ollama / vLLM**）。
 4. **局域网多人协同（`Team` / 14 天免费试用）**：在界面内一键开启 **14 天 Team 免费试用**或导入 `AERO1` 离线密钥后，使用 `aerotest up --listen 0.0.0.0:8080` 即可向同局域网团队共享单机最多 15 台真机。
 

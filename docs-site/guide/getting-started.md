@@ -1,10 +1,21 @@
 # 30-Second Quick Start
 
-AeroTest v1.0.1 ships as a **single zero-dependency binary** (`aerotest`) across macOS, Linux, and Windows — no Java, Python, Node.js, or external database required.
+AeroTest v1.1.0 ships as both **native Desktop App installers** (`.dmg` / `.exe` / `.AppImage` / `.deb`) and a **single zero-dependency binary** (`aerotest`) across macOS, Linux, and Windows — no Java, Python, Node.js, or external database required.
 
 ---
 
-## 1. Install & Launch (`aerotest up`)
+## 1. Install & Launch (`v1.1.0`)
+
+### Native Desktop App (`.dmg` / `.exe` / `.AppImage`)
+
+Download the installer for your OS and launch AeroTest Desktop directly — zero CLI setup required:
+
+| Platform | Primary Installer | Portable / Package Alternative | Checksum |
+| :--- | :--- | :--- | :--- |
+| **macOS Apple Silicon (`arm64`)** | [AeroTest-Desktop-1.1.0-mac-arm64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.dmg) | [AeroTest-Desktop-1.1.0-mac-arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **macOS Intel (`x64`)** | [AeroTest-Desktop-1.1.0-mac-x64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.dmg) | [AeroTest-Desktop-1.1.0-mac-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows (`x64`)** | [AeroTest-Desktop-1.1.0-win-x64.exe](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.exe) | [AeroTest-Desktop-1.1.0-win-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`x86_64` / `amd64`)** | [AeroTest-Desktop-1.1.0-linux-x86_64.AppImage](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-x86_64.AppImage) | [AeroTest-Desktop-1.1.0-linux-amd64.deb](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-amd64.deb) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
 
 ### macOS & Linux (`arm64` / `amd64`)
 
@@ -13,14 +24,14 @@ curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts
 aerotest up
 ```
 
-### Windows (PowerShell)
+### Windows (PowerShell · `amd64` / `arm64`)
 
 ```powershell
 irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up
 ```
 
-### Zero-Install via `npx`
+### Zero-Install via `npx` (`aerotest@1.1.0`)
 
 ```bash
 npx aerotest up
@@ -29,6 +40,17 @@ npx aerotest up
 npx --registry=https://registry.npmmirror.com aerotest up
 ```
 
+### 6-Platform Single-File Binaries (`v1.1.0`)
+
+| Platform | Binary Archive | Checksum |
+| :--- | :--- | :--- |
+| **macOS Apple Silicon (`arm64`)** | [aerotest-v1.1.0-darwin-arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **macOS Intel (`amd64`)** | [aerotest-v1.1.0-darwin-amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-darwin-amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`amd64`)** | [aerotest-v1.1.0-linux-amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Linux (`arm64`)** | [aerotest-v1.1.0-linux-arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-linux-arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows x64 (`amd64`)** | [aerotest-v1.1.0-windows-amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+| **Windows ARM64 (`arm64`)** | [aerotest-v1.1.0-windows-arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/aerotest-v1.1.0-windows-arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+
 ### Docker Container *(Linux Lab Hosts · `amd64` / `arm64`)*
 
 ```bash
@@ -36,10 +58,10 @@ docker run -d \
   --name aerotest \
   -p 8080:8080 \
   -v aerotest-data:/data \
-  ghcr.io/yingshuaichen/aerotest:v1.0.1
+  ghcr.io/yingshuaichen/aerotest:v1.1.0
 ```
 
-> Direct binary archives and `SHA256SUMS.txt` are also available on [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases).
+> All release installers, binaries, and `SHA256SUMS.txt` are published on [GitHub Releases (`v1.1.0`)](https://github.com/yingshuaichen/aerotest/releases/tag/v1.1.0).
 
 ---
 
@@ -47,8 +69,8 @@ docker run -d \
 
 When `aerotest up` starts:
 
-1. **Passwordless Localhost**: Open **`http://127.0.0.1:8080`** in your browser — `Personal` mode binds safely to loopback without requiring a login screen.
-2. **Plug In Any Phone**: Connect an Android, iOS, or HarmonyOS NEXT device via USB. The studio auto-detects devices and streams at up to 60fps.
+1. **Passwordless Localhost & Language Switch**: Open **`http://127.0.0.1:8080`** in your browser (or launch AeroTest Desktop) — `Personal` mode binds safely to loopback without requiring a login screen. AeroTest `v1.1.0` defaults to **English** and supports **1-click switching to Simplified Chinese** in the top-right header.
+2. **Plug In Any Phone**: Connect an Android, iOS, or HarmonyOS NEXT device via USB. The studio auto-detects devices, streams at up to 60fps, offers **2/3/4-column multi-device wall switching**, and displays **in-canvas remote-control anomaly guidance** if USB authorization or streaming needs attention.
 3. **Instant AI Workbench (Free Fallback + BYOK)**: New installations include a built-in free fallback model quota so you can test natural-language device control immediately, and you can switch to your own OpenAI-compatible key (OpenAI, DeepSeek, Qwen, Gemini, or local **Ollama / vLLM**) anytime.
 4. **LAN Sharing (`Team` / 14-Day Trial)**: Activate the 1-click **14-day Team trial** or apply an `AERO1` license, then start with `--listen 0.0.0.0:8080` to share up to 15 devices/host across your LAN.
 

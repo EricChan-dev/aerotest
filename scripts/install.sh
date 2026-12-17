@@ -15,7 +15,7 @@ REPO="${AEROTEST_REPO:-yingshuaichen/aerotest}"
 VERSION="${AEROTEST_VERSION:-latest}"
 INSTALL_DIR="${AEROTEST_INSTALL_DIR:-$HOME/.aerotest/bin}"
 PRIMARY_BASE="${AEROTEST_GITHUB_BASE:-https://github.com}"
-CN_MIRROR_BASE="${AEROTEST_CN_MIRROR:-https://mirror.ghproxy.com/https://github.com}"
+CN_MIRROR_BASE="${AEROTEST_CN_MIRROR:-https://gh-proxy.com/https://github.com}"
 ALLOW_MIRROR_CHECKSUM="${AEROTEST_ALLOW_MIRROR_CHECKSUM:-0}"
 EXPECTED_SHA256_PIN="${AEROTEST_EXPECTED_SHA256:-}"
 
@@ -100,18 +100,18 @@ download_archive_with_fallback() {
   dest_file="$2"
   chosen_base="$3"
 
-  if curl -fL --retry 2 --connect-timeout 8 -o "$dest_file" "${chosen_base}/${rel_path}"; then
+  if curl -fL --retry 3 --retry-delay 2 --connect-timeout 8 -o "$dest_file" "${chosen_base}/${rel_path}"; then
     return 0
   fi
 
   if [ "$chosen_base" != "${CN_MIRROR_BASE%/}" ]; then
     log_info "Retrying archive download via mirror: ${CN_MIRROR_BASE%/}/${rel_path}"
-    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${CN_MIRROR_BASE%/}/${rel_path}"; then
+    if curl -fL --retry 3 --retry-delay 2 --connect-timeout 10 -o "$dest_file" "${CN_MIRROR_BASE%/}/${rel_path}"; then
       return 0
     fi
   elif [ "$chosen_base" != "${PRIMARY_BASE%/}" ]; then
     log_info "Retrying archive download via primary GitHub Releases: ${PRIMARY_BASE%/}/${rel_path}"
-    if curl -fL --retry 2 --connect-timeout 10 -o "$dest_file" "${PRIMARY_BASE%/}/${rel_path}"; then
+    if curl -fL --retry 3 --retry-delay 2 --connect-timeout 10 -o "$dest_file" "${PRIMARY_BASE%/}/${rel_path}"; then
       return 0
     fi
   fi
@@ -154,14 +154,22 @@ main() {
 
   os="$(detect_os)"
   arch="$(detect_arch)"
-  archive_name="aerotest_${os}_${arch}.tar.gz"
-  checksums_name="checksums.txt"
+  checksums_name="SHA256SUMS.txt"
 
   if [ "$VERSION" = "latest" ]; then
-    release_prefix="${REPO}/releases/latest/download"
+    resolved_tag="$(curl -fsSL --connect-timeout 6 --max-time 10 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    if [ -n "$resolved_tag" ]; then
+      clean_ver="${resolved_tag#v}"
+      release_prefix="${REPO}/releases/download/v${clean_ver}"
+      archive_name="aerotest-v${clean_ver}-${os}-${arch}.tar.gz"
+    else
+      release_prefix="${REPO}/releases/latest/download"
+      archive_name="aerotest_${os}_${arch}.tar.gz"
+    fi
   else
     clean_ver="${VERSION#v}"
     release_prefix="${REPO}/releases/download/v${clean_ver}"
+    archive_name="aerotest-v${clean_ver}-${os}-${arch}.tar.gz"
   fi
 
   if [ -n "$EXPECTED_SHA256_PIN" ]; then
@@ -211,17 +219,26 @@ main() {
   tar -xzf "${tmp_dir}/${archive_name}" -C "$tmp_dir"
 
   installed_count=0
+  installed_unified=0
   for bin_name in aerotest aerotest-server aerotest-agent; do
-    if [ -f "${tmp_dir}/${bin_name}" ]; then
+    found_bin="$(find "${tmp_dir}" -maxdepth 3 -type f -name "${bin_name}" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$found_bin" ] && [ -f "$found_bin" ]; then
       # Atomic same-directory temp file + chmod 0755 + mv -f prevents ETXTBSY on running Linux binaries
       staged_bin="${INSTALL_DIR}/.${bin_name}.tmp.$$"
       rm -f "$staged_bin"
-      cp "${tmp_dir}/${bin_name}" "$staged_bin"
+      cp "$found_bin" "$staged_bin"
       chmod 0755 "$staged_bin"
       mv -f "$staged_bin" "${INSTALL_DIR}/${bin_name}"
       installed_count=$((installed_count + 1))
+      if [ "$bin_name" = "aerotest" ]; then
+        installed_unified=1
+      fi
     fi
   done
+  # Ensure unified 'aerotest' command points to freshly installed 'aerotest-server' when no standalone 'aerotest' binary is in archive
+  if [ "$installed_unified" -eq 0 ] && [ -f "${INSTALL_DIR}/aerotest-server" ]; then
+    ln -sf "${INSTALL_DIR}/aerotest-server" "${INSTALL_DIR}/aerotest"
+  fi
 
   if [ "$installed_count" -eq 0 ]; then
     log_err "Archive did not contain expected AeroTest binary."
