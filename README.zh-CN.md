@@ -2,59 +2,58 @@
 
 # AeroTest
 
-**新一代 AI 原生三端真机测试与诊断平台**
+**AI 时代的三端真机测试与验证基础设施**
 
-*单文件二进制开箱即用，统一覆盖 **Android、iOS (15–26) 与 HarmonyOS NEXT** —— 60fps 低延迟远控、确定性控件树自动化、内置抓包与性能诊断，以及原生 AI Agent / MCP 接入。*
+*AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用一个零依赖单文件二进制覆盖 **Android、iOS (15–26) 与 HarmonyOS NEXT**，帮助你完善面向真实设备的自动化验证机制。*
 
 [![Release](https://img.shields.io/github/v/release/yingshuaichen/aerotest?color=18181b&label=Release)](https://github.com/yingshuaichen/aerotest/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-%E5%AE%98%E6%96%B9%E6%96%87%E6%A1%A3-2563eb.svg)](https://yingshuaichen.github.io/aerotest/zh/)
-[![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20HarmonyOS-0ea5e9.svg)](#aerotest-是什么)
+[![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20HarmonyOS-0ea5e9.svg)](#aerotest-是什么与核心设计哲学)
 [![MCP & CLI](https://img.shields.io/badge/AI-Native%20MCP%20%26%20CLI-16a34a.svg)](#开放生态共建)
 [![License](https://img.shields.io/badge/Ecosystem-MIT%20Open-6366f1.svg)](./LICENSE)
 
 [**`English`**](./README.md) | **`简体中文`**
 
-[**官方文档**](https://yingshuaichen.github.io/aerotest/zh/) · [**30 秒快速开始**](#30-秒快速开始) · [**产品预览**](#产品预览) · [**版本与下载**](#版本与下载) · [**开放生态**](#开放生态共建)
+[**官方文档**](https://yingshuaichen.github.io/aerotest/zh/) · [**什么是 AeroTest**](https://yingshuaichen.github.io/aerotest/zh/guide/why-aerotest) · [**产品预览**](#产品预览) · [**30 秒快速开始**](#30-秒快速开始) · [**版本与下载**](#版本与下载) · [**开放生态**](#开放生态共建)
 
 </div>
 
 ---
 
-## AeroTest 是什么？
+## AeroTest 是什么与核心设计哲学
 
-移动研发与测试团队每天都会遇到三个老大难问题：
+**AeroTest** 是为 AI 时代重新设计的单文件零依赖三端真机测试与诊断基础设施，建立在四项核心工程判断之上：
 
-- **真机平台笨重且难维护** —— 传统方案需要折腾 Java/JVM、Python `tidevice`、外部数据库，跨 Android、iOS、鸿蒙维护成本极高。
-- **排障工具割裂耗时** —— 普通投屏工具缺少实时抓包、弱网模拟、CPU/FPS 性能监控与一键 Bug 取证，复现一次问题来回切五六个工具。
-- **AI 编程助手止步于手机屏幕前** —— Claude Code、Codex、Cursor 写移动端代码很快，但缺少安全、确定性的真机操作与验证闭环。
+- **瓶颈在真机执行层，而非脚本生成** —— 大模型几秒就能写完移动端代码，真正的缺口是让 AI 与工程师安全、稳定、可审计地操控 Android、iOS (15–26) 与 HarmonyOS NEXT 真实手机，并在验证码/登录断点间通过 4 态互斥锁完成 60fps 人工接管。
+- **真实控件树优先，拒绝盲目截图烧 Token** —— `#E1` 短门牌号 + `snapshotId` 页面指纹护栏兼顾极低 Token 消耗与工业级点击确定性，弹窗瞬变时精准拦截误触；受 `FLAG_SECURE` 保护的黑屏页自动生成 1:1 可交互模拟盖板。
+- **一次探索，沉淀为确定性工程资产** —— AI 自由探索跑通后一键固化为声明式 YAML 用例与多机套件，纳入四阶测试工程中心与严格三态门禁（`通过 / 失败 / 未测`）。
+- **极致轻量单二进制 × 生态开放共建** —— 零外部运行环境与数据库依赖，单文件 30 秒即起；核心引擎稳定演进，外围 TypeScript 插件 SDK 与双栖 `SKILL.md` 全面 MIT 开源。
 
-**AeroTest 用一个零外部依赖的单文件二进制，把三件事合而为一：**
-
-- **三端原生硬件引擎**：插入 **Android、iOS、HarmonyOS NEXT** 真机即可获得亚 40ms H.264 远控、单设备 6 态断连自愈、`yadb` + `uiautomator` 双擎控件树采集，以及 `FLAG_SECURE` 密码黑屏页 1:1 模拟点击盖板。
-- **`1:1:1` AI 全域总控台与 `#E1` 防误触护栏**：自然语言直接控机与编排测试，支持 **AI 工作台模式** 与 **常规经典模式** 自由切换；通过 `#E1` 控件门牌号 + `snapshotId` 指纹校验，彻底拦截弹窗瞬变误点。
-- **四阶测试工程中心与内置诊断实验室**：创作 YAML 用例时右侧实时联动真机预览，套件支持三态门禁（`通过 / 失败 / 未测`）与定时巡检；内置 CPU/内存/FPS/温度曲线、HTTP/HTTPS 抓包、自然语言 Mock 与弱网预设。
-- **即插即用的生态集成**：支持整站/无框双模 `?embed=1` `iframe` 嵌入企业研发门户，提供统一 `aerotest --json` CLI、MCP 工具与 `SKILL.md` 技能库。
+> 深入阅读完整架构思考：[《什么是 AeroTest》](https://yingshuaichen.github.io/aerotest/zh/guide/why-aerotest)。
 
 ---
 
 ## 产品预览
 
-### AI 全域总控台（`1:1:1` 渐进式三联屏）
-居中对话框下发自然语言指令，右侧按需平滑展开真机画面与控件树/插件栏；登录或验证码场景自动暂停并支持一键人工接管。
+### 1. AI 三联总控台（`1:1:1` 渐进式三联屏）
+左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布与 4 态互斥人工接管，右侧实时控件树与沙箱插件槽，支持一键切换经典模式。
 
-![AI 全域总控台](./docs-site/public/screenshots/01-ai-workbench.png)
+![AI 三联总控台](./docs-site/public/screenshots/01-ai-workbench.webp)
 
-### 三端真机矩阵与 60fps 远控工作台
-在一个视图中统一管理 Android、iOS 与 HarmonyOS NEXT 真机，支持批量装包、群控同步、控件拾取与可折叠 Logcat / Shell / 性能 / 网络调试底座。
+### 2. 四阶测试工程中心
+左侧编排声明式 YAML 用例、右侧联动真机实时预览；支持多机套件三态门禁（`通过 / 失败 / 未测`）、纯 Go 视觉回归基线对比、Cron 定时巡检与飞书/钉钉/企业微信/Slack 告警。
 
-![三端真机矩阵](./docs-site/public/screenshots/03-device-hub.png)
+![四阶测试工程中心](./docs-site/public/screenshots/02-engineering-studio.webp)
 
-![60fps 远控工作台](./docs-site/public/screenshots/04-remote-studio.png)
+### 3. 三端真机矩阵
+在一个工作台中统一纳管 Android、iOS (15–26) 与 HarmonyOS NEXT 物理真机，提供亚 40ms H.264 远控、多机并发装包（`.apk`/`.ipa`/`.hap`）、1 控 N 同步镜像墙与 6 态断连自愈看门狗。
 
-### 内置深度诊断实验室
-实时 CPU、内存、FPS 与电池温度曲线与 HTTP/HTTPS 抓包瀑布流时间轴联动，支持自然语言接口 Mock 与海外弱网环境一键切换。
+![三端真机矩阵](./docs-site/public/screenshots/03-device-hub.webp)
 
-![深度诊断实验室](./docs-site/public/screenshots/02-diagnostics-lab.png)
+### 4. 深度诊断实验室
+无需 Root 手机，实时联动 CPU、PSS 内存、渲染 FPS/Jank 与电池温度示波曲线、USB 零配抓包、自然语言接口 Mock、6 档出海弱网预设与一键脱敏 AI 故障取证包。
+
+![深度诊断实验室](./docs-site/public/screenshots/04-diagnostics-lab.webp)
 
 ---
 
@@ -69,21 +68,17 @@ curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts
 aerotest up
 ```
 
-**Windows (PowerShell)**
+**Windows (PowerShell · `amd64` / `arm64`)**
 
 ```powershell
 irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up
 ```
 
-**`npx` 免安装直启（支持国内镜像）**
+**一键自更新（内置 SHA-256 校验与镜像加速）**
 
 ```bash
-# 国内高速镜像推荐
-npx --registry=https://registry.npmmirror.com aerotest up
-
-# 官方 npm 源
-npx aerotest up
+aerotest upgrade
 ```
 
 ### 第二步：插上手机，浏览器直连
@@ -93,10 +88,10 @@ npx aerotest up
 ### 第三步：接入你的 AI 编程工具
 
 ```bash
-# 一键为 Cursor / Claude Code / Codex / Trae / Antigravity 安装 AeroTest 技能
+# 一键为 Cursor / Claude Code / Codex / Trae / Antigravity 安装双栖 AeroTest 技能
 aerotest skill install --target cursor
 
-# 在任意脚本或 Agent 中以 JSON 格式查询真机与操作控件树
+# 在任意脚本或 Agent 中以结构化 JSON 查询真机与操作控件树
 aerotest devices --json
 ```
 
@@ -106,25 +101,26 @@ aerotest devices --json
 
 ## 版本与下载
 
-AeroTest 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，插件/技能/生态 MIT 开源）** 架构：所有版本共享同一个单文件二进制，通过离线 Ed25519 许可证原地解锁能力，升级无需重装或迁移数据。
+AeroTest 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，插件/技能/生态 MIT 开源）** 架构：所有版本共享同一个单文件二进制，通过离线 Ed25519 许可证（`AERO1`）原地解锁能力，升级无需重装或迁移数据。
 
 | 能力域 | `Personal` 个人免费版 | `Team` 敏捷团队版 | `Enterprise` 企业旗舰版 |
 | :--- | :--- | :--- | :--- |
 | **激活方式** | 永久免费、零催费弹窗 + **一键 14 天 Team 免费试用** | 离线 Ed25519 `AERO1` 密钥 | 离线 Ed25519 `AERO1` 集群密钥 |
 | **访问与设备配额** | `127.0.0.1` 本机单人 · 最多 **2 台** USB 真机 | `0.0.0.0` 局域网多人协同 · 单机最多 **15 台** 真机 | 跨机房无限集群 · PG/Redis HA · K8s |
 | **AI、CLI 与 MCP** | 完整 AI 工作台（免费兜底 + BYOK）· 本机 CLI/MCP | 团队共享模型 · 团队 Skill 库 · 局域网 CLI/MCP | 内网私有大模型网关 · 5 级 RBAC · 审计日志 |
-| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整四阶工程中心 · 套件三态门禁 · Cron 巡检 · 群告警 | 多租户隔离 · 跨机矩阵分片 · `/wd/hub` Appium 网关 |
+| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整四阶工程中心 · 套件三态门禁 · Cron 巡检 · 群告警 | 多租户隔离 · 跨机矩阵分片 · 纯 Go `/wd/hub` W3C WebDriver 网关 |
 | **嵌入与安全护机** | 本机 `?embed=1` 预览 · `doctor` · `FLAG_SECURE` 模拟盖板 | 内网整站/无框 `iframe` 嵌入 · 电池超温自动暂停巡检 | `hideBranding` 白标去角标 · 智能 PDU 断电护机 · SSO 盲水印 |
 
-### 正式版二进制直链下载（`v1.0.0`）
+### 正式版二进制直链下载（`v1.0.1`）
 
 | 平台架构 | 下载包 | 校验文件 |
 | :--- | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | [aerotest_darwin_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_darwin_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **macOS Intel (`amd64`)** | [aerotest_darwin_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_darwin_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Linux (`amd64`)** | [aerotest_linux_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_linux_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Linux (`arm64`)** | [aerotest_linux_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_linux_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Windows (`amd64`)** | [aerotest_windows_amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_windows_amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
+| **macOS Apple Silicon (`arm64`)** | [aerotest_darwin_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_darwin_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **macOS Intel (`amd64`)** | [aerotest_darwin_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_darwin_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Linux (`amd64`)** | [aerotest_linux_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_linux_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Linux (`arm64`)** | [aerotest_linux_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_linux_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Windows x64 (`amd64`)** | [aerotest_windows_amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_windows_amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Windows ARM64 (`arm64`)** | [aerotest_windows_arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_windows_arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
 
 ---
 

@@ -2,59 +2,58 @@
 
 # AeroTest
 
-**AI-Native Real-Device Cloud Testing & Diagnostics Platform**
+**Real-Device Verification Infrastructure for the AI Era**
 
-*One standalone binary for **Android, iOS (15–26) & HarmonyOS NEXT** — 60fps remote control, deterministic UI-tree automation, built-in network & performance diagnostics, and native AI Agent / MCP integration.*
+*AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the verification loop on real **Android, iOS (15–26) & HarmonyOS NEXT** devices with a single zero-dependency binary.*
 
 [![Release](https://img.shields.io/github/v/release/yingshuaichen/aerotest?color=18181b&label=Release)](https://github.com/yingshuaichen/aerotest/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-Official%20Portal-2563eb.svg)](https://yingshuaichen.github.io/aerotest/)
-[![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20HarmonyOS-0ea5e9.svg)](#what-is-aerotest)
+[![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20HarmonyOS-0ea5e9.svg)](#what-is-aerotest--core-philosophy)
 [![MCP & CLI](https://img.shields.io/badge/AI-Native%20MCP%20%26%20CLI-16a34a.svg)](#open-ecosystem)
 [![License](https://img.shields.io/badge/Ecosystem-MIT%20Open-6366f1.svg)](./LICENSE)
 
 **`English`** | [**`简体中文`**](./README.zh-CN.md)
 
-[**Official Docs**](https://yingshuaichen.github.io/aerotest/) · [**Quick Start**](#quick-start) · [**Product Preview**](#product-preview) · [**Editions & Downloads**](#editions--downloads) · [**Open Ecosystem**](#open-ecosystem)
+[**Official Docs**](https://yingshuaichen.github.io/aerotest/) · [**What is AeroTest**](https://yingshuaichen.github.io/aerotest/guide/why-aerotest) · [**Product Preview**](#product-preview) · [**Quick Start**](#quick-start) · [**Editions & Downloads**](#editions--downloads) · [**Open Ecosystem**](#open-ecosystem)
 
 </div>
 
 ---
 
-## What is AeroTest?
+## What is AeroTest & Core Philosophy
 
-Mobile engineering and QA teams hit the same three walls every day:
+**AeroTest** is a single-binary, zero-dependency real-device testing and diagnostics platform built for the AI era. It is grounded in four architectural principles:
 
-- **Device labs are fragile and heavy** — legacy platforms require Java/JVM, Python `tidevice`, databases, and constant babysitting across Android, iOS, and HarmonyOS NEXT.
-- **Debugging takes too many disconnected tools** — remote control rarely ships with live HTTP/HTTPS capture, weak-network simulation, CPU/FPS profiling, and 1-click bug forensics in one place.
-- **AI coding agents stop at the mobile screen** — tools like Claude Code, Codex, and Cursor can write mobile code quickly, yet lack a safe, deterministic way to inspect and operate real phones.
+- **The bottleneck is real-device execution, not code generation** — Large models write mobile code in seconds; the real gap is giving AI and engineers a safe, stable, auditable execution layer over physical Android, iOS (15–26), and HarmonyOS NEXT hardware, complete with 4-state control mutex locks and 60fps human takeover on OTP/CAPTCHA flows.
+- **Real UI trees first — no blind screenshot token burn** — Compact `#E1` element handles paired with `snapshotId` page-fingerprint guardrails minimize token cost while rejecting stale clicks during sudden popups. Protected `FLAG_SECURE` screens automatically render a 1:1 interactive overlay.
+- **Explore once, crystallize into deterministic engineering assets** — Once an AI exploration succeeds, freeze the verified path into declarative YAML cases and multi-device suites governed by a 4-stage Test Engineering Studio and strict 3-state release gates (`passed / failed / not_tested`).
+- **Single zero-dependency binary × open ecosystem** — No external runtimes or databases; start in 30 seconds from one executable while building on an MIT-open TypeScript Plugin SDK and Dual-Habitat `SKILL.md` catalog.
 
-**AeroTest brings all three into a single, zero-dependency binary:**
-
-- **Unified Tri-Platform Hardware Engine**: Plug in physical **Android, iOS, and HarmonyOS NEXT** devices for sub-40ms H.264 remote control, self-healing hardware watchdogs, `yadb` + `uiautomator` dual UI-tree capture, and 1:1 simulated overlays on `FLAG_SECURE` screens.
-- **1:1:1 AI Omni-Workbench & Deterministic `#E1` Guardrails**: Control real devices with natural language, switch seamlessly between **AI Workbench** and **Classic Mode**, and prevent mid-step popup mis-clicks with `#E1` element handles + `snapshotId` verification.
-- **4-Stage Test Engineering Studio & Built-in Diagnostics**: Author YAML cases with live device preview, run multi-device suites with 3-state gates (`passed / failed / not_tested`), monitor CPU/memory/FPS/thermal graphs, capture traffic, and export redacted bug bundles.
-- **Embeddable & AI-Ready**: Embed the full studio or a single chromeless device/report view via scoped `?embed=1` iframes, and connect external AI coding tools via unified `aerotest --json` CLI, MCP, and `SKILL.md`.
+> Read the full architectural thesis in [What is AeroTest](https://yingshuaichen.github.io/aerotest/guide/why-aerotest).
 
 ---
 
 ## Product Preview
 
-### AI Omni-Workbench (`1:1:1` Progressive Tri-Pane)
-Run natural-language testing tasks from a centered AI console, smoothly expand live device control and UI/plugin panels on demand, and hand off cleanly to a human on login or CAPTCHA.
+### 1. AI Omni-Workbench (`1:1:1` Progressive Tri-Pane)
+Drive real phones in natural language with live execution traces, mid-run steering, 4-state mutex takeover on login/CAPTCHA, `#E1` + `snapshotId` mis-click protection, and a sandboxed 3rd-pane plugin slot.
 
-![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.png)
+![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.webp)
 
-### Tri-Platform Device Matrix & 60fps Remote Studio
-Manage Android, iOS, and HarmonyOS NEXT phones in one view with live previews, batch app install, 1-to-N sync control, element inspection, and a collapsible Logcat / Shell / Performance / Network dock.
+### 2. 4-Stage Test Engineering Studio
+Author declarative YAML cases with live device preview, orchestrate multi-device suites with 3-state gates (`passed / failed / not_tested`), compare pure-Go visual regression baselines, schedule Cron patrols, and push ChatOps alerts.
 
-![Physical Device Matrix](./docs-site/public/screenshots/03-device-hub.png)
+![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.webp)
 
-![60fps Remote Studio](./docs-site/public/screenshots/04-remote-studio.png)
+### 3. Tri-Platform Device Hub
+Manage physical Android, iOS (15–26), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, batch `.apk`/`.ipa`/`.hap` installs, 1-to-N sync walls, and self-healing hardware watchdogs.
 
-### Built-in Diagnostics Lab
-Live CPU, memory, FPS, and battery thermal curves synchronized with HTTP/HTTPS waterfall capture, natural-language API mocking, and weak-network presets.
+![Tri-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.webp)
 
-![Diagnostics Lab](./docs-site/public/screenshots/02-diagnostics-lab.png)
+### 4. Deep Diagnostics Lab
+Zero-root live CPU, PSS memory, render FPS/Jank, and battery thermal curves synchronized with USB zero-config HTTP/HTTPS capture, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics bundles.
+
+![Deep Diagnostics Lab](./docs-site/public/screenshots/04-diagnostics-lab.webp)
 
 ---
 
@@ -69,18 +68,17 @@ curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts
 aerotest up
 ```
 
-**Windows (PowerShell)**
+**Windows (PowerShell · `amd64` / `arm64`)**
 
 ```powershell
 irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
 aerotest up
 ```
 
-**`npx` (Zero-Install)**
+**1-Command Self-Upgrade (SHA-256 Verified)**
 
 ```bash
-npx aerotest up
-# China mirror: npx --registry=https://registry.npmmirror.com aerotest up
+aerotest upgrade
 ```
 
 ### Step 2: Open Studio & Plug In a Device
@@ -90,7 +88,7 @@ Visit **`http://127.0.0.1:8080`** (passwordless on localhost), plug in an Androi
 ### Step 3: Connect Your AI Coding Agent
 
 ```bash
-# Install the AeroTest skill for Cursor, Claude Code, Codex, Trae, or Antigravity
+# Install the Dual-Habitat AeroTest skill for Cursor, Claude Code, Codex, Trae, or Antigravity
 aerotest skill install --target cursor
 
 # Query devices or inspect UI trees from any script or agent
@@ -103,25 +101,26 @@ aerotest devices --json
 
 ## Editions & Downloads
 
-AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships all tiers and unlocks features in place via offline Ed25519 licenses—no reinstallation or migration required.
+AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships all tiers and unlocks features in place via offline Ed25519 licenses (`AERO1`) — zero reinstallation or migration required.
 
-| Capability | `Personal` *(Free)* | `Team` | `Enterprise` |
+| Capability | `Personal` *(Free Forever)* | `Team` *(LAN Collaboration)* | `Enterprise` *(Multi-Site HA)* |
 | :--- | :--- | :--- | :--- |
 | **Activation** | Free forever, no nag popups + **1-click 14-day Team trial** | Offline `AERO1` license | Offline `AERO1` cluster license |
 | **Access & Devices** | `127.0.0.1` localhost · up to **2** USB devices | `0.0.0.0` LAN collaboration · up to **15** devices/host | Unlimited multi-host clusters · PG/Redis HA · K8s |
 | **AI, CLI & MCP** | Full AI Workbench (free fallback + BYOK) · local CLI/MCP | Shared team models · team Skill library · LAN CLI/MCP | Private LLM gateway (`vLLM`/`Ollama`) · 5-tier RBAC · audit logs |
-| **Test Engineering** | Single YAML case authoring & local trial runs | Full 4-stage Studio · suites · Cron patrols · ChatOps alerts | Multi-workspace isolation · matrix sharding · `/wd/hub` Appium gateway |
+| **Test Engineering** | Single YAML case authoring & local trial runs | Full 4-stage Studio · 3-state gates · Cron patrols · ChatOps alerts | Multi-workspace isolation · matrix sharding · pure-Go `/wd/hub` W3C WebDriver gateway |
 | **Embed & Safety** | Localhost `?embed=1` preview · `doctor` · `FLAG_SECURE` overlay | Intranet `full`/`chromeless` iframe · thermal patrol pause | White-label `hideBranding` · smart-PDU power cutoff · SSO & watermarks |
 
-### Direct Downloads (`v1.0.0`)
+### Direct Downloads (`v1.0.1`)
 
 | Platform | Binary Archive | Checksum |
 | :--- | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | [aerotest_darwin_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_darwin_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **macOS Intel (`amd64`)** | [aerotest_darwin_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_darwin_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Linux (`amd64`)** | [aerotest_linux_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_linux_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Linux (`arm64`)** | [aerotest_linux_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_linux_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
-| **Windows (`amd64`)** | [aerotest_windows_amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/aerotest_windows_amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.0/SHA256SUMS.txt) |
+| **macOS Apple Silicon (`arm64`)** | [aerotest_darwin_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_darwin_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **macOS Intel (`amd64`)** | [aerotest_darwin_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_darwin_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Linux (`amd64`)** | [aerotest_linux_amd64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_linux_amd64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Linux (`arm64`)** | [aerotest_linux_arm64.tar.gz](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_linux_arm64.tar.gz) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Windows x64 (`amd64`)** | [aerotest_windows_amd64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_windows_amd64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
+| **Windows ARM64 (`arm64`)** | [aerotest_windows_arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/aerotest_windows_arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.0.1/SHA256SUMS.txt) |
 
 ---
 

@@ -2,7 +2,7 @@
 
 The **AI Omni-Workbench** is AeroTest v1.0.0's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
 
-![AI Omni-Workbench](/screenshots/01-ai-workbench.png)
+![AI Omni-Workbench](/screenshots/01-ai-workbench.webp)
 
 ---
 

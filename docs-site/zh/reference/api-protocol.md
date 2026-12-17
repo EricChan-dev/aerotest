@@ -71,7 +71,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `*` | `/api/v1/ee/{workspaces,sso,approvals,watermark,audit-logs,license}` | 多租户 RBAC、SSO、借机审批、动态盲水印、审计日志与离线授权 |
-| `*` | `/wd/hub/*` | 纯 Go W3C WebDriver 兼容网关（平滑运行存量 Appium 脚本） |
+| `*` | `/wd/hub/*` | 纯 Go W3C WebDriver 兼容网关（平滑运行存量 WebDriver 脚本） |
 
 ---
 

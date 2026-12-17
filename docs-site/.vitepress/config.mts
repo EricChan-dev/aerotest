@@ -53,6 +53,7 @@ export default defineConfig({
         },
         nav: [
           { text: "Home", link: "/" },
+          { text: "What is AeroTest", link: "/guide/why-aerotest" },
           { text: "Quick Start", link: "/guide/getting-started" },
           {
             text: "Features",
@@ -96,7 +97,7 @@ export default defineConfig({
           {
             text: "Getting Started",
             items: [
-              { text: "What is AeroTest?", link: "/guide/why-aerotest" },
+              { text: "What is AeroTest", link: "/guide/why-aerotest" },
               { text: "30-Second Quick Start", link: "/guide/getting-started" },
               { text: "Connect Devices", link: "/guide/devices" },
             ],
@@ -152,6 +153,7 @@ export default defineConfig({
         },
         nav: [
           { text: "首页", link: "/zh/" },
+          { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
           { text: "快速上手", link: "/zh/guide/getting-started" },
           {
             text: "核心功能",
@@ -195,7 +197,7 @@ export default defineConfig({
           {
             text: "快速入门",
             items: [
-              { text: "AeroTest 是什么？", link: "/zh/guide/why-aerotest" },
+              { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
               { text: "30 秒快速上手", link: "/zh/guide/getting-started" },
               { text: "接入三端真机", link: "/zh/guide/devices" },
             ],

@@ -71,7 +71,7 @@ Quick technical reference for integrating AeroTest `v1.0.0` into scripts, CI pip
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
 | `*` | `/api/v1/ee/{workspaces,sso,approvals,watermark,audit-logs,license}` | Multi-tenant RBAC, SSO, approvals, blind watermarks, audit logs & Ed25519 license |
-| `*` | `/wd/hub/*` | Pure-Go W3C WebDriver compatibility gateway for legacy Appium suites |
+| `*` | `/wd/hub/*` | Pure-Go W3C WebDriver compatibility gateway for existing WebDriver suites |
 
 ---
 

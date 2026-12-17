@@ -1,90 +1,294 @@
 ---
-layout: home
-
-hero:
-  name: "AeroTest"
-  text: "AI-Native Real-Device Cloud Testing Platform"
-  tagline: "One standalone binary for Android, iOS (15–26) & HarmonyOS NEXT — featuring a 1:1:1 AI Omni-Workbench, 4-stage Test Engineering Studio, built-in diagnostics, dual-mode ?embed=1 iframes, and Dual-Habitat Skills."
-  actions:
-    - theme: brand
-      text: 30-Second Quick Start →
-      link: /guide/getting-started
-    - theme: alt
-      text: Download v1.0.0
-      link: https://github.com/yingshuaichen/aerotest/releases
-
-features:
-  - title: 1:1:1 AI Omni-Workbench
-    details: Progressive tri-pane AI console with 4-state device control mutex locks, 60fps human takeover on OTP/CAPTCHA, deterministic #E1 + snapshotId mis-click protection, and a sandboxed 3rd-pane plugin slot.
-  - title: Zero-Dependency Tri-Platform Engine
-    details: Plug in physical Android, iOS (15–26), and HarmonyOS NEXT phones for sub-40ms H.264 remote control, self-healing hardware watchdogs, dual UI-tree capture, and 1:1 FLAG_SECURE overlays.
-  - title: 4-Stage Test Engineering Studio
-    details: Author YAML cases with live device preview, orchestrate multi-device suites with 3-state gates (passed / failed / not_tested), schedule Cron patrols, and push ChatOps alerts.
-  - title: Built-in Diagnostics & Bug Forensics
-    details: Monitor live CPU, memory, FPS, and battery thermal curves alongside HTTP/HTTPS waterfall capture, natural-language API mocking, weak-network presets, and 1-click redacted bug bundles.
-  - title: Dual-Mode ?embed=1 & Plugin SDK
-    details: Embed the full portal or a chromeless single-device/report view via scoped ?embed=1 iframes, and build 3rd-pane companion tools in 10 minutes with the MIT TypeScript Plugin SDK.
-  - title: Unified CLI, MCP & Dual-Habitat Skills
-    details: Connect Cursor, Claude Code, Codex, Trae, or Antigravity via aerotest --json CLI, 34 tiered MCP tools, and lossless SKILL.md workflows shared across external coding agents and internal QA studios.
+layout: page
+title: AeroTest — Real-Device Infrastructure for the AI Testing Era
+description: One zero-dependency binary for Android, iOS (15–26), and HarmonyOS NEXT. Drive real phones via deterministic UI trees and crystallize AI explorations into auditable engineering assets.
 ---
 
-## Launch in 30 Seconds
+<script setup>
+import { withBase } from 'vitepress'
+</script>
 
-```bash
-# 1. Install and start the standalone AeroTest v1.0.0 studio (http://127.0.0.1:8080)
-curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.sh | sh
-aerotest up
-
-# 2. Check USB drivers, ADB/iOS/HDC readiness, and local health
-aerotest doctor
-
-# 3. Install the Dual-Habitat Skill for Cursor, Claude Code, Codex, Trae, or Antigravity
-aerotest skill install --target cursor
-
-# 4. Query connected real devices as structured JSON
-aerotest devices --json
-```
-
-👉 Need Windows PowerShell (`irm`), zero-install `npx`, or Docker deployment? See [30-Second Quick Start](/guide/getting-started).
-
----
-
-## Inside AeroTest v1.0.0
-
-### AI Omni-Workbench (`1:1:1` Progressive Tri-Pane)
-
-Drive real devices in natural language, switch seamlessly between **AI Workbench** and **Classic Mode**, and inspect live UI trees or 3rd-pane companion plugins side by side.
-
-![AI Omni-Workbench](/screenshots/01-ai-workbench.png)
-
-### Tri-Platform Device Matrix & 60fps Remote Studio
-
-Manage Android, iOS, and HarmonyOS NEXT phones in one view with batch app install, 1-to-N sync control, element inspection, and a collapsible Logcat / Shell / Performance / Network dock.
-
-![Physical Device Matrix](/screenshots/03-device-hub.png)
-
-![60fps Remote Studio](/screenshots/04-remote-studio.png)
-
-### Built-in Diagnostics Lab
-
-Correlate live CPU, memory, FPS, and battery temperature curves with HTTP/HTTPS capture waterfalls, natural-language Mock rules, and overseas weak-network presets.
-
-![Diagnostics Lab](/screenshots/02-diagnostics-lab.png)
-
----
-
-## Editions (Core-Closed, Ecosystem-Open)
-
-AeroTest v1.0.0 ships a **Core-Closed, Ecosystem-Open** architecture: one unified binary delivers all tiers and unlocks features in place via offline Ed25519 licenses (`AERO1`) — zero reinstallation or data migration. Meanwhile, the [TypeScript Plugin SDK, official plugins, Dual-Habitat `SKILL.md` catalog, and CI/embed examples](https://github.com/yingshuaichen/aerotest) are MIT open source.
-
-| Capability | `Personal` *(Free Forever)* | `Team` *(LAN Collaboration)* | `Enterprise` *(Multi-Site HA)* |
-| :--- | :--- | :--- | :--- |
-| **Activation** | Free forever + **1-click 14-day Team trial** | Offline Ed25519 `AERO1` license | Offline Ed25519 `AERO1` cluster license |
-| **Access & Quota** | `127.0.0.1` localhost · up to **2** USB devices | `0.0.0.0` LAN sharing · up to **15** devices/host | Unlimited multi-host clusters · PG/Redis HA · K8s |
-| **AI, CLI & MCP** | Full AI Workbench (free fallback + BYOK) · local CLI/MCP | Shared team models · team Skill library · LAN CLI/MCP | Private LLM gateway (`vLLM`/`Ollama`) · 5-tier RBAC · audit logs |
-| **Test Engineering** | Single YAML case authoring & local runs | Full 4-stage Studio · 3-state gates · Cron patrols · ChatOps | Multi-workspace isolation · matrix sharding · `/wd/hub` Appium gateway |
-| **Embed & Hardware Safety** | Localhost `?embed=1` preview · `doctor` · `FLAG_SECURE` overlay | Intranet `full`/`chromeless` iframe · thermal patrol pause | White-label `hideBranding` · smart-PDU power cutoff · SSO & watermarks |
-
-::: tip Evaluating Team or Enterprise?
-Click **Start 14-Day Team Trial** directly inside AeroTest, read [Editions & Enterprise HA](/guide/enterprise-ha), or contact [chenyingshuaieric@gmail.com](mailto:chenyingshuaieric@gmail.com).
-:::
+<div class="at-home">
+  <!-- 1. Hero -->
+  <section class="at-hero">
+    <div class="at-hero-badge">
+      <span class="at-hero-dot"></span>
+      <span>AEROTEST v1.0.1 · ANDROID · iOS 15–26 · HARMONYOS NEXT</span>
+    </div>
+    <h1 class="at-hero-title">Real-Device Verification for the AI Era</h1>
+    <p class="at-hero-tagline">
+      AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the verification loop on real Android, iOS (15–26), and HarmonyOS NEXT devices with a single zero-dependency binary.
+    </p>
+    <div class="at-hero-actions">
+      <a class="at-btn at-btn-primary" :href="withBase('/guide/getting-started')">30-Second Quick Start</a>
+      <a class="at-btn at-btn-secondary" :href="withBase('/guide/why-aerotest')">Read Core Philosophy</a>
+      <a class="at-btn at-btn-ghost" href="https://github.com/yingshuaichen/aerotest/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
+    </div>
+    <div class="at-browser-frame">
+      <div class="at-browser-bar">
+        <div class="at-browser-dots"><span></span><span></span><span></span></div>
+        <span class="at-browser-url">http://127.0.0.1:8080/workbench — AI Omni-Workbench</span>
+      </div>
+      <div class="at-browser-body">
+        <img :src="withBase('/screenshots/01-ai-workbench.webp')" alt="AeroTest AI Omni-Workbench live demo" />
+      </div>
+    </div>
+  </section>
+  <!-- 2. Philosophy / Why AeroTest -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Philosophy · Why AeroTest</span>
+      <h2 class="at-section-title">How Mobile Testing Changes in the AI Era</h2>
+      <p class="at-section-subtitle">
+        Four architectural bets behind AeroTest — built for deterministic reliability on real hardware rather than fragile demos.
+      </p>
+    </div>
+    <div class="at-philosophy-grid">
+      <article class="at-philosophy-card">
+        <span class="at-card-index">01 / EXECUTION LAYER</span>
+        <h3>The Bottleneck Is Real-Device Execution, Not Code Generation</h3>
+        <p>
+          Large models write mobile code in seconds. The real gap is letting AI inspect, operate, and verify physical phones safely, deterministically, and with full auditability.
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">02 / DETERMINISTIC PERCEPTION</span>
+        <h3>Real UI Trees First — No Blind Screenshot Token Burn</h3>
+        <p>
+          Compact <code>#E1</code> handles paired with <code>snapshotId</code> page-fingerprint guardrails cut token overhead while blocking popup mis-clicks. Protected <code>FLAG_SECURE</code> screens auto-render a 1:1 interactive overlay.
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">03 / ENGINEERING CRYSTALLIZATION</span>
+        <h3>Explore Once, Crystallize Into Deterministic Assets</h3>
+        <p>
+          Once an AI exploration passes, freeze the verified path into declarative YAML cases and suites in one click — governed by a 4-stage Test Engineering Studio and 3-state release gates.
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">04 / SINGLE BINARY × OPEN ECOSYSTEM</span>
+        <h3>Zero-Dependency Binary, MIT-Open Ecosystem</h3>
+        <p>
+          No external runtimes, databases, or dependency chains — one standalone binary starts in 30 seconds. The core evolves steadily while the Plugin SDK and Dual-Habitat <code>SKILL.md</code> catalog stay MIT open source.
+        </p>
+      </article>
+    </div>
+    <div class="at-section-footer">
+      <a class="at-inline-link" :href="withBase('/guide/why-aerotest')">Read the full thesis in What is AeroTest →</a>
+    </div>
+  </section>
+  <!-- 3. Interactive Feature Showcase -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Product Walkthrough</span>
+      <h2 class="at-section-title">Four Integrated Studios in One Binary</h2>
+      <p class="at-section-subtitle">
+        Every workspace shares the same real-device transport, deterministic UI tree, and diagnostics pipeline.
+      </p>
+    </div>
+    <div class="at-showcase-list">
+      <!-- 01 -->
+      <div class="at-showcase-item">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">01 · AI OMNI-WORKBENCH</div>
+          <h3>Progressive 1:1:1 AI Tri-Pane Console</h3>
+          <p class="at-showcase-lead">
+            Drive physical phones in natural language with real-time execution traces, live mid-run steering, and seamless switching between AI Workbench and Classic Mode.
+          </p>
+          <ul class="at-showcase-points">
+            <li>4-state device control mutex lock with instant 60fps human takeover on OTP, CAPTCHA, or biometric prompts.</li>
+            <li><code>#E1</code> + <code>snapshotId</code> verification rejects stale clicks when splash ads or permission dialogs appear mid-step.</li>
+            <li>Sandboxed 3rd-pane extension slot for live UI hierarchy inspection and MIT TypeScript SDK companion plugins.</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/guide/agent-workbench')">Explore AI Omni-Workbench →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/workbench · AI Tri-Pane Console</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/01-ai-workbench.webp')" alt="AI Omni-Workbench demo" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 02 -->
+      <div class="at-showcase-item is-reversed">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">02 · TEST ENGINEERING STUDIO</div>
+          <h3>4-Stage Test Engineering &amp; Release Gates</h3>
+          <p class="at-showcase-lead">
+            Turn exploratory runs into maintainable YAML suites that gate every pull request and scheduled patrol across your device fleet.
+          </p>
+          <ul class="at-showcase-points">
+            <li>Split-screen YAML case authoring with live device preview and 1-click export from AI or manual sessions.</li>
+            <li>Multi-device suites with strict 3-state release verdicts (<code>passed</code> / <code>failed</code> / <code>not_tested</code>) and JUnit CI output.</li>
+            <li>Built-in pure-Go visual regression baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore 4-Stage Studio &amp; CI →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/automation · 4-Stage Test Engineering Studio</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/02-engineering-studio.webp')" alt="4-Stage Test Engineering Studio demo" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 03 -->
+      <div class="at-showcase-item">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">03 · TRI-PLATFORM DEVICE HUB</div>
+          <h3>Android, iOS &amp; HarmonyOS NEXT Matrix</h3>
+          <p class="at-showcase-lead">
+            Plug in physical phones over USB for sub-40ms H.264 remote control, unified batch operations, and 1-to-N synchronized verification.
+          </p>
+          <ul class="at-showcase-points">
+            <li>Zero-dependency pure-Go hardware engine covering Android, iOS (15–26), and HarmonyOS NEXT in one view.</li>
+            <li>Concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> batch install and 1-to-N sync wall with live anomaly red-border alerts.</li>
+            <li>6-state self-healing hardware watchdog and 4+1 compatibility ladder for legacy devices and restricted ROMs.</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Setup →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/devices · Tri-Platform Device Hub</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/03-device-hub.webp')" alt="Tri-Platform Device Hub demo" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 04 -->
+      <div class="at-showcase-item is-reversed">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">04 · DEEP DIAGNOSTICS LAB</div>
+          <h3>Zero-Root Profiler, Capture &amp; Bug Forensics</h3>
+          <p class="at-showcase-lead">
+            Correlate system telemetry, network waterfalls, and crash logs directly beside the live screen — without rooting phones or juggling external proxies.
+          </p>
+          <ul class="at-showcase-points">
+            <li>Real-time CPU, PSS memory, render FPS/Jank, and battery thermal curves with CSV/JSON export.</li>
+            <li>USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough, natural-language API mocking, and 6 overseas weak-network presets.</li>
+            <li>1-click redacted Bug Forensics bundle (screenshot, failing requests, crash logs, metrics, root-cause triage).</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/guide/diagnostics-lab')">Explore Diagnostics Lab →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/diagnostics · Deep Diagnostics Lab</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/04-diagnostics-lab.webp')" alt="Deep Diagnostics Lab demo" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- 4. Quick Start Strip -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Quick Start</span>
+      <h2 class="at-section-title">Up and Running in 30 Seconds</h2>
+      <p class="at-section-subtitle">
+        Launch the studio on <code>http://127.0.0.1:8080</code>, plug in any phone over USB, and connect Cursor, Claude Code, Codex, Trae, or Antigravity via CLI or MCP.
+      </p>
+    </div>
+    <div class="at-quickstart-grid">
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">macOS / Linux (arm64 · amd64)</div>
+        <pre class="at-cmd-code"><code>curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.sh | sh
+aerotest up</code></pre>
+      </div>
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">Windows (PowerShell)</div>
+        <pre class="at-cmd-code"><code>irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
+aerotest up</code></pre>
+      </div>
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">1-Command Self-Upgrade &amp; Doctor</div>
+        <pre class="at-cmd-code"><code>aerotest upgrade
+<span class="at-cmd-comment"># Diagnose connected devices &amp; drivers:</span>
+aerotest doctor</code></pre>
+      </div>
+    </div>
+    <div class="at-section-footer">
+      <a class="at-inline-link" :href="withBase('/guide/getting-started')">Full installation, Docker &amp; AI IDE setup guide →</a>
+    </div>
+  </section>
+  <!-- 5. Editions -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Editions · Core-Closed, Ecosystem-Open</span>
+      <h2 class="at-section-title">One Unified Binary From Local Dev to Enterprise Clusters</h2>
+      <p class="at-section-subtitle">
+        Start free on localhost and unlock Team or Enterprise capabilities in place with an offline Ed25519 <code>AERO1</code> license — zero reinstallation or data migration.
+      </p>
+    </div>
+    <div class="at-editions-grid">
+      <article class="at-edition-card is-featured">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Personal</h3>
+          <span class="at-edition-tag">Free Forever</span>
+        </div>
+        <p class="at-edition-desc">
+          Built for individual mobile engineers and QA specialists, plus a <strong>1-click 14-day Team trial</strong> right inside the app.
+        </p>
+        <ul class="at-edition-list">
+          <li><code>127.0.0.1</code> passwordless localhost · up to <strong>2</strong> USB devices</li>
+          <li>Full AI Omni-Workbench (free fallback + BYOK) &amp; local CLI / MCP</li>
+          <li>Single YAML case authoring, Diagnostics Lab &amp; <code>FLAG_SECURE</code> overlay</li>
+          <li>Localhost <code>?embed=1</code> preview &amp; <code>aerotest doctor</code></li>
+        </ul>
+      </article>
+      <article class="at-edition-card">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Team</h3>
+          <span class="at-edition-tag">LAN Collaboration</span>
+        </div>
+        <p class="at-edition-desc">
+          Shared real-device studio and automated release gating for agile mobile teams.
+        </p>
+        <ul class="at-edition-list">
+          <li><code>0.0.0.0</code> LAN sharing · up to <strong>15</strong> devices per host</li>
+          <li>Full 4-stage Test Engineering Studio, 3-state gates &amp; Cron patrols</li>
+          <li>Shared team models, team Dual-Habitat Skill library &amp; ChatOps alerts</li>
+          <li>Intranet <code>full</code> / <code>chromeless</code> iframe embed &amp; thermal patrol auto-pause</li>
+        </ul>
+      </article>
+      <article class="at-edition-card">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Enterprise</h3>
+          <span class="at-edition-tag">Multi-Site HA</span>
+        </div>
+        <p class="at-edition-desc">
+          Air-gapped, high-availability device clusters with compliance controls for large organizations.
+        </p>
+        <ul class="at-edition-list">
+          <li>Unlimited multi-host racks · PostgreSQL + Redis HA · Kubernetes</li>
+          <li>Private LLM gateway (<code>vLLM</code> / <code>Ollama</code>), 5-tier RBAC &amp; audit logs</li>
+          <li>Multi-workspace isolation, matrix sharding &amp; pure-Go W3C WebDriver gateway</li>
+          <li>White-label <code>hideBranding</code>, smart-PDU power cutoff, SSO &amp; blind watermarks</li>
+        </ul>
+      </article>
+    </div>
+    <div class="at-editions-note">
+      <strong>Open Ecosystem (MIT):</strong> The TypeScript Plugin SDK, official plugins, Dual-Habitat <code>SKILL.md</code> catalog, and CI/embed templates are open source at
+      <a href="https://github.com/yingshuaichen/aerotest" target="_blank" rel="noreferrer">github.com/yingshuaichen/aerotest</a>.
+      Compare tiers in <a :href="withBase('/guide/enterprise-ha')">Editions &amp; Enterprise HA</a> or email
+      <a href="mailto:chenyingshuaieric@gmail.com">chenyingshuaieric@gmail.com</a>.
+    </div>
+  </section>
+</div>

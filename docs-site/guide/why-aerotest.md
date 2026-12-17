@@ -1,40 +1,87 @@
-# What is AeroTest?
+# What is AeroTest
 
-AeroTest is a lightweight, self-hosted **AI-native real-device cloud testing platform** for physical **Android, iOS (15–26), and HarmonyOS NEXT** phones.
+**AeroTest** is an **AI-native real-device testing and diagnostics infrastructure** built in a single, zero-dependency binary for physical **Android, iOS (15–26), and HarmonyOS NEXT** phones.
 
-Instead of stitching together a heavy device farm, a separate proxy tool, a profiler, and brittle UI scripts, AeroTest combines all four into one clean workspace.
-
----
-
-## Problems AeroTest Solves
-
-1. **Legacy device farms are too heavy to deploy**
-   Traditional open-source farms require maintaining multiple runtimes and databases, and struggle to support modern Android, iOS, and HarmonyOS NEXT together. AeroTest starts in 30 seconds from a single zero-dependency `aerotest` binary.
-2. **Remote screens alone do not fix bugs**
-   Seeing a phone screen is only step one. AeroTest builds live performance graphs, HTTP/HTTPS traffic capture, natural-language API mocking, overseas weak-network simulation, and 1-click bug forensics right into the same studio.
-3. **AI coding tools need a safe, shared real-device pool**
-   AI assistants can write mobile code quickly, yet cannot easily grab a shared test phone, pause for human login/CAPTCHA, or turn explorations into repeatable CI checks. AeroTest connects AI IDEs directly to real hardware via MCP and exports verified runs as deterministic YAML tests.
+Rather than treating AI as a chat sidebar bolted onto a screen-mirroring viewer, AeroTest rethinks mobile testing from the hardware transport layer up — unifying real-device control, deterministic UI-tree protocols, human-in-the-loop takeover, built-in network/performance diagnostics, and 4-stage YAML test engineering in one workspace.
 
 ---
 
-## How AeroTest Fits the Ecosystem
+## 1. Rethinking Mobile Testing in the AI Era
 
-AeroTest replaces legacy device farms (**OpenSTF / Sonic**) while **working alongside** modern AI execution engines (**Midscene.js, Maestro, mobile-mcp**):
+Across mobile engineering and QA teams, test automation has gone through two distinct waves — and both hit structural walls when confronted with real phones in production release cycles.
 
-| Area | **AeroTest** | **OpenSTF / Sonic** | **Midscene.js / Maestro / mobile-mcp** |
-| :--- | :--- | :--- | :--- |
-| **Setup** | Single `aerotest` binary (`aerotest up`, 30s start) | Multi-service stack (`Sonic` archived) | Local CLI / Node / Java runtime |
-| **Tri-Platform Hardware** | Android, iOS & HarmonyOS NEXT | Partial Android/iOS | Varies (mostly local USB) |
-| **Shared Pool & Batch Matrix** | ✅ Personal / Team LAN / Enterprise pool, batch ops, 1-to-N sync wall | Basic screen share only | Local USB only *(connects to AeroTest remote pool via `aerotest connect`)* |
-| **Diagnostics & Forensics** | ✅ Live Profiler, capture, NL Mock, weak-net, 1-click ZIP | Logs & screenshots only | Focused on UI actions |
-| **AI MCP & Human Takeover** | ✅ 34 MCP tools (incl. WebView CDP & Visual Diff), 60fps human takeover & YAML CI | None | Script/CLI driven (no web 60fps takeover) |
+### Why the Pure-Script Era Broke Down
+
+Hand-written UI automation scripts were designed for static, predictable layouts. On modern mobile apps, they suffer from four compounding costs:
+
+- **Fragile maintenance**: Minor layout refactors, A/B experiments, dynamic marketing banners, or localized text shifts break brittle locators and force teams to spend more time repairing scripts than testing new features.
+- **Tri-platform fragmentation**: Maintaining separate device stacks, runtimes, and selector dialects across Android, iOS, and HarmonyOS NEXT multiplies infrastructure overhead.
+- **Disconnected debugging**: When a script fails on a remote phone, logs alone rarely explain why. Engineers still have to reproduce the issue manually with separate proxy tools, profilers, and screen recorders.
+- **Heavy lab operations**: Multi-service device labs with external databases and language runtimes are slow to deploy and fragile under 7×24 USB workloads.
+
+### Why Pure Vision-Screenshot Agents Fall Short on Real Hardware
+
+Large models can now write code and reason about user flows in seconds, which led to a second wave: feeding raw screenshots into a vision model and clicking raw `(x, y)` coordinates. On physical phones, that approach hits four hard limits:
+
+- **High latency and token burn**: Sending full-resolution screenshots on every step inflates inference cost and turnaround time, making multi-device regression suites economically and operationally impractical.
+- **Unpredictable mis-clicks under UI volatility**: Mobile screens change asynchronously — splash ads dismiss, permission prompts appear, and toasts animate in the milliseconds between perception and action. Blind coordinate taps routinely hit the wrong control.
+- **Black screens on protected flows**: Banking, payment, and credential pages enforce `FLAG_SECURE`, returning blank frames where vision-only agents go completely blind.
+- **No safe boundary for human intervention or CI repeatability**: Purely probabilistic agents stall on SMS OTPs, CAPTCHAs, or biometric checks, and re-running natural-language prompts on every PR is neither deterministic nor auditable.
 
 ---
 
-## The Explore → Standardize → Gate Loop
+## 2. How AeroTest Bridges the Gap: Four Architectural Pillars
 
-1. **Explore**: Run manual 1-to-N checks, let an AI IDE explore via `aerotest --json` / MCP, or attach Midscene.js via `aerotest connect`.
-2. **Diagnose**: Capture network traffic, mock edge cases in natural language, or export a 1-click bug forensics bundle when something fails.
-3. **Standardize**: Save verified steps as clean YAML and gate every pull request with `aerotest run --wait --junit`.
+AeroTest starts from a simple thesis: **in the AI era, the bottleneck is no longer writing test code — it is giving AI (and engineers) a safe, deterministic, observable real-device execution layer that crystallizes exploration into engineering assets.**
 
-👉 Ready to try it? Head to [Quick Start](/guide/getting-started).
+### Pillar 1: Zero-Dependency Tri-Platform Hardware Foundation
+
+A single pure-Go binary (`aerotest`) connects directly to physical **Android, iOS (15–26), and HarmonyOS NEXT** devices with no external runtimes or databases:
+
+- **Sub-40ms H.264 remote control** with bounded frame queues that keep latency and memory flat over long sessions.
+- **6-state self-healing hardware watchdog** and a **4+1 legacy compatibility ladder** to recover gracefully from USB glitches, restricted ROMs, and older devices.
+- **Built-in Deep Diagnostics Lab** right beside the live screen: zero-root CPU/PSS/FPS/thermal oscilloscopes, USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics bundles.
+
+### Pillar 2: Deterministic `#E1` + `snapshotId` UI-Tree Protocol
+
+AeroTest prioritizes **real native UI hierarchies** (augmented by WebView CDP for hybrid H5 pages) over blind screenshot polling:
+
+- **Compact `#E1` element handles**: Compresses verbose accessibility trees into clean, token-efficient interactive handles so AI agents reason accurately at a fraction of the token cost.
+- **`snapshotId` page-fingerprint guardrail**: Every action binds to the captured `snapshotId`. If a sudden popup, ad countdown, or system dialog alters the screen mid-step, AeroTest rejects the stale click instead of mis-tapping, refreshes the hierarchy, and lets the agent resolve the interruption cleanly.
+- **1:1 `FLAG_SECURE` interactive overlay**: On protected banking or password screens where hardware video is intentionally blacked out, AeroTest renders a synchronized 1:1 interactive overlay from the live UI tree so verification never goes blind.
+
+### Pillar 3: Human-in-the-Loop Mutex Takeover
+
+AI and humans should collaborate on the same physical phone without ever fighting over touch events. Every device session is governed by a strict **4-state control mutex lock**:
+
+| Lock State | Touch Ownership | Operational Role |
+| :--- | :--- | :--- |
+| **`IDLE`** | Unlocked | Ready for manual debugging, AI sessions, or CLI/MCP leases. |
+| **`AI_DRIVING`** | AI Agent (Exclusive) | Canvas mis-touch protection is active; engineers can send mid-run **Steer** instructions or preempt at any time. |
+| **`WAITING_HUMAN`** | Paused for Human | Automatically triggered on SMS OTPs, CAPTCHAs, biometric prompts, payment confirmations, or detected action loops. |
+| **`HUMAN_MANUAL`** | Human Engineer (Exclusive) | Full 60fps manual control; click **Hand Back to AI** once cleared to resume remaining steps without restarting. |
+
+### Pillar 4: From Exploration to 4-Stage Deterministic Engineering
+
+Exploratory AI runs are ideal for discovering paths and diagnosing edge cases, while release pipelines demand repeatability and auditability. AeroTest connects both in one continuous loop:
+
+1. **Explore**: Run tasks from the `1:1:1` AI Omni-Workbench, or connect external coding agents (**Cursor, Claude Code, Codex, Trae, Antigravity**) via unified `aerotest --json` CLI, 34 tiered MCP tools, and Dual-Habitat `SKILL.md` workflows.
+2. **Diagnose**: Inspect live network waterfalls, inject natural-language Mock rules or weak-network profiles, and export redacted Bug Forensics bundles whenever anomalies surface.
+3. **Crystallize**: Freeze any verified AI or manual session into declarative YAML test cases with one click.
+4. **Gate**: Manage cases inside the **4-Stage Test Engineering Studio** with live device preview, multi-device suites, strict 3-state release verdicts (`passed` / `failed` / `not_tested`), pure-Go visual regression baselines, scheduled Cron patrols, ChatOps alerts, and CI JUnit gates (`aerotest run --wait --junit`).
+
+---
+
+## 3. Core-Closed, Ecosystem-Open
+
+AeroTest ships as **one unified binary** across `Personal` (free forever + 1-click 14-day Team trial), `Team` (LAN collaboration), and `Enterprise` (multi-site HA clusters), unlocking tiers in place via offline Ed25519 `AERO1` licenses with zero reinstallation.
+
+Around the core engine, the **TypeScript Plugin SDK** (for sandboxed 3rd-pane `iframe` panels), **official plugins**, **Dual-Habitat `SKILL.md` catalog**, and **CI / `?embed=1` integration examples** are fully **MIT open source**.
+
+---
+
+## Next Steps
+
+- Launch your local studio in 30 seconds: [30-Second Quick Start](/guide/getting-started)
+- Explore the `1:1:1` console and mutex takeover: [AI Omni-Workbench](/guide/agent-workbench)
+- Connect Cursor, Claude Code, Codex, Trae, or Antigravity: [CLI, MCP & Skills](/guide/mcp-server)

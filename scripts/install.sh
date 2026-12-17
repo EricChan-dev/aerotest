@@ -229,11 +229,46 @@ main() {
   fi
 
   log_info "Installed AeroTest binary to ${INSTALL_DIR}"
+
+  linked_path=""
   case ":${PATH}:" in
-    *":${INSTALL_DIR}:"*) ;;
+    *":${INSTALL_DIR}:"*)
+      linked_path="${INSTALL_DIR}/aerotest"
+      ;;
     *)
-      log_info "Add AeroTest to your PATH:"
-      log_info "  export PATH=\"${INSTALL_DIR}:\$PATH\""
+      for candidate_dir in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+        case ":${PATH}:" in
+          *":${candidate_dir}:"*)
+            if [ -d "$candidate_dir" ] && [ -w "$candidate_dir" ] && [ -f "${INSTALL_DIR}/aerotest" ]; then
+              if ln -sf "${INSTALL_DIR}/aerotest" "${candidate_dir}/aerotest" 2>/dev/null; then
+                linked_path="${candidate_dir}/aerotest"
+                log_info "Linked ${linked_path} -> ${INSTALL_DIR}/aerotest (ready to use immediately)"
+                break
+              fi
+            fi
+            ;;
+        esac
+      done
+
+      if [ -z "$linked_path" ]; then
+        path_line="export PATH=\"${INSTALL_DIR}:\$PATH\""
+        updated_profile=""
+        for rc_file in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile"; do
+          if [ -f "$rc_file" ] && [ -w "$rc_file" ]; then
+            if ! grep -Fq "${INSTALL_DIR}" "$rc_file" 2>/dev/null; then
+              printf "\n# AeroTest CLI\n%s\n" "$path_line" >> "$rc_file"
+              updated_profile="$rc_file"
+            fi
+          fi
+        done
+        if [ -n "$updated_profile" ]; then
+          log_info "Added ${INSTALL_DIR} to ${updated_profile}. Run the following to use it in this terminal:"
+          log_info "  ${path_line}"
+        else
+          log_info "Add AeroTest to your PATH:"
+          log_info "  ${path_line}"
+        fi
+      fi
       ;;
   esac
   log_info "Run 'aerotest up' to launch AeroTest Studio on http://127.0.0.1:8080"

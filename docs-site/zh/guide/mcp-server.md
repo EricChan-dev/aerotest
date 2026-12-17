@@ -6,8 +6,6 @@ AeroTest v1.0.0 通过三套统一接口，将外部 AI 编程工具（**Cursor�
 2. **三档安全门禁 MCP Server**：内置 **34 个** 真机与 WebView CDP 工具，并支持反向挂载外部 MCP 服务。
 3. **内外部双栖 `SKILL.md` 技能库**：同一份 Markdown 技能规范在外部 AI 编程工具与内部 AI 总控台无损互通。
 
-![双向灵活 MCP 与插件中心](/screenshots/05-plugins-and-mcp.png)
-
 ---
 
 ## 1. 统一 `aerotest --json` 命令行

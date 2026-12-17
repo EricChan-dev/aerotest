@@ -2,8 +2,21 @@
   --vp-c-brand-1: #2563eb;
   --vp-c-brand-2: #1d4ed8;
   --vp-c-brand-3: #3b82f6;
-  --vp-c-brand-soft: rgba(37, 99, 235, 0.1);
-  --vp-home-hero-name-color: #111827;
+  --vp-c-brand-soft: rgba(37, 99, 235, 0.08);
+  --vp-home-hero-name-color: #0f172a;
+
+  --at-surface: #ffffff;
+  --at-surface-muted: #f8fafc;
+  --at-surface-code: #0f172a;
+  --at-border: #e2e8f0;
+  --at-border-strong: #cbd5e1;
+  --at-text-primary: #0f172a;
+  --at-text-secondary: #475569;
+  --at-text-muted: #64748b;
+  --at-accent: #2563eb;
+  --at-accent-hover: #1d4ed8;
+  --at-shadow-frame: 0 20px 50px -24px rgba(15, 23, 42, 0.22), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --at-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .dark {
@@ -12,32 +25,48 @@
   --vp-c-brand-3: #93c5fd;
   --vp-c-brand-soft: rgba(96, 165, 250, 0.14);
   --vp-home-hero-name-color: #f8fafc;
+
+  --at-surface: #0b0d11;
+  --at-surface-muted: #11141b;
+  --at-surface-code: #07090d;
+  --at-border: #1e2430;
+  --at-border-strong: #334155;
+  --at-text-primary: #f8fafc;
+  --at-text-secondary: #cbd5e1;
+  --at-text-muted: #94a3b8;
+  --at-accent: #60a5fa;
+  --at-accent-hover: #93c5fd;
+  --at-shadow-frame: 0 24px 60px -24px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --at-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
-/* Keep prose calm, breathable, and scannable */
+/* ==========================================================================
+   Docs Prose Refinement (Precision Studio)
+   ========================================================================== */
+
+.vp-doc h1 {
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
 .vp-doc h2 {
-  margin-top: 2.5rem;
-  letter-spacing: -0.015em;
+  margin-top: 2.75rem;
+  letter-spacing: -0.018em;
+  font-weight: 650;
 }
 
 .vp-doc p,
 .vp-doc li {
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
-/* Crisp screenshot framing without heavy drop shadows */
 .vp-doc img {
   border-radius: 10px;
-  border: 1px solid var(--vp-c-divider);
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
-  margin: 1rem 0;
+  border: 1px solid var(--at-border);
+  box-shadow: var(--at-shadow-frame);
+  margin: 1.25rem 0;
 }
 
-.dark .vp-doc img {
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
-}
-
-/* Compact, breathable tables */
 .vp-doc table {
   font-size: 0.9rem;
 }
@@ -47,17 +76,544 @@
   padding: 0.65rem 0.85rem;
 }
 
-/* Restrained home feature cards */
-.VPFeature {
-  border-radius: 12px !important;
+/* ==========================================================================
+   Home Page Layout (Precision Studio)
+   ========================================================================== */
+
+.at-home {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 24px 96px;
+  color: var(--at-text-primary);
 }
 
-.VPFeature .title {
-  font-size: 1rem !important;
-  font-weight: 600 !important;
+.at-section {
+  padding: 72px 0;
+  border-top: 1px solid var(--at-border);
 }
 
-.VPFeature .details {
-  font-size: 0.9rem !important;
-  line-height: 1.6 !important;
+.at-section-header {
+  max-width: 720px;
+  margin-bottom: 40px;
+}
+
+.at-eyebrow {
+  display: inline-block;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--at-accent);
+  margin-bottom: 12px;
+}
+
+.at-section-title {
+  margin: 0 0 12px !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: clamp(1.6rem, 2.6vw, 2.15rem) !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.025em;
+  color: var(--at-text-primary);
+}
+
+.at-section-subtitle {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.65;
+  color: var(--at-text-secondary);
+}
+
+/* --------------------------------------------------------------------------
+   1. Hero
+   -------------------------------------------------------------------------- */
+
+.at-hero {
+  padding: 64px 0 72px;
+  text-align: center;
+}
+
+.at-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface-muted);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--at-text-secondary);
+  margin-bottom: 24px;
+}
+
+.at-hero-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--at-accent);
+  flex-shrink: 0;
+}
+
+.at-hero-title {
+  margin: 0 auto 20px !important;
+  padding: 0 !important;
+  border: none !important;
+  max-width: 860px;
+  font-size: clamp(2.15rem, 4.6vw, 3.45rem) !important;
+  font-weight: 750 !important;
+  line-height: 1.12 !important;
+  letter-spacing: -0.035em;
+  color: var(--at-text-primary);
+}
+
+.at-hero-tagline {
+  margin: 0 auto 32px;
+  max-width: 700px;
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
+  line-height: 1.65;
+  color: var(--at-text-secondary);
+}
+
+.at-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 48px;
+}
+
+.at-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 20px;
+  border-radius: 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.at-btn-primary {
+  background: var(--at-text-primary);
+  color: var(--at-surface) !important;
+  border: 1px solid var(--at-text-primary);
+}
+
+.at-btn-primary:hover {
+  opacity: 0.9;
+}
+
+.at-btn-secondary {
+  background: var(--at-surface);
+  color: var(--at-text-primary) !important;
+  border: 1px solid var(--at-border-strong);
+}
+
+.at-btn-secondary:hover {
+  background: var(--at-surface-muted);
+  border-color: var(--at-text-muted);
+}
+
+.at-btn-ghost {
+  background: transparent;
+  color: var(--at-text-secondary) !important;
+  border: 1px solid var(--at-border);
+}
+
+.at-btn-ghost:hover {
+  color: var(--at-text-primary) !important;
+  border-color: var(--at-border-strong);
+  background: var(--at-surface-muted);
+}
+
+/* Browser Display Frame */
+.at-browser-frame {
+  border-radius: 12px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface);
+  box-shadow: var(--at-shadow-frame);
+  overflow: hidden;
+  text-align: left;
+}
+
+.at-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--at-surface-muted);
+  border-bottom: 1px solid var(--at-border);
+}
+
+.at-browser-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.at-browser-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--at-border-strong);
+}
+
+.at-browser-url {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.72rem;
+  color: var(--at-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.at-browser-body {
+  background: var(--at-surface-code);
+  line-height: 0;
+}
+
+.at-browser-body img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   2. Philosophy Cards
+   -------------------------------------------------------------------------- */
+
+.at-philosophy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.at-philosophy-card {
+  padding: 26px 28px;
+  border-radius: 12px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface);
+  box-shadow: var(--at-shadow-card);
+  transition: border-color 0.16s ease;
+}
+
+.at-philosophy-card:hover {
+  border-color: var(--at-border-strong);
+}
+
+.at-card-index {
+  display: inline-block;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--at-accent);
+  margin-bottom: 12px;
+}
+
+.at-philosophy-card h3 {
+  margin: 0 0 10px !important;
+  font-size: 1.08rem !important;
+  font-weight: 650 !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.015em;
+  color: var(--at-text-primary);
+}
+
+.at-philosophy-card p {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.65;
+  color: var(--at-text-secondary);
+}
+
+.at-section-footer {
+  margin-top: 24px;
+}
+
+.at-inline-link {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--at-accent) !important;
+  text-decoration: none !important;
+}
+
+.at-inline-link:hover {
+  text-decoration: underline !important;
+}
+
+/* --------------------------------------------------------------------------
+   3. Interactive Feature Showcase (Alternating Layout)
+   -------------------------------------------------------------------------- */
+
+.at-showcase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 64px;
+}
+
+.at-showcase-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 40px;
+  align-items: center;
+}
+
+.at-showcase-item.is-reversed .at-showcase-copy {
+  order: 2;
+}
+
+.at-showcase-item.is-reversed .at-showcase-media {
+  order: 1;
+}
+
+.at-showcase-kicker {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--at-text-muted);
+  margin-bottom: 8px;
+}
+
+.at-showcase-copy h3 {
+  margin: 0 0 12px !important;
+  font-size: 1.4rem !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  letter-spacing: -0.02em;
+  color: var(--at-text-primary);
+}
+
+.at-showcase-lead {
+  margin: 0 0 18px;
+  font-size: 0.95rem;
+  line-height: 1.65;
+  color: var(--at-text-secondary);
+}
+
+.at-showcase-points {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.at-showcase-points li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--at-text-secondary);
+}
+
+.at-showcase-points li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--at-accent);
+}
+
+/* --------------------------------------------------------------------------
+   4. Quick Start Strip
+   -------------------------------------------------------------------------- */
+
+.at-quickstart-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.at-cmd-card {
+  border-radius: 10px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.at-cmd-label {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--at-border);
+  background: var(--at-surface-muted);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--at-text-secondary);
+}
+
+.at-cmd-code {
+  margin: 0;
+  padding: 16px 14px;
+  background: var(--at-surface-code);
+  color: #e2e8f0;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8rem;
+  line-height: 1.65;
+  overflow-x: auto;
+  flex: 1;
+}
+
+.at-cmd-code code {
+  background: transparent !important;
+  color: inherit !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+}
+
+.at-cmd-comment {
+  color: #94a3b8;
+}
+
+/* --------------------------------------------------------------------------
+   5. Editions Overview
+   -------------------------------------------------------------------------- */
+
+.at-editions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.at-edition-card {
+  padding: 26px 24px;
+  border-radius: 12px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.at-edition-card.is-featured {
+  border-color: var(--at-accent);
+  background: linear-gradient(180deg, var(--vp-c-brand-soft) 0%, var(--at-surface) 38%);
+}
+
+.at-edition-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.at-edition-name {
+  margin: 0 !important;
+  font-size: 1.2rem !important;
+  font-weight: 700 !important;
+  color: var(--at-text-primary);
+}
+
+.at-edition-tag {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--at-border);
+  color: var(--at-text-secondary);
+  background: var(--at-surface-muted);
+}
+
+.at-edition-card.is-featured .at-edition-tag {
+  border-color: var(--at-accent);
+  color: var(--at-accent);
+  background: var(--vp-c-brand-soft);
+}
+
+.at-edition-desc {
+  margin: 0 0 18px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--at-text-muted);
+}
+
+.at-edition-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+}
+
+.at-edition-list li {
+  position: relative;
+  padding-left: 15px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--at-text-secondary);
+}
+
+.at-edition-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--at-border-strong);
+}
+
+.at-edition-card.is-featured .at-edition-list li::before {
+  background: var(--at-accent);
+}
+
+.at-editions-note {
+  margin-top: 24px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--at-border);
+  background: var(--at-surface-muted);
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: var(--at-text-secondary);
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+
+@media (max-width: 960px) {
+  .at-philosophy-grid,
+  .at-quickstart-grid,
+  .at-editions-grid,
+  .at-showcase-item {
+    grid-template-columns: 1fr;
+  }
+
+  .at-showcase-item.is-reversed .at-showcase-copy,
+  .at-showcase-item.is-reversed .at-showcase-media {
+    order: initial;
+  }
+
+  .at-hero {
+    padding: 44px 0 56px;
+  }
+
+  .at-section {
+    padding: 52px 0;
+  }
 }

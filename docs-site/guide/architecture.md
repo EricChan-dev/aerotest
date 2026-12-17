@@ -16,7 +16,7 @@ For engineers curious about what runs under the hood: AeroTest is designed for *
 
 | Layer | Implementation |
 | :--- | :--- |
-| **Android Video** | H.264 hardware stream (`scrcpy-server`) decoded via browser **WebCodecs GPU**, with **MSE/JMuxer** fallback on HTTP and **pure-Go WebRTC P2P** option |
+| **Android Video** | Built-in hardware H.264 stream decoded via browser **WebCodecs GPU**, with **MSE/JMuxer** fallback on HTTP and **pure-Go WebRTC P2P** option |
 | **iOS Video & Control** | Pure-Go `usbmuxd` USB multiplexing + managed macOS `WebDriverAgent` (MJPEG + WDA touch/UI) |
 | **HarmonyOS NEXT** | Native `hdc` discovery, screen stream, `.hap` install, `uitest` hierarchy & `hilog` |
 | **Backpressure Control** | Bounded frame queues drop stale non-key frames under slow networks to keep latency and RAM flat |

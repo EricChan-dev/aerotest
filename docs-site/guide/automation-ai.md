@@ -1,6 +1,8 @@
 # 4-Stage Test Studio, Matrix & CI Gate
 
-Scale from single-phone debugging to 4-stage YAML test engineering, multi-device fleet verification, external AI framework bridging, and deterministic CI pipelines.
+Scale from single-phone debugging to 4-stage YAML test engineering, multi-device fleet verification, transparent remote device tunneling, and deterministic CI pipelines.
+
+![4-Stage Test Engineering Studio](/screenshots/02-engineering-studio.webp)
 
 ---
 
@@ -16,7 +18,7 @@ Select multiple online Android, iOS, and HarmonyOS NEXT devices in **Device Matr
 
 ## 2. Transparent Remote Device Tunnels (`connect`)
 
-Already using **Midscene.js**, **Maestro**, or **Appium**? Connect them to remote phones in your AeroTest lab without changing your test scripts:
+Need to attach local CLI scripts, debuggers, or custom automation runners to remote phones in your AeroTest lab without changing your workflow?
 
 ```bash
 # Expose a remote Android (Virtual adbd), iOS (WDA HTTP proxy), or HarmonyOS NEXT (HDC proxy) locally
@@ -57,6 +59,6 @@ aerotest run ./tests/checkout-smoke.yaml \
 - **Scheduled Cron Patrols**: Configure recurring 5-field Cron or `@every` schedules in **Test Projects → Scheduled Patrols (`⌘4`)** to run saved suites, test cases, or AI smoke patrols automatically with overlap protection.
 - **Multi-Channel Alerting**: Connect **Feishu**, **DingTalk** (HMAC-SHA256 signed), **WeCom**, **Slack** (Block Kit), or custom signed **Webhooks** in **Extensions → Alert Channels (`⌘6`)** for suite/patrol/visual failures, unexpected device disconnects, and battery thermal alerts (`≥ 42°C`).
 
-::: tip Migrating Large Legacy Appium Suites?
-**AeroTest Enterprise** includes a built-in pure-Go `/wd/hub` W3C WebDriver gateway so existing Appium Python/Java/JS suites can target your AeroTest fleet directly without maintaining heavy Appium server clusters.
+::: tip Migrating Large Legacy W3C WebDriver Suites?
+**AeroTest Enterprise** includes a built-in pure-Go `/wd/hub` W3C WebDriver gateway so existing Python/Java/JS W3C WebDriver suites can target your AeroTest fleet directly without maintaining heavy external hub clusters.
 :::

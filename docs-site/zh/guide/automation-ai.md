@@ -1,6 +1,8 @@
 # 四阶测试工程中心、多机矩阵与 CI 门禁
 
-从单台真机调试平滑扩展到四阶 YAML 测试工程编排、多机批量发版验证、对接现有自动化框架（Midscene.js / Maestro / Appium）以及接入 CI/CD 持续集成门禁。
+从单台真机调试平滑扩展到四阶 YAML 测试工程编排、多机批量发版验证、透明远程真机隧道以及接入 CI/CD 持续集成门禁。
+
+![四阶测试工程中心](/screenshots/02-engineering-studio.webp)
 
 ---
 
@@ -16,7 +18,7 @@
 
 ## 2. 透明远程真机隧道（`connect`）
 
-团队已经在用 **Midscene.js**、**Maestro** 或 **Appium**？一行命令即可让它们零修改直连 AeroTest 远端真机池：
+需要将本地调试脚本、命令行工具或自研执行器直接接入 AeroTest 远端真机池？一行命令即可零修改透明映射：
 
 ```bash
 # 将远程 Android（虚拟 adbd）、iOS（WDA 代理）或纯血鸿蒙（HDC 代理）透明映射至本机端口
@@ -57,6 +59,6 @@ aerotest run ./tests/checkout-smoke.yaml \
 - **定时 Cron 巡检**：在 **测试工程 → 定时巡检（`⌘4`）** 配置标准 5 段 Cron 或 `@every` 表达式，按计划自动调度测试套件、单条用例或 AI 冒烟巡检（内置防重叠锁）。
 - **多通道 ChatOps 告警**：在 **扩展 → 告警通知（`⌘6`）** 接入 **飞书、钉钉（HMAC-SHA256 加签）、企业微信、Slack 或自定义 Webhook**，自动推送套件/巡检/视觉回归失败、设备意外离线与电池高温（`≥ 42°C`）预警。
 
-::: tip 有大量存量 Appium 脚本需要平滑迁移？
-**AeroTest Enterprise** 内置纯 Go `/wd/hub` W3C WebDriver 兼容网关，现有 Python/Java/JS Appium 脚本改个地址即可直连 AeroTest 集群，告别沉重的 Appium 节点运维。
+::: tip 有大量存量 W3C WebDriver 脚本需要平滑迁移？
+**AeroTest Enterprise** 内置纯 Go `/wd/hub` W3C WebDriver 兼容网关，现有 Python/Java/JS W3C WebDriver 自动化脚本改个地址即可直连 AeroTest 集群，告别沉重的外部代理节点运维。
 :::

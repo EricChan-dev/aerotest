@@ -1,90 +1,294 @@
 ---
-layout: home
-
-hero:
-  name: "AeroTest"
-  text: "新一代 AI 原生三端真机测试平台"
-  tagline: "单文件二进制零依赖覆盖 Android、iOS (15–26) 与 HarmonyOS NEXT —— 集成 1:1:1 AI 全域总控台、四阶测试工程中心、内置诊断实验室、双模 ?embed=1 嵌入与内外部双栖 Skill。"
-  actions:
-    - theme: brand
-      text: 30 秒极速上手 →
-      link: /zh/guide/getting-started
-    - theme: alt
-      text: 下载正式版 v1.0.0
-      link: https://github.com/yingshuaichen/aerotest/releases
-
-features:
-  - title: 1:1:1 AI 全域总控台
-    details: 渐进式三联屏设计，内置 4 态控机互斥锁、验证码 60fps 一键人工接管、#E1 + snapshotId 弹窗瞬变防误触护栏，以及第 3 栏沙箱插件槽。
-  - title: 三端零依赖原生引擎
-    details: 单二进制直连 Android、iOS (15–26) 与纯血鸿蒙真机，提供亚 40ms H.264 远控、断连自愈看门狗、双擎控件树与 FLAG_SECURE 1:1 模拟盖板。
-  - title: 四阶测试工程中心
-    details: 左侧编排 YAML 用例、右侧联动真机实时预览；支持多机套件三态门禁（通过 / 失败 / 未测）、Cron 定时巡检与飞书/钉钉/企业微信/Slack 告警。
-  - title: 内置诊断实验室与一键取证
-    details: 实时监控 CPU、内存、FPS 与电池温度曲线，联动 HTTP/HTTPS 抓包瀑布流、自然语言接口 Mock、海外弱网预设与脱敏 Bug 取证包导出。
-  - title: 双模 ?embed=1 与插件 SDK
-    details: 支持 full 整站与 chromeless 无框两种安全 iframe 嵌入模式，配合 MIT 开源的 TypeScript 插件 SDK，10 分钟即可构建业务辅助面板。
-  - title: 统一 CLI、MCP 与双栖 Skill
-    details: 通过 aerotest --json CLI、34 个分级 MCP 工具与无损 SKILL.md 规范，无缝串联 Cursor、Claude Code、Codex、Trae、Antigravity 与内部 QA 工作台。
+layout: page
+title: AeroTest — AI 时代的三端真机测试基础设施
+description: 单文件零依赖覆盖 Android、iOS (15–26) 与 HarmonyOS NEXT。以确定性控件树操控真机，把 AI 探索沉淀为可审计的测试工程资产。
 ---
 
-## 30 秒跑通核心闭环
+<script setup>
+import { withBase } from 'vitepress'
+</script>
 
-```bash
-# 1. 一条命令安装并启动 AeroTest v1.0.0 工作台（默认打开 http://127.0.0.1:8080）
-curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.sh | sh
-aerotest up
-
-# 2. 一键环境体检（检测 USB 驱动、ADB / iOS / HDC 与端口健康度）
-aerotest doctor
-
-# 3. 为 Cursor / Claude Code / Codex / Trae / Antigravity 安装双栖 Skill
-aerotest skill install --target cursor
-
-# 4. 以结构化 JSON 查询在线真机与状态
-aerotest devices --json
-```
-
-👉 需要 Windows PowerShell（`irm`）、免安装 `npx`（支持国内镜像）或 Docker 部署？请查看 [30 秒快速上手指南](/zh/guide/getting-started)。
-
----
-
-## AeroTest v1.0.0 界面一览
-
-### AI 全域总控台（`1:1:1` 渐进式三联屏）
-
-居中下发自然语言任务，右侧按需平滑展开真机控制与控件树/插件面板，支持 **AI 工作台模式** 与 **常规经典模式** 一键切换。
-
-![AI 全域总控台](/screenshots/01-ai-workbench.png)
-
-### 三端真机矩阵与 60fps 远控工作台
-
-在一个视图内统一调度 Android、iOS 与 HarmonyOS NEXT 物理真机，支持批量装包、1 控 N 群控同步、控件拾取与可折叠调试底座。
-
-![三端物理真机设备矩阵](/screenshots/03-device-hub.png)
-
-![60fps 极速远控精调台](/screenshots/04-remote-studio.png)
-
-### 深度诊断实验室（性能曲线 · 抓包 · 自然语言 Mock · 弱网）
-
-实时 CPU、内存、FPS 与电池温度曲线与 HTTP/HTTPS 抓包时间轴联动，一键注入弱网或自然语言 Mock 规则。
-
-![深度研发诊断实验室](/screenshots/02-diagnostics-lab.png)
-
----
-
-## 版本体系（Core-Closed, Ecosystem-Open）
-
-AeroTest v1.0.0 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，外围生态 MIT 开源）** 架构：所有版本共享同一个单文件二进制，通过离线 Ed25519 许可证（`AERO1`）原地解锁，升级无需重装或迁移数据。同时，[TypeScript 插件 SDK、官方插件、双栖 `SKILL.md` 技能库与 CI/嵌入示例](https://github.com/yingshuaichen/aerotest) 全部 MIT 开源。
-
-| 能力域 | `Personal` 个人免费版 | `Team` 敏捷团队版 | `Enterprise` 企业旗舰版 |
-| :--- | :--- | :--- | :--- |
-| **激活方式** | 永久免费 + **一键 14 天 Team 免费试用** | 离线 Ed25519 `AERO1` 密钥 | 离线 Ed25519 `AERO1` 集群密钥 |
-| **访问与设备配额** | `127.0.0.1` 本机单人 · 最多 **2 台** USB 真机 | `0.0.0.0` 局域网协同 · 单机最多 **15 台** 真机 | 跨机房无限集群 · PG/Redis HA · K8s |
-| **AI、CLI 与 MCP** | 完整 AI 工作台（免费兜底 + BYOK）· 本机 CLI/MCP | 团队共享模型 · 团队 Skill 库 · 局域网 CLI/MCP | 内网私有大模型网关 · 5 级 RBAC · 审计日志 |
-| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整四阶工程中心 · 套件三态门禁 · Cron 巡检 · 群告警 | 多工作区隔离 · 跨机矩阵分片 · `/wd/hub` Appium 网关 |
-| **嵌入与安全护机** | 本机 `?embed=1` 预览 · `doctor` · `FLAG_SECURE` 模拟盖板 | 内网 `full`/`chromeless` 嵌入 · 电池超温暂停巡检 | `hideBranding` 白标去角标 · 智能 PDU 断电护机 · SSO 盲水印 |
-
-::: tip 想体验局域网多人协同或评估企业版？
-可在 AeroTest 内一键开启 **14 天 Team 免费试用**，阅读 [版本体系与企业高可用](/zh/guide/enterprise-ha)，或发送邮件至 [chenyingshuaieric@gmail.com](mailto:chenyingshuaieric@gmail.com)。
-:::
+<div class="at-home">
+  <!-- 1. 首屏 Hero -->
+  <section class="at-hero">
+    <div class="at-hero-badge">
+      <span class="at-hero-dot"></span>
+      <span>AEROTEST v1.0.1 · ANDROID · iOS 15–26 · HARMONYOS NEXT</span>
+    </div>
+    <h1 class="at-hero-title">AI 时代的三端真机验证基础设施</h1>
+    <p class="at-hero-tagline">
+      AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用零依赖单二进制覆盖 Android、iOS (15–26) 与 HarmonyOS NEXT，以确定性控件树完善面向真机的自动化验证机制。
+    </p>
+    <div class="at-hero-actions">
+      <a class="at-btn at-btn-primary" :href="withBase('/zh/guide/getting-started')">30 秒快速开始</a>
+      <a class="at-btn at-btn-secondary" :href="withBase('/zh/guide/why-aerotest')">查看核心理念</a>
+      <a class="at-btn at-btn-ghost" href="https://github.com/yingshuaichen/aerotest/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
+    </div>
+    <div class="at-browser-frame">
+      <div class="at-browser-bar">
+        <div class="at-browser-dots"><span></span><span></span><span></span></div>
+        <span class="at-browser-url">http://127.0.0.1:8080/workbench — AI 三联总控台</span>
+      </div>
+      <div class="at-browser-body">
+        <img :src="withBase('/screenshots/01-ai-workbench.webp')" alt="AeroTest AI 三联总控台动态演示" />
+      </div>
+    </div>
+  </section>
+  <!-- 2. 核心理念与 AI 时代思考 -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Philosophy · Why AeroTest</span>
+      <h2 class="at-section-title">对 AI 时代移动测试的四个核心判断</h2>
+      <p class="at-section-subtitle">
+        AeroTest 不是把聊天框贴在投屏窗口旁边，而是围绕“真机执行确定性”与“工程资产沉淀”重新设计的底座。
+      </p>
+    </div>
+    <div class="at-philosophy-grid">
+      <article class="at-philosophy-card">
+        <span class="at-card-index">01 / 真机执行底座</span>
+        <h3>瓶颈在真机执行层，而非脚本生成</h3>
+        <p>
+          大模型几秒就能写完代码，真正的缺口是让 AI 安全、稳定、可审计地操控真实手机，并在登录、验证码与异常断点间无缝完成人机协同。
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">02 / 确定性感知协议</span>
+        <h3>真实控件树优先，拒绝盲目截图烧 Token</h3>
+        <p>
+          <code>#E1</code> 短门牌号与 <code>snapshotId</code> 页面指纹护栏，兼顾极低 Token 消耗与工业级点击确定性；遇到 <code>FLAG_SECURE</code> 受保护黑屏页自动生成 1:1 模拟盖板。
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">03 / 工程资产沉淀</span>
+        <h3>一次探索，沉淀为确定性工程资产</h3>
+        <p>
+          AI 自由探索跑通后，一键固化为声明式 YAML 用例与多机套件，纳入四阶测试工程中心与三态发版门禁，彻底告别重复抽卡与维护漂移。
+        </p>
+      </article>
+      <article class="at-philosophy-card">
+        <span class="at-card-index">04 / 单二进制 × 开放生态</span>
+        <h3>极致轻量单二进制 × 生态开放共建</h3>
+        <p>
+          零外部运行环境与数据库依赖，单文件即起；核心引擎稳定演进，外围 TypeScript 插件 SDK 与双栖 <code>SKILL.md</code> 技能库全面 MIT 开源。
+        </p>
+      </article>
+    </div>
+    <div class="at-section-footer">
+      <a class="at-inline-link" :href="withBase('/zh/guide/why-aerotest')">深入阅读《什么是 AeroTest》 →</a>
+    </div>
+  </section>
+  <!-- 3. 核心功能动态演示画廊 -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Product Walkthrough</span>
+      <h2 class="at-section-title">四大核心工作台，同源单二进制交付</h2>
+      <p class="at-section-subtitle">
+        AI 控机、测试工程、三端真机矩阵与深度诊断共享同一套低延迟真机通道与控件树协议。
+      </p>
+    </div>
+    <div class="at-showcase-list">
+      <!-- 01 -->
+      <div class="at-showcase-item">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">01 · AI OMNI-WORKBENCH</div>
+          <h3>AI 三联总控台</h3>
+          <p class="at-showcase-lead">
+            渐进式 <code>1:1:1</code> 三联屏界面：左侧自然语言指挥与纠偏，中间 60fps 真机画面，右侧控件检视与沙箱插件槽，支持一键切换经典模式。
+          </p>
+          <ul class="at-showcase-points">
+            <li>4 态控机互斥锁保障人机不抢触控，遇验证码或生物识别 60fps 一键人工接管并断点续跑。</li>
+            <li><code>#E1</code> + <code>snapshotId</code> 双重指纹校验，开屏广告或弹窗瞬变时精准拦截陈旧误触。</li>
+            <li>第 3 栏开放沙箱插件槽，可挂载多语种截断走查、测试造数等 MIT 插件 SDK 扩展面板。</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/zh/guide/agent-workbench')">了解 AI 三联总控台 →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/workbench · AI 三联总控台</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/01-ai-workbench.webp')" alt="AI 三联总控台动态演示" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 02 -->
+      <div class="at-showcase-item is-reversed">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">02 · TEST ENGINEERING STUDIO</div>
+          <h3>四阶测试工程中心</h3>
+          <p class="at-showcase-lead">
+            将单次探索平滑升级为团队级自动化资产：从声明式 YAML 创作、多机套件编排到 CI 门禁与定时巡检。
+          </p>
+          <ul class="at-showcase-points">
+            <li>左侧编排 YAML 用例、右侧联动真机实时预览，支持从 AI 会话或手动录制一键导出。</li>
+            <li>多机套件执行内置严格三态门禁（<code>通过 / 失败 / 未测</code>），原生输出 JUnit 报告接入 CI/CD。</li>
+            <li>内置纯 Go 视觉回归基线对比、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警推送。</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/zh/guide/automation-ai')">了解四阶测试工程中心 →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/automation · 四阶测试工程中心</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/02-engineering-studio.webp')" alt="四阶测试工程中心动态演示" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 03 -->
+      <div class="at-showcase-item">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">03 · TRI-PLATFORM DEVICE HUB</div>
+          <h3>三端真机矩阵</h3>
+          <p class="at-showcase-lead">
+            在一个统一视图中纳管 Android、iOS (15–26) 与 HarmonyOS NEXT 物理真机，实现亚 40ms 低延迟远控与批量并发操作。
+          </p>
+          <ul class="at-showcase-points">
+            <li>零依赖纯 Go 硬件引擎，插线即连，无需额外折腾多套语言运行环境与外置数据库。</li>
+            <li>支持多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）与 1 控 N 同步镜像墙，异常从机实时红框预警。</li>
+            <li>内置 6 态断连自愈看门狗与 4+1 老旧机型 / 定制 ROM 兼容阶梯，长时间挂机稳定不黑屏。</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/zh/guide/devices')">了解三端真机接入 →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/devices · 三端真机矩阵</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/03-device-hub.webp')" alt="三端真机矩阵动态演示" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- 04 -->
+      <div class="at-showcase-item is-reversed">
+        <div class="at-showcase-copy">
+          <div class="at-showcase-kicker">04 · DEEP DIAGNOSTICS LAB</div>
+          <h3>深度诊断实验室</h3>
+          <p class="at-showcase-lead">
+            无需 Root 手机、无需外挂代理，在真机画面旁一站式完成性能示波、抓包、接口 Mock、出海弱网与故障取证。
+          </p>
+          <ul class="at-showcase-points">
+            <li>实时采集 CPU、PSS 内存、渲染 FPS / Jank 与电池温度曲线，支持导出 CSV / JSON 归档。</li>
+            <li>Android USB 零配抓包且拔线自动还原代理，支持 SSL Pinning 智能透传、自然语言 Mock 与 6 档出海弱网预设。</li>
+            <li>一键导出自动脱敏的 AI 故障取证包（画面截图、异常请求、崩溃日志、性能摘要与根因归类）。</li>
+          </ul>
+          <a class="at-inline-link" :href="withBase('/zh/guide/diagnostics-lab')">了解深度诊断实验室 →</a>
+        </div>
+        <div class="at-showcase-media">
+          <div class="at-browser-frame">
+            <div class="at-browser-bar">
+              <div class="at-browser-dots"><span></span><span></span><span></span></div>
+              <span class="at-browser-url">/diagnostics · 深度诊断实验室</span>
+            </div>
+            <div class="at-browser-body">
+              <img :src="withBase('/screenshots/04-diagnostics-lab.webp')" alt="深度诊断实验室动态演示" loading="lazy" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- 4. 30 秒极速启动 -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Quick Start</span>
+      <h2 class="at-section-title">30 秒极速启动</h2>
+      <p class="at-section-subtitle">
+        启动后浏览器访问 <code>http://127.0.0.1:8080</code>，插上手机即可开测，并通过统一 CLI、MCP 与 <code>SKILL.md</code> 直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。
+      </p>
+    </div>
+    <div class="at-quickstart-grid">
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">macOS / Linux (arm64 · amd64)</div>
+        <pre class="at-cmd-code"><code>curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.sh | sh
+aerotest up</code></pre>
+      </div>
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">Windows (PowerShell)</div>
+        <pre class="at-cmd-code"><code>irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.ps1 | iex
+aerotest up</code></pre>
+      </div>
+      <div class="at-cmd-card">
+        <div class="at-cmd-label">一键自更新与环境体检</div>
+        <pre class="at-cmd-code"><code>aerotest upgrade
+<span class="at-cmd-comment"># 一键检测三端驱动与连接状态：</span>
+aerotest doctor</code></pre>
+      </div>
+    </div>
+    <div class="at-section-footer">
+      <a class="at-inline-link" :href="withBase('/zh/guide/getting-started')">查看完整安装、Docker 与 AI IDE 接入指南 →</a>
+    </div>
+  </section>
+  <!-- 5. 三档版本一览 -->
+  <section class="at-section">
+    <div class="at-section-header">
+      <span class="at-eyebrow">Editions · Core-Closed, Ecosystem-Open</span>
+      <h2 class="at-section-title">同源单二进制，从本机开发平滑演进至企业集群</h2>
+      <p class="at-section-subtitle">
+        所有版本共享同一个单文件二进制，通过离线 Ed25519 <code>AERO1</code> 许可证原地解锁能力，升级无需重装或迁移数据。
+      </p>
+    </div>
+    <div class="at-editions-grid">
+      <article class="at-edition-card is-featured">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Personal</h3>
+          <span class="at-edition-tag">永久免费</span>
+        </div>
+        <p class="at-edition-desc">
+          面向移动研发与 QA 个人日常调试，内置 <strong>一键开启 14 天 Team 免费试用</strong>，零催费弹窗。
+        </p>
+        <ul class="at-edition-list">
+          <li><code>127.0.0.1</code> 本机免密直连 · 最多 <strong>2 台</strong> USB 真机</li>
+          <li>完整 AI 三联总控台（免费兜底 + BYOK）与本机 CLI / MCP</li>
+          <li>单条 YAML 用例创作、诊断实验室与 <code>FLAG_SECURE</code> 模拟盖板</li>
+          <li>本机 <code>?embed=1</code> 预览与 <code>aerotest doctor</code> 环境体检</li>
+        </ul>
+      </article>
+      <article class="at-edition-card">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Team</h3>
+          <span class="at-edition-tag">局域网协同</span>
+        </div>
+        <p class="at-edition-desc">
+          面向敏捷研发与测试团队的局域网共享真机池与自动化发版门禁。
+        </p>
+        <ul class="at-edition-list">
+          <li><code>0.0.0.0</code> 局域网多人协同 · 单机最多 <strong>15 台</strong>真机</li>
+          <li>完整四阶测试工程中心、三态发版门禁与 Cron 定时巡检</li>
+          <li>团队共享模型、双栖 Skill 技能库与多通道 ChatOps 告警</li>
+          <li>内网 <code>full</code> / <code>chromeless</code> 嵌入与电池超温自动暂停巡检</li>
+        </ul>
+      </article>
+      <article class="at-edition-card">
+        <div class="at-edition-head">
+          <h3 class="at-edition-name">Enterprise</h3>
+          <span class="at-edition-tag">多机房高可用</span>
+        </div>
+        <p class="at-edition-desc">
+          面向中大型企业与金融级合规场景的离线多机房真机集群方案。
+        </p>
+        <ul class="at-edition-list">
+          <li>跨机房无限机柜节点 · PostgreSQL + Redis HA · Kubernetes</li>
+          <li>内网私有大模型网关（<code>vLLM</code> / <code>Ollama</code>）、5 级 RBAC 与全量审计</li>
+          <li>多工作区隔离、跨机矩阵分片与纯 Go W3C WebDriver 兼容网关</li>
+          <li><code>hideBranding</code> 白标嵌入、智能 PDU 断电护机、SSO 与动态盲水印</li>
+        </ul>
+      </article>
+    </div>
+    <div class="at-editions-note">
+      <strong>MIT 开放生态：</strong>TypeScript 插件 SDK、官方插件、双栖 <code>SKILL.md</code> 技能库与 CI/嵌入示例全部开源于
+      <a href="https://github.com/yingshuaichen/aerotest" target="_blank" rel="noreferrer">github.com/yingshuaichen/aerotest</a>。
+      查看完整对比请阅读 <a :href="withBase('/zh/guide/enterprise-ha')">版本体系与企业高可用</a>，商业咨询请联系
+      <a href="mailto:chenyingshuaieric@gmail.com">chenyingshuaieric@gmail.com</a>。
+    </div>
+  </section>
+</div>

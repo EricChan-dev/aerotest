@@ -6,8 +6,6 @@ AeroTest v1.0.0 connects external AI coding agents (**Cursor, Claude Code, OpenA
 2. **Tiered MCP Server** (`34` built-in real-device & WebView CDP tools + inbound external connectors).
 3. **Dual-Habitat `SKILL.md` Catalog** shared losslessly between external coding agents and AeroTest's internal AI Workbench.
 
-![Bidirectional MCP & Plugins](/screenshots/05-plugins-and-mcp.png)
-
 ---
 
 ## 1. Unified `aerotest --json` CLI

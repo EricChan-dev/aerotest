@@ -16,7 +16,7 @@
 
 | 平台 / 层级 | 实现机制 |
 | :--- | :--- |
-| **Android 音视频** | 基于 `scrcpy-server` 硬件 H.264 编码 + 浏览器 **WebCodecs GPU** 硬解，支持 **MSE/JMuxer** 兜底与纯 Go **WebRTC P2P** 直连 |
+| **Android 音视频** | 内置硬件 H.264 视频流 + 浏览器 **WebCodecs GPU** 硬解，支持 **MSE/JMuxer** 兜底与纯 Go **WebRTC P2P** 直连 |
 | **iOS 画面与控制** | 纯 Go `usbmuxd` USB 硬件复用通道 + macOS 托管 `WebDriverAgent`（MJPEG 画面与 WDA 触控/控件树） |
 | **纯血鸿蒙 NEXT** | 原生对接 `hdc` 设备发现、画面流、`.hap` 安装、`uitest` 控件树与 `hilog` 实时日志 |
 | **内存与延迟背压** | 有界帧队列在弱网拥塞时丢弃过期非关键帧，保证长时间远控内存平稳且不累积延迟 |

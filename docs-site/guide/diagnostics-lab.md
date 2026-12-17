@@ -2,7 +2,7 @@
 
 Diagnose crashes, slow APIs, janky animations, and overseas network failures right beside your live device screen — without switching to external proxies or rooting phones.
 
-![Deep Diagnostics Lab](/screenshots/02-diagnostics-lab.png)
+![Deep Diagnostics Lab](/screenshots/04-diagnostics-lab.webp)
 
 ---
 
@@ -26,7 +26,7 @@ Monitor real-time hardware and app metrics across Android, iOS, and HarmonyOS NE
 | **iOS / HarmonyOS** | **LAN Wi-Fi Proxy** | Guides you to set the host IP/port once and shows a verified indicator as soon as live device traffic flows through. |
 
 - **HTTPS MITM & Auto-Passthrough**: Install AeroTest's Root CA (`.pem` / `.mobileconfig`) to inspect HTTPS bodies; hosts enforcing strict **SSL Pinning** automatically fall back to passthrough tunneling so apps keep working cleanly.
-- **W3C HAR 1.2 Export**: Export captured sessions as `.har` files compatible with Chrome DevTools and Charles.
+- **W3C HAR 1.2 Export**: Export captured sessions as `.har` files compatible with Chrome DevTools and standard HAR viewers.
 
 ---
 
