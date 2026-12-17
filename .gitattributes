@@ -1,0 +1,3 @@
+# Exclude static HTML templates/demos from GitHub Linguist primary language stats
+examples/*.html linguist-detectable=false
+plugins/**/*.html linguist-detectable=false
