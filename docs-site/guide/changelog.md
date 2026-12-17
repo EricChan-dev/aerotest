@@ -4,7 +4,20 @@ Track official AeroTest releases, new capabilities, and reliability hardening. U
 
 ---
 
-## v1.1.0 (Current Release)
+## v1.2.0 (Upcoming)
+
+**Theme: Simplified Chinese Default, Auto-Open Browser on Launch, Persistent Media Capture & Live 60fps Studio Recording**
+
+### New Features & Experience Upgrades
+- **Simplified Chinese Default with 1-Click English Toggle**: Fresh startups now default to Simplified Chinese while keeping a 1-click toggle to English in the top-right header.
+- **Auto-Open Browser on `aerotest up`**: Automatically opens your default browser once the local server is ready; pass `--no-open` in headless or CI environments to suppress opening a browser.
+- **Persistent Remote-Control Screenshots, Recordings & Sharing**: Capture screenshots and screen recordings directly from the remote-control canvas with automatic persistence under `~/.aerotest/` (or Docker `/data` volume) plus 1-click download and sharing.
+- **Upgraded Live Test Recorder**: Adds **automatic app-launch detection**, **consecutive text-input coalescing**, **drag-and-drop step reordering**, and **full assertion event recording** for cleaner, production-ready YAML scripts.
+- **Live 60fps Device Canvas Linked in Test Studio**: The right-hand pane of 4-Stage Test Engineering Studio now stays linked to a live 60fps real-device screen for true WYSIWYG authoring, recording, and step debugging.
+
+---
+
+## v1.1.0
 
 **Theme: Native Desktop App Distribution, `npx` Zero-Install, English-First i18n & Remote-Control UX Polish**
 

@@ -35,7 +35,7 @@ aerotest connect <DEVICE_SERIAL>
 
 The 4-Stage Test Engineering Studio unifies authoring, assertions, debugging, and multi-device gating:
 
-- **Manual Authoring & Live Auto-Recording Side by Side**: Visually compose steps or edit declarative YAML on the left with a live device preview on the right, automatically record semantic scripts while operating a real phone, or export directly from an AI run.
+- **Manual Authoring & Live Auto-Recording Side by Side**: Visually compose steps or edit declarative YAML on the left paired with a **live 60fps real-device screen on the right**, automatically record semantic scripts while operating a phone — complete with **automatic app-launch detection, consecutive text-input coalescing, drag-and-drop step reordering, and full assertion events** — or export directly from an AI run.
 - **Manual Assertions & AI-Generated Assertions**: Insert precise assertions manually while recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically during exploration.
 - **Concurrent Execution on Any Device Selection & Fast Debugging**: Select any number of real devices to run suites concurrently, and iterate rapidly with "Run From This Step", per-step disable toggles, and temporary environment overrides.
 - **3-Tier AI Locator Self-Healing & Strict 3-State Gates**: Recovers cleanly from minor UI ID shifts, enforces strict **`passed` / `failed` / `not_tested`** release gates against false greens, and exports offline HTML matrix reports plus JUnit XML for GitHub Actions, GitLab CI, or Jenkins:

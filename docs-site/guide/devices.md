@@ -1,6 +1,6 @@
 # Connect Devices (Android · iOS · HarmonyOS NEXT)
 
-AeroTest automatically discovers connected USB devices across all three mobile platforms — no manual daemon juggling required — unlocking sub-40ms remote control, concurrent installs, and an **adaptive multi-device live wall (not capped at 2×2) with 1-to-N semantic sync**.
+AeroTest automatically discovers connected USB devices across all three mobile platforms — no manual daemon juggling required — unlocking sub-40ms remote control, **persistent screenshot & screen-recording capture with 1-click sharing**, concurrent installs, and an **adaptive multi-device live wall (not capped at 2×2) with 1-to-N semantic sync**.
 
 ![Multi-Platform Device Hub](/screenshots/03-device-hub.png)
 

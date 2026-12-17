@@ -98,7 +98,7 @@ import { withBase } from 'vitepress'
             </p>
             <ul class="at-showcase-points">
               <li><strong>Plug-and-play multi-platform coverage</strong>: Native support for Android (4.4–15+), iOS (from mainstream legacy models to the latest iOS with 1-click managed WDA on macOS), and HarmonyOS NEXT, backed by a 6-state self-healing hardware watchdog and built-in remote-control anomaly guidance.</li>
-              <li><strong>Sub-40ms 60fps remote control &amp; batch ops</strong>: Smooth low-latency control with concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, batch app resets, and transparent remote device tunnels.</li>
+              <li><strong>Sub-40ms 60fps remote control &amp; media capture</strong>: Smooth low-latency control with <strong>persistent screenshot &amp; screen-recording capture and 1-click sharing</strong>, concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, batch app resets, and transparent remote device tunnels.</li>
               <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid with <strong>2/3/4-column layout switching</strong> (not capped at 2×2), drive one master while followers replicate actions semantically, and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
               <li><strong>Built-in Deep Diagnostics Lab</strong>: Zero-root live CPU, PSS memory, FPS/Jank, and thermal curves paired with USB zero-config HTTP/HTTPS capture, SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics packs.</li>
             </ul>
@@ -167,7 +167,7 @@ import { withBase } from 'vitepress'
               Unify visual authoring, live recording, and AI explorations into maintainable suites that run concurrently across any device selection and gate every release.
             </p>
             <ul class="at-showcase-points">
-              <li><strong>Manual authoring &amp; live auto-recording side by side</strong>: Build steps visually or edit declarative YAML on the left with a live phone preview on the right, record semantic scripts automatically while tapping a real phone, or export directly from an AI run.</li>
+              <li><strong>Manual authoring &amp; live auto-recording side by side</strong>: Build steps visually or edit declarative YAML on the left paired with a <strong>live 60fps real-device screen on the right</strong>, record semantic scripts automatically while tapping a phone (with <strong>automatic app-launch detection, consecutive text-input coalescing, drag-and-drop reordering, and full assertion events</strong>), or export directly from an AI run.</li>
               <li><strong>Manual assertions &amp; AI-generated assertions</strong>: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically during exploration.</li>
               <li><strong>Concurrent execution on any device fleet &amp; fast debugging</strong>: Select any number of real phones to run suites concurrently, and iterate rapidly with "Run From This Step", per-step disable toggles, and temporary environment overrides.</li>
               <li><strong>Strict 3-state release gates &amp; 24/7 patrols</strong>: Enforce <code>passed</code> / <code>failed</code> / <code>not_tested</code> gates to eliminate false greens, emit JUnit reports for CI/CD, and run pure-Go visual baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
@@ -234,7 +234,7 @@ import { withBase } from 'vitepress'
         <span class="at-eyebrow">Quick Start</span>
         <h2 class="at-section-title">Up and Running in 30 Seconds</h2>
         <p class="at-section-subtitle">
-          Install via native desktop app (<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>), 1-line CLI script, or zero-install <code>npx aerotest up</code>. AeroTest v1.1.0 defaults to <strong>English</strong> with <strong>1-click switching to Simplified Chinese</strong> in the top-right corner, and connects Cursor, Claude Code, Codex, Trae, or Antigravity via CLI or MCP.
+          Choose <strong>any one</strong> option: native desktop app (<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>), 1-line CLI script, or zero-install <code>npx aerotest up</code> (auto-opens browser on ready, supports <code>--no-open</code>). Built-in zero-config SQLite stored under <code>~/.aerotest/</code>; defaults to <strong>Simplified Chinese</strong> with <strong>1-click switching to English</strong> in the top-right corner.
         </p>
       </div>
       <div class="at-quickstart-grid">

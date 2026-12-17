@@ -98,7 +98,7 @@ import { withBase } from 'vitepress'
             </p>
             <ul class="at-showcase-points">
               <li><strong>全平台真机即插即用</strong>：原生覆盖 Android（4.4–15+）、iOS（兼容主流老机型与最新系统，macOS 内置 WDA 一键托管）与纯血鸿蒙 HarmonyOS NEXT，纯 Go 引擎内置 6 态断连自愈看门狗与画布内远控异常引导。</li>
-              <li><strong>亚 40ms 流畅远控与批量运维</strong>：60fps 低延迟画面操控，支持多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）、批量清理数据、强停与远程真机隧道直连。</li>
+              <li><strong>亚 40ms 流畅远控与截图录屏分享</strong>：60fps 低延迟画面操控，支持<strong>截图与录屏持久化保存及一键分享</strong>、多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）、批量清理数据、强停与远程真机隧道直连。</li>
               <li><strong>任意多机实时墙与 1 控 N 同步协同</strong>：自适应网格同时监控任意多台真机（支持 <strong>2 / 3 / 4 列自由切换</strong>，不限 2×2 数量），操作一台主机即可让其余从机按语义同步响应，任意设备报错立即红框脉冲预警。</li>
               <li><strong>同源内置深度诊断实验室</strong>：无需 Root 实时联动 CPU / 内存 / FPS / 电池温度曲线、Android USB 零配抓包与 SSL Pinning 透传、自然语言改 Mock、6 档出海弱网预设及一键脱敏故障取证包。</li>
             </ul>
@@ -167,7 +167,7 @@ import { withBase } from 'vitepress'
               把探索、录制与手工编排统一沉淀为可维护、可批量并发执行的团队级自动化资产，用严格门禁守护每一次发版。
             </p>
             <ul class="at-showcase-points">
-              <li><strong>手动编排与真机自动录制双轨并行</strong>：既支持在左侧可视化编排步骤或直接编辑声明式 YAML（右侧联动真机实时预览），也支持手点真机自动录制生成语义化脚本，或从 AI 探索一键导出。</li>
+              <li><strong>手动编排与真机自动录制双轨并行</strong>：既支持在左侧可视化编排步骤或直接编辑声明式 YAML（右侧联动<strong>实时 60fps 真机画面</strong>），也支持手点真机自动录制语义化脚本（支持<strong>启动应用自动识别、连续输入聚合、拖拽排序与完整断言事件</strong>），或从 AI 探索一键导出。</li>
               <li><strong>手动插入断言与 AI 自动断言全覆盖</strong>：既支持在录制与编辑时手动插入精准断言（文本、控件状态、网络状态码、视觉基线比对），也支持 AI 探索自动生成验证断言，拒绝静默漏测。</li>
               <li><strong>任意多机批量并发执行与高效调试</strong>：执行套件前自由勾选任意多台真机批量并发跑测，搭配「从此步开跑」、单步禁用跳过与临时环境覆盖，长链路改一步无需从头重跑。</li>
               <li><strong>严格三态发版门禁与全天候巡检</strong>：内置严格三态门禁（<code>通过 / 失败 / 未测</code>）杜绝假绿灯，原生输出 JUnit 报告接入 CI/CD，集成纯 Go 视觉回归、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警。</li>
@@ -234,7 +234,7 @@ import { withBase } from 'vitepress'
         <span class="at-eyebrow">Quick Start</span>
         <h2 class="at-section-title">30 秒极速启动</h2>
         <p class="at-section-subtitle">
-          支持桌面客户端安装包（<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>）、一键安装脚本或 <code>npx aerotest up</code> 免安装直启。v1.1.0 默认英文界面，<strong>右上角一键切换简体中文</strong>，并通过统一 CLI、MCP 与 <code>SKILL.md</code> 直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。
+          以下方式<strong>任选其一即可</strong>：原生桌面客户端（<code>.dmg</code> / <code>.exe</code> / <code>.AppImage</code>）、一行安装脚本或 <code>npx aerotest up</code>（启动后自动打开浏览器，支持 <code>--no-open</code>）。内置单文件 SQLite 数据库，零配置保存于 <code>~/.aerotest/</code>；默认<strong>简体中文</strong>界面，<strong>右上角随时切换英文</strong>。
         </p>
       </div>
       <div class="at-quickstart-grid">

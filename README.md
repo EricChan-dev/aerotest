@@ -45,14 +45,14 @@ Built for high-freedom ergonomics: progressive split-pane expansion, centered-ha
 ![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.png)
 
 ### 2. 4-Stage Test Engineering Studio
-- **Manual authoring & auto-recording side by side**: Visually compose steps or edit declarative YAML with a live phone preview, record semantic scripts automatically while tapping a real device, or export directly from an AI run.
+- **Manual authoring & auto-recording side by side**: Visually compose steps or edit declarative YAML on the left paired with a **live 60fps real-device screen on the right**, record semantic scripts automatically while tapping a phone (with **automatic app-launch detection, consecutive text-input coalescing, drag-and-drop step reordering, and full assertion events**), or export directly from an AI run.
 - **Manual & AI-generated assertions**: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically.
 - **Concurrent multi-device suites & strict gates**: Select any number of real phones to run suites concurrently, debug with "Run From This Step" and step disable toggles, enforce 3-state release gates (`passed / failed / not_tested`), compare pure-Go visual baselines, schedule Cron patrols, and push Feishu/DingTalk/WeCom/Slack alerts.
 
 ![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.png)
 
 ### 3. Multi-Platform Device Hub & Adaptive Live Wall
-Manage physical Android (4.4–15+), iOS (mainstream legacy models through the latest iOS), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, **built-in remote-control troubleshooting guidance**, concurrent `.apk`/`.ipa`/`.hap` installs, **an adaptive multi-device live wall with 2/3/4-column layout switching (not limited to 2×2) and 1-to-N semantic sync**, and self-healing hardware watchdogs.
+Manage physical Android (4.4–15+), iOS (mainstream legacy models through the latest iOS), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, **persistent screenshot & screen-recording capture with 1-click sharing**, **built-in remote-control troubleshooting guidance**, concurrent `.apk`/`.ipa`/`.hap` installs, **an adaptive multi-device live wall with 2/3/4-column layout switching (not limited to 2×2) and 1-to-N semantic sync**, and self-healing hardware watchdogs.
 
 ![Multi-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.png)
 
@@ -65,13 +65,15 @@ Zero-root live CPU, PSS memory, render FPS/Jank, and battery thermal curves sync
 
 ## Quick Start
 
-### Step 1: Launch AeroTest in 30 Seconds (`v1.1.0`)
+> Choose **any one** of the three options below. Both `Personal` and single-node `Team` editions include a built-in, zero-config single-file SQLite database — all test cases, suites, run histories, screenshots/recordings, and settings are stored locally under `~/.aerotest/` with no external database required.
 
-**Option A — Native Desktop App (`.dmg` / `.exe` / `.AppImage`)**
+### Option 1: Download Native Desktop App (Recommended, Double-Click to Launch)
 
-Download the desktop installer for your OS from the [Desktop App Installers table](#desktop-app-installers-v110) below (or [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases/tag/v1.1.0)) and launch it directly — no terminal required.
+Download the desktop installer for your OS from the [Desktop App Installers table](#desktop-app-installers-v110) below (or [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases)) and launch it directly — no terminal required.
 
-**Option B — 1-Line CLI Install Script (macOS / Linux / Windows)**
+### Option 2: 1-Line Install & Launch (`curl` / `irm`, Auto-Opens Browser)
+
+Once `aerotest up` is ready, it **automatically opens your default browser** (pass `--no-open` on headless hosts or in CI):
 
 ```bash
 # macOS & Linux (arm64 / amd64)
@@ -85,7 +87,9 @@ irm https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/instal
 aerotest up
 ```
 
-**Option C — Zero-Install via `npx` (`aerotest@1.1.0`)**
+### Option 3: Zero-Install via `npx`
+
+Launch directly via `npx` without installing a binary (also auto-opens your browser; pass `--no-open` to disable):
 
 ```bash
 npx aerotest up
@@ -100,11 +104,11 @@ npx --registry=https://registry.npmmirror.com aerotest up
 aerotest upgrade
 ```
 
-### Step 2: Open Studio & Plug In a Device
+### Plug In a Device & Start Controlling
 
-Visit **`http://localhost:8080`** (passwordless on localhost, or open directly in the Desktop app). AeroTest `v1.1.0` defaults to **English** and supports **1-click language switching to Simplified Chinese** in the top-right corner. Plug in an Android, iOS, or HarmonyOS NEXT phone via USB to start controlling immediately — built-in remote-control anomaly guidance helps resolve ADB/iOS/streaming issues right inside the canvas, and `aerotest doctor` runs full environment checks anytime.
+`aerotest up` automatically opens **`http://localhost:8080`** (passwordless on localhost, or open directly in the Desktop app). The UI defaults to **Simplified Chinese** and supports **1-click language switching to English** in the top-right corner at any time. Plug in an Android, iOS, or HarmonyOS NEXT phone via USB to start controlling immediately — with **persistent screenshot & screen-recording capture and sharing**, built-in remote-control anomaly guidance right inside the canvas, and `aerotest doctor` for full environment checks anytime.
 
-### Step 3: Connect Your AI Coding Agent
+### Connect Your AI Coding Agent
 
 ```bash
 # Install the Dual-Habitat AeroTest skill for Cursor, Claude Code, Codex, Trae, or Antigravity
@@ -132,12 +136,14 @@ AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships 
 
 ### Desktop App Installers (`v1.1.0`)
 
-| Platform | Primary Installer | Portable / Package Alternative | Checksum |
+| Platform | Primary Installer | Portable / Linux Package | Checksum |
 | :--- | :--- | :--- | :--- |
 | **macOS Apple Silicon (`arm64`)** | [AeroTest-Desktop-1.1.0-mac-arm64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.dmg) | [AeroTest-Desktop-1.1.0-mac-arm64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-arm64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
 | **macOS Intel (`x64`)** | [AeroTest-Desktop-1.1.0-mac-x64.dmg](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.dmg) | [AeroTest-Desktop-1.1.0-mac-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-mac-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
 | **Windows (`x64`)** | [AeroTest-Desktop-1.1.0-win-x64.exe](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.exe) | [AeroTest-Desktop-1.1.0-win-x64.zip](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-win-x64.zip) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
 | **Linux (`x86_64` / `amd64`)** | [AeroTest-Desktop-1.1.0-linux-x86_64.AppImage](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-x86_64.AppImage) | [AeroTest-Desktop-1.1.0-linux-amd64.deb](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/AeroTest-Desktop-1.1.0-linux-amd64.deb) | [SHA256SUMS.txt](https://github.com/yingshuaichen/aerotest/releases/download/v1.1.0/SHA256SUMS.txt) |
+
+> Note: `.zip` is a portable archive (unzip and run, no installer required); `AppImage` is a universal single-file Linux format (mark executable and double-click to run); `.deb` is the standard Debian/Ubuntu system package.
 
 ### 6-Platform Single-File Binaries (`v1.1.0`)
 

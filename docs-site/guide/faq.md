@@ -11,7 +11,7 @@ AeroTest v1.1.0 ships both a **unified single-file binary (`aerotest`)** and **n
 | Format | Best For | Key Advantages |
 | :--- | :--- | :--- |
 | **Single-File Binary (`aerotest`)** | Developers, QA engineers, Linux lab hosts, CI/CD runners | One-command install (`install.sh` / `install.ps1` / `npx`), zero runtime dependencies, full CLI (`up`, `doctor`, `run`, `connect`, `mcp`, `skill`). |
-| **Desktop Installer (macOS / Windows)** | Engineers who prefer double-click launch and system tray access | Launches with a native window and tray icon — no terminal commands required. |
+| **Desktop Installer (macOS / Windows / Linux)** | Engineers who prefer double-click launch and system tray access | Launches with a native window and tray icon — no terminal commands required. |
 | **Docker Image** | Linux lab servers and Enterprise Kubernetes clusters | Standardized containerized deployment with persistent `/data` volume storage. |
 
 ---
@@ -82,11 +82,11 @@ AeroTest includes atomic in-place self-updates verified against `SHA256SUMS.txt`
 
 ---
 
-## 7. Where Is My Data Stored? Will Upgrading Erase My Tests?
+## 7. Where Is My Data Stored? Do I Need an External Database? Will Upgrading Erase My Tests?
 
-- AeroTest persists its embedded database, visual baselines, YAML test cases, and settings in your local user data directory (or the `/data` volume in Docker).
-- Running `aerotest upgrade` or replacing the binary **never deletes your data directory**.
-- You can also export an entire project archive at any time from 4-Stage Studio (`GET /api/v1/automation/projects/{id}/export`) for backup or Git version control.
+- **Built-in Zero-Config SQLite Database**: Both `Personal` and single-node `Team` editions ship with a **built-in single-file SQLite database** — no MySQL, PostgreSQL, or Redis required. All test cases, suites, run histories, visual baselines, remote-control screenshots & screen recordings, and settings are persisted locally under **`~/.aerotest/`** (or inside the mounted `/data` volume for Docker deployments).
+- **Safe In-Place Upgrades**: Running `aerotest upgrade` or replacing the binary **never deletes `~/.aerotest/`** — all projects, test cases, media captures, plugins, and settings are automatically preserved.
+- **1-Click Project Export**: You can also export an entire project archive at any time from 4-Stage Studio (`GET /api/v1/automation/projects/{id}/export`) for backup or Git version control.
 
 ---
 
