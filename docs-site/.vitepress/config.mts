@@ -41,6 +41,18 @@ const enSidebar = [
     ],
   },
   {
+    text: "Troubleshooting",
+    items: [
+      { text: "Overview & aerotest doctor", link: "/guide/troubleshooting" },
+      { text: "Android & OEM ROMs", link: "/guide/troubleshooting-android" },
+      { text: "iOS & WDA", link: "/guide/troubleshooting-ios" },
+      { text: "HarmonyOS NEXT", link: "/guide/troubleshooting-harmony" },
+      { text: "Streaming & Reverse Proxy", link: "/guide/troubleshooting-stream" },
+      { text: "Automation, UI Tree & AI", link: "/guide/troubleshooting-automation" },
+      { text: "FAQ", link: "/guide/faq" },
+    ],
+  },
+  {
     text: "Editions & Security",
     items: [
       { text: "Editions & Enterprise HA", link: "/guide/enterprise-ha" },
@@ -53,6 +65,7 @@ const enSidebar = [
     items: [
       { text: "Architecture Overview", link: "/guide/architecture" },
       { text: "API, CLI & Wire Protocol", link: "/reference/api-protocol" },
+      { text: "Changelog", link: "/guide/changelog" },
     ],
   },
 ];
@@ -98,6 +111,18 @@ const zhSidebar = [
     ],
   },
   {
+    text: "排障中心",
+    items: [
+      { text: "排障总览与 aerotest doctor", link: "/zh/guide/troubleshooting" },
+      { text: "Android 与国产 ROM 排障", link: "/zh/guide/troubleshooting-android" },
+      { text: "iOS 真机与 WDA 排障", link: "/zh/guide/troubleshooting-ios" },
+      { text: "HarmonyOS NEXT 排障", link: "/zh/guide/troubleshooting-harmony" },
+      { text: "投屏黑屏、卡顿与反代", link: "/zh/guide/troubleshooting-stream" },
+      { text: "自动化、控件树与 AI 排障", link: "/zh/guide/troubleshooting-automation" },
+      { text: "高频常见问题 FAQ", link: "/zh/guide/faq" },
+    ],
+  },
+  {
     text: "版本体系与安全",
     items: [
       { text: "版本体系与企业高可用", link: "/zh/guide/enterprise-ha" },
@@ -110,6 +135,7 @@ const zhSidebar = [
     items: [
       { text: "架构概览", link: "/zh/guide/architecture" },
       { text: "API、CLI 与通信协议", link: "/zh/reference/api-protocol" },
+      { text: "更新日志", link: "/zh/guide/changelog" },
     ],
   },
 ];
@@ -205,6 +231,18 @@ export default defineConfig({
             ],
           },
           {
+            text: "Troubleshooting",
+            items: [
+              { text: "Overview & aerotest doctor", link: "/guide/troubleshooting" },
+              { text: "Android & OEM ROMs", link: "/guide/troubleshooting-android" },
+              { text: "iOS & WDA", link: "/guide/troubleshooting-ios" },
+              { text: "HarmonyOS NEXT", link: "/guide/troubleshooting-harmony" },
+              { text: "Streaming & Reverse Proxy", link: "/guide/troubleshooting-stream" },
+              { text: "Automation, UI Tree & AI", link: "/guide/troubleshooting-automation" },
+              { text: "FAQ", link: "/guide/faq" },
+            ],
+          },
+          {
             text: "Editions",
             items: [
               { text: "Personal / Team / Enterprise", link: "/guide/enterprise-ha" },
@@ -216,6 +254,10 @@ export default defineConfig({
           {
             text: "v1.0.1",
             items: [
+              {
+                text: "Changelog (v1.0.1)",
+                link: "/guide/changelog",
+              },
               {
                 text: "Download v1.0.1 Releases",
                 link: "https://github.com/yingshuaichen/aerotest/releases",
@@ -295,6 +337,18 @@ export default defineConfig({
             ],
           },
           {
+            text: "排障中心",
+            items: [
+              { text: "排障总览与 aerotest doctor", link: "/zh/guide/troubleshooting" },
+              { text: "Android 与国产 ROM 排障", link: "/zh/guide/troubleshooting-android" },
+              { text: "iOS 真机与 WDA 排障", link: "/zh/guide/troubleshooting-ios" },
+              { text: "HarmonyOS NEXT 排障", link: "/zh/guide/troubleshooting-harmony" },
+              { text: "投屏黑屏、卡顿与反代", link: "/zh/guide/troubleshooting-stream" },
+              { text: "自动化、控件树与 AI 排障", link: "/zh/guide/troubleshooting-automation" },
+              { text: "高频常见问题 FAQ", link: "/zh/guide/faq" },
+            ],
+          },
+          {
             text: "版本与安全",
             items: [
               { text: "Personal / Team / Enterprise", link: "/zh/guide/enterprise-ha" },
@@ -306,6 +360,10 @@ export default defineConfig({
           {
             text: "v1.0.1",
             items: [
+              {
+                text: "更新日志（v1.0.1）",
+                link: "/zh/guide/changelog",
+              },
               {
                 text: "下载 v1.0.1 正式版",
                 link: "https://github.com/yingshuaichen/aerotest/releases",
