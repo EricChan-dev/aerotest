@@ -2,7 +2,7 @@
 
 从单台真机调试平滑扩展到四阶 YAML 测试工程编排、多机批量发版验证、透明远程真机隧道以及接入 CI/CD 持续集成门禁。
 
-![四阶测试工程中心](/screenshots/02-engineering-studio.webp)
+![四阶测试工程中心](/screenshots/02-engineering-studio.png)
 
 ---
 

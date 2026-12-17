@@ -4,7 +4,7 @@
 
 **Real-Device Verification Infrastructure for the AI Era**
 
-*AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the verification loop on real **Android, iOS (15–26) & HarmonyOS NEXT** devices with a single zero-dependency binary.*
+*AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the verification loop on real **Android, iOS & HarmonyOS NEXT** devices with a single zero-dependency binary.*
 
 [![Release](https://img.shields.io/github/v/release/yingshuaichen/aerotest?color=18181b&label=Release)](https://github.com/yingshuaichen/aerotest/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-Official%20Portal-2563eb.svg)](https://yingshuaichen.github.io/aerotest/)
@@ -24,8 +24,8 @@
 
 **AeroTest** is a single-binary, zero-dependency real-device testing and diagnostics platform built for the AI era. It is grounded in four architectural principles:
 
-- **The bottleneck is real-device execution, not code generation** — Large models write mobile code in seconds; the real gap is giving AI and engineers a safe, stable, auditable execution layer over physical Android, iOS (15–26), and HarmonyOS NEXT hardware, complete with 4-state control mutex locks and 60fps human takeover on OTP/CAPTCHA flows.
-- **Real UI trees first — no blind screenshot token burn** — Compact `#E1` element handles paired with `snapshotId` page-fingerprint guardrails minimize token cost while rejecting stale clicks during sudden popups. Protected `FLAG_SECURE` screens automatically render a 1:1 interactive overlay.
+- **The bottleneck is real-device execution, not code generation** — Large models write mobile code in seconds; the real gap is giving AI and engineers a safe, stable, auditable execution layer over physical Android, iOS, and HarmonyOS NEXT hardware, complete with 4-state control mutex locks and 60fps human takeover on OTP/CAPTCHA flows.
+- **Real UI trees first — no blind screenshot token burn** — Compact `#E1` element handles paired with `snapshotId` page-fingerprint guardrails minimize token cost while rejecting stale clicks during sudden popups. Protected password and payment screens automatically render a 1:1 interactive overlay for safe simulated clicks.
 - **Explore once, crystallize into deterministic engineering assets** — Once an AI exploration succeeds, freeze the verified path into declarative YAML cases and multi-device suites governed by a 4-stage Test Engineering Studio and strict 3-state release gates (`passed / failed / not_tested`).
 - **Single zero-dependency binary × open ecosystem** — No external runtimes or databases; start in 30 seconds from one executable while building on an MIT-open TypeScript Plugin SDK and Dual-Habitat `SKILL.md` catalog.
 
@@ -35,25 +35,27 @@
 
 ## Product Preview
 
-### 1. AI Omni-Workbench (`1:1:1` Progressive Tri-Pane)
+### 1. AI Omni-Workbench & High-Freedom Workspace
 Drive real phones in natural language with live execution traces, mid-run steering, 4-state mutex takeover on login/CAPTCHA, `#E1` + `snapshotId` mis-click protection, and a sandboxed 3rd-pane plugin slot.
 
-![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.webp)
+Built for high-freedom ergonomics: progressive split-pane expansion, centered-handle stepless resizing, double-click equal-split reset, edge-dock panel minimize, secondary-display pop-out windows, and instant switching between AI Workbench and Classic Mode.
+
+![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.png)
 
 ### 2. 4-Stage Test Engineering Studio
 Author declarative YAML cases with live device preview, orchestrate multi-device suites with 3-state gates (`passed / failed / not_tested`), compare pure-Go visual regression baselines, schedule Cron patrols, and push ChatOps alerts.
 
-![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.webp)
+![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.png)
 
-### 3. Tri-Platform Device Hub
-Manage physical Android, iOS (15–26), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, batch `.apk`/`.ipa`/`.hap` installs, 1-to-N sync walls, and self-healing hardware watchdogs.
+### 3. Multi-Platform Device Hub
+Manage physical Android, iOS, and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, batch `.apk`/`.ipa`/`.hap` installs, 1-to-N sync walls, and self-healing hardware watchdogs.
 
-![Tri-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.webp)
+![Multi-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.png)
 
 ### 4. Deep Diagnostics Lab
 Zero-root live CPU, PSS memory, render FPS/Jank, and battery thermal curves synchronized with USB zero-config HTTP/HTTPS capture, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics bundles.
 
-![Deep Diagnostics Lab](./docs-site/public/screenshots/04-diagnostics-lab.webp)
+![Deep Diagnostics Lab](./docs-site/public/screenshots/04-diagnostics-lab.png)
 
 ---
 
@@ -83,7 +85,7 @@ aerotest upgrade
 
 ### Step 2: Open Studio & Plug In a Device
 
-Visit **`http://127.0.0.1:8080`** (passwordless on localhost), plug in an Android, iOS, or HarmonyOS NEXT phone via USB, and start controlling immediately. Run `aerotest doctor` anytime for automated environment checks.
+Visit **`http://localhost:8080`** (passwordless on localhost), plug in an Android, iOS, or HarmonyOS NEXT phone via USB, and start controlling immediately. Run `aerotest doctor` anytime for automated environment checks.
 
 ### Step 3: Connect Your AI Coding Agent
 
@@ -95,21 +97,21 @@ aerotest skill install --target cursor
 aerotest devices --json
 ```
 
-> Looking for Docker deployment, LAN sharing, HTTPS reverse-proxy setup, or dual-mode `?embed=1` iframe integration? See the [Official Documentation](https://yingshuaichen.github.io/aerotest/guide/getting-started).
+> Looking for Docker deployment, LAN sharing, HTTPS reverse-proxy setup, or dual-mode iframe embedding? See the [Official Documentation](https://yingshuaichen.github.io/aerotest/guide/getting-started).
 
 ---
 
 ## Editions & Downloads
 
-AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships all tiers and unlocks features in place via offline Ed25519 licenses (`AERO1`) — zero reinstallation or migration required.
+AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships all tiers and upgrades in place via offline licenses — zero reinstallation or data migration required.
 
 | Capability | `Personal` *(Free Forever)* | `Team` *(LAN Collaboration)* | `Enterprise` *(Multi-Site HA)* |
 | :--- | :--- | :--- | :--- |
-| **Activation** | Free forever, no nag popups + **1-click 14-day Team trial** | Offline `AERO1` license | Offline `AERO1` cluster license |
-| **Access & Devices** | `127.0.0.1` localhost · up to **2** USB devices | `0.0.0.0` LAN collaboration · up to **15** devices/host | Unlimited multi-host clusters · PG/Redis HA · K8s |
+| **Activation** | Free forever + **built-in 1-click 14-day Team trial** | Offline license in-place upgrade | Offline cluster license in-place upgrade |
+| **Access & Devices** | Localhost single-user · up to **2** USB devices | LAN team collaboration · up to **15** devices/host | Unlimited multi-host clusters · PG/Redis HA · K8s |
 | **AI, CLI & MCP** | Full AI Workbench (free fallback + BYOK) · local CLI/MCP | Shared team models · team Skill library · LAN CLI/MCP | Private LLM gateway (`vLLM`/`Ollama`) · 5-tier RBAC · audit logs |
-| **Test Engineering** | Single YAML case authoring & local trial runs | Full 4-stage Studio · 3-state gates · Cron patrols · ChatOps alerts | Multi-workspace isolation · matrix sharding · pure-Go `/wd/hub` W3C WebDriver gateway |
-| **Embed & Safety** | Localhost `?embed=1` preview · `doctor` · `FLAG_SECURE` overlay | Intranet `full`/`chromeless` iframe · thermal patrol pause | White-label `hideBranding` · smart-PDU power cutoff · SSO & watermarks |
+| **Test Engineering** | Single YAML case authoring & local trial runs | Full 4-stage Studio · 3-state gates · Cron patrols · ChatOps alerts | Multi-workspace isolation · matrix sharding · pure-Go W3C WebDriver gateway |
+| **Embed & Safety** | Localhost frameless embed preview · `doctor` · protected-screen interactive overlay | Intranet full-site & chromeless embed · thermal patrol auto-pause | White-label branding removal · smart-PDU power cutoff · SSO & watermarks |
 
 ### Direct Downloads (`v1.0.1`)
 
@@ -131,7 +133,7 @@ This public repository (`yingshuaichen/aerotest`) hosts the MIT-licensed open ec
 - **TypeScript Plugin SDK** ([`sdk/`](./sdk/)) — `plugin-runtime.d.ts` & zero-dependency `plugin-client.ts` for building sandboxed 3rd-pane `iframe` companion panels in 10 minutes.
 - **Official Plugins** ([`plugins/`](./plugins/)) — Reference plugins such as `i18n-inspector` (live multi-language copy truncation audit).
 - **Dual-Habitat Skills** ([`skills/`](./skills/)) — External coding-agent `SKILL.md` skills and built-in exploratory patrol templates (popup cleaner, weak-net 502 walkthrough, crash/network triage, pre-release multi-persona patrol).
-- **CI & Embed Examples** ([`examples/`](./examples/)) — GitHub Actions CI gates, dual-mode `?embed=1` demo page, and declarative YAML test cases.
+- **CI & Embed Examples** ([`examples/`](./examples/)) — GitHub Actions CI gates, full-site & chromeless embed demo page, and declarative YAML test cases.
 
 ---
 

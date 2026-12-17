@@ -1,6 +1,6 @@
 # What is AeroTest
 
-**AeroTest** is an **AI-native real-device testing and diagnostics infrastructure** built in a single, zero-dependency binary for physical **Android, iOS (15–26), and HarmonyOS NEXT** phones.
+**AeroTest** is an **AI-native real-device testing and diagnostics infrastructure** built in a single, zero-dependency binary for physical **Android, iOS, and HarmonyOS NEXT** phones.
 
 Rather than treating AI as a chat sidebar bolted onto a screen-mirroring viewer, AeroTest rethinks mobile testing from the hardware transport layer up — unifying real-device control, deterministic UI-tree protocols, human-in-the-loop takeover, built-in network/performance diagnostics, and 4-stage YAML test engineering in one workspace.
 
@@ -34,9 +34,9 @@ Large models can now write code and reason about user flows in seconds, which le
 
 AeroTest starts from a simple thesis: **in the AI era, the bottleneck is no longer writing test code — it is giving AI (and engineers) a safe, deterministic, observable real-device execution layer that crystallizes exploration into engineering assets.**
 
-### Pillar 1: Zero-Dependency Tri-Platform Hardware Foundation
+### Pillar 1: Zero-Dependency Multi-Platform Hardware Foundation
 
-A single pure-Go binary (`aerotest`) connects directly to physical **Android, iOS (15–26), and HarmonyOS NEXT** devices with no external runtimes or databases:
+A single pure-Go binary (`aerotest`) connects directly to physical **Android, iOS, and HarmonyOS NEXT** devices with no external runtimes or databases:
 
 - **Sub-40ms H.264 remote control** with bounded frame queues that keep latency and memory flat over long sessions.
 - **6-state self-healing hardware watchdog** and a **4+1 legacy compatibility ladder** to recover gracefully from USB glitches, restricted ROMs, and older devices.

@@ -2,7 +2,7 @@
 
 无需 Root 手机、无需额外安装抓包代理软件，在 AeroTest 内一站式完成性能剖析、抓包、接口 Mock、出海弱网模拟与一键故障取证。
 
-![深度研发诊断实验室](/screenshots/04-diagnostics-lab.webp)
+![深度研发诊断实验室](/screenshots/04-diagnostics-lab.png)
 
 ---
 

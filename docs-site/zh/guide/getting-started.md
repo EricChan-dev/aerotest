@@ -49,7 +49,7 @@ docker run -d \
 运行 `aerotest up` 后：
 
 1. **本机免密直连**：浏览器打开 **`http://127.0.0.1:8080`**，`Personal` 模式默认安全绑定本机回环，免登录直接进入工作台。
-2. **插上手机即用**：通过 USB 连接 Android、iOS (15–26) 或 HarmonyOS NEXT 真机，系统自动识别并建立亚 40ms 60fps 画面通道。
+2. **插上手机即用**：通过 USB 连接 Android、iOS 或 HarmonyOS NEXT 真机，系统自动识别并建立亚 40ms 60fps 画面通道。
 3. **开箱即用 AI 免费兜底 + BYOK**：首次启动引导内置免费兜底模型配额，无需配置 API Key 即可体验自然语言控机；随时可切换为自备 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、Gemini 或内网 **Ollama / vLLM**）。
 4. **局域网多人协同（`Team` / 14 天免费试用）**：在界面内一键开启 **14 天 Team 免费试用**或导入 `AERO1` 离线密钥后，使用 `aerotest up --listen 0.0.0.0:8080` 即可向同局域网团队共享单机最多 15 台真机。
 
@@ -94,7 +94,7 @@ aerotest devices --json
 
 | 快捷键 | 视图 | 主要用途 |
 | :--- | :--- | :--- |
-| `⌘1` / `Alt+1` | **设备矩阵** | 查看三端设备、筛选状态、多机批量操作 |
+| `⌘1` / `Alt+1` | **设备矩阵** | 查看 Android、iOS 与鸿蒙真机、筛选状态、多机批量操作 |
 | `⌘2` / `Alt+2` | **AI 全域总控台** | `1:1:1` 三联屏 AI 控机、人工接管与第 3 栏插件槽 |
 | `⌘3` / `Alt+3` | **远控精调台** | 60fps 远控、控件树检视、录制与 1 控 N 同步 |
 | `⌘4` / `Alt+4` | **四阶测试工程中心** | YAML 用例实时预览编排、三态套件门禁与报告 |
@@ -106,7 +106,7 @@ aerotest devices --json
 
 ## 下一步
 
-- 接入物理手机：[接入三端真机（Android / iOS / 鸿蒙）](/zh/guide/devices)
+- 接入物理手机：[接入移动真机（Android / iOS / 鸿蒙）](/zh/guide/devices)
 - 掌握三联屏工作台：[AI 全域总控台](/zh/guide/agent-workbench)
 - 接入 Cursor / Claude Code：[CLI、MCP 与 Skill](/zh/guide/mcp-server)
 - 开发插件或嵌入研发门户：[插件 SDK 与双模嵌入](/zh/guide/plugins-and-harness)

@@ -48,7 +48,7 @@ docker run -d \
 When `aerotest up` starts:
 
 1. **Passwordless Localhost**: Open **`http://127.0.0.1:8080`** in your browser — `Personal` mode binds safely to loopback without requiring a login screen.
-2. **Plug In Any Phone**: Connect an Android, iOS (15–26), or HarmonyOS NEXT device via USB. The studio auto-detects devices and streams at up to 60fps.
+2. **Plug In Any Phone**: Connect an Android, iOS, or HarmonyOS NEXT device via USB. The studio auto-detects devices and streams at up to 60fps.
 3. **Instant AI Workbench (Free Fallback + BYOK)**: New installations include a built-in free fallback model quota so you can test natural-language device control immediately, and you can switch to your own OpenAI-compatible key (OpenAI, DeepSeek, Qwen, Gemini, or local **Ollama / vLLM**) anytime.
 4. **LAN Sharing (`Team` / 14-Day Trial)**: Activate the 1-click **14-day Team trial** or apply an `AERO1` license, then start with `--listen 0.0.0.0:8080` to share up to 15 devices/host across your LAN.
 
@@ -93,7 +93,7 @@ aerotest devices --json
 
 | Shortcut | Workspace | Purpose |
 | :--- | :--- | :--- |
-| `⌘1` / `Alt+1` | **Device Matrix** | View tri-platform devices, filter status, run batch ops |
+| `⌘1` / `Alt+1` | **Device Matrix** | View Android, iOS & HarmonyOS devices, filter status, run batch ops |
 | `⌘2` / `Alt+2` | **AI Omni-Workbench** | `1:1:1` tri-pane AI control, human takeover, plugin slot |
 | `⌘3` / `Alt+3` | **Remote Studio** | 60fps control, UI inspector, recorder, 1-to-N sync |
 | `⌘4` / `Alt+4` | **4-Stage Test Studio** | YAML authoring with live preview, 3-state suites & reports |

@@ -44,7 +44,7 @@ export default defineConfig({
       lang: "en-US",
       title: "AeroTest",
       description:
-        "AI-Native Real-Device Cloud Testing & Diagnostics Platform for Android, iOS (15–26) & HarmonyOS NEXT",
+        "AI-Native Real-Device Cloud Testing & Diagnostics Platform for Android, iOS & HarmonyOS NEXT",
       themeConfig: {
         editLink: {
           pattern:
@@ -144,7 +144,7 @@ export default defineConfig({
       link: "/zh/",
       title: "AeroTest",
       description:
-        "新一代 AI 原生三端真机测试与诊断平台，统一支持 Android、iOS (15–26) 与 HarmonyOS NEXT",
+        "新一代 AI 原生移动真机测试与诊断平台，统一支持 Android、iOS 与 HarmonyOS NEXT",
       themeConfig: {
         editLink: {
           pattern:
@@ -159,7 +159,7 @@ export default defineConfig({
             text: "核心功能",
             items: [
               { text: "AI 全域总控台", link: "/zh/guide/agent-workbench" },
-              { text: "三端真机接入", link: "/zh/guide/devices" },
+              { text: "移动真机接入", link: "/zh/guide/devices" },
               { text: "深度诊断实验室", link: "/zh/guide/diagnostics-lab" },
               { text: "CLI、MCP 与 Skill", link: "/zh/guide/mcp-server" },
               { text: "插件 SDK 与双模嵌入", link: "/zh/guide/plugins-and-harness" },
@@ -199,7 +199,7 @@ export default defineConfig({
             items: [
               { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
               { text: "30 秒快速上手", link: "/zh/guide/getting-started" },
-              { text: "接入三端真机", link: "/zh/guide/devices" },
+              { text: "接入移动真机", link: "/zh/guide/devices" },
             ],
           },
           {

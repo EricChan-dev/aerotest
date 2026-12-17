@@ -1,6 +1,6 @@
 # Editions & Enterprise HA
 
-AeroTest v1.0.0 uses a transparent **Core-Closed, Ecosystem-Open** architecture: **one unified `aerotest` binary** ships all tiers (`Personal`, `Team`, and `Enterprise`) and unlocks capabilities in place via offline Ed25519 `AERO1` licenses — no reinstallation or data migration required. All surrounding ecosystem packages (TypeScript Plugin SDK, official plugins, Dual-Habitat `SKILL.md` catalog, and CI/embed examples) are MIT open source at [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest).
+AeroTest v1.0.0 uses a transparent **Core-Closed, Ecosystem-Open** architecture: **one unified `aerotest` binary** ships all tiers (`Personal`, `Team`, and `Enterprise`) and upgrades in place via offline licenses — no reinstallation or data migration required. All surrounding ecosystem packages (TypeScript Plugin SDK, official plugins, Dual-Habitat `SKILL.md` catalog, and CI/embed examples) are MIT open source at [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest).
 
 ---
 
@@ -8,11 +8,11 @@ AeroTest v1.0.0 uses a transparent **Core-Closed, Ecosystem-Open** architecture:
 
 | Capability | `Personal` *(Free Forever)* | `Team` *(LAN Collaboration)* | `Enterprise` *(Multi-Site HA)* |
 | :--- | :--- | :--- | :--- |
-| **Activation** | Free forever, no nag popups + **1-click 14-day Team trial** | Offline Ed25519 `AERO1` license | Offline Ed25519 `AERO1` cluster license |
-| **Access & Device Quota** | `127.0.0.1` localhost · up to **2** USB devices | `0.0.0.0` LAN collaboration · up to **15** devices/host | Unlimited multi-host clusters · PostgreSQL + Redis HA · Kubernetes |
+| **Activation** | Free forever + **built-in 1-click 14-day Team trial** | Offline license in-place upgrade | Offline cluster license in-place upgrade |
+| **Access & Device Quota** | Localhost single-user · up to **2** USB devices | LAN team collaboration · up to **15** devices/host | Unlimited multi-host clusters · PostgreSQL + Redis HA · Kubernetes |
 | **AI, CLI & MCP** | Full AI Omni-Workbench (free fallback + BYOK) · local `aerotest --json` CLI & MCP | Shared team models · team Dual-Habitat Skill library · LAN CLI/MCP | Private LLM gateway (`vLLM`/`Ollama`) · **5-tier RBAC** · immutable audit logs |
-| **Test Engineering** | Single YAML case authoring & local trial runs | Full **4-stage Test Studio** · 3-state gates (`passed / failed / not_tested`) · Cron patrols · ChatOps alerts | Multi-workspace isolation · cross-host matrix sharding · pure-Go `/wd/hub` W3C WebDriver gateway |
-| **Embed & Hardware Safety** | Localhost `?embed=1` preview · `aerotest doctor` · `FLAG_SECURE` 1:1 overlay | Intranet `full`/`chromeless` iframe (`at_emb_...`) · battery thermal patrol auto-pause | White-label `hideBranding=1` · **smart-PDU power cutoff watchdog** · OIDC/LDAP SSO & dynamic blind watermarks |
+| **Test Engineering** | Single YAML case authoring & local trial runs | Full **4-stage Test Studio** · 3-state gates (`passed / failed / not_tested`) · Cron patrols · ChatOps alerts | Multi-workspace isolation · cross-host matrix sharding · pure-Go W3C WebDriver gateway |
+| **Embed & Hardware Safety** | Localhost frameless embed preview · `aerotest doctor` · protected-screen interactive overlay | Intranet full-site & chromeless embed · battery thermal patrol auto-pause | White-label branding removal · **smart-PDU power cutoff watchdog** · OIDC/LDAP SSO & dynamic blind watermarks |
 
 ---
 

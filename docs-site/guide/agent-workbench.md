@@ -2,17 +2,25 @@
 
 The **AI Omni-Workbench** is AeroTest v1.0.0's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
 
-![AI Omni-Workbench](/screenshots/01-ai-workbench.webp)
+![AI Omni-Workbench](/screenshots/01-ai-workbench.png)
 
 ---
 
-## 1. Progressive `1:1:1` Tri-Pane Layout
+## 1. Progressive `1:1:1` Tri-Pane Layout & High-Freedom Ergonomics
 
 | Pane | Role | Key Capabilities |
 | :--- | :--- | :--- |
 | **Pane 1 (Left)** | **AI Conversation & Timeline** | Natural-language goals, step-by-step execution trace, live **Steer** mid-run corrections, Dual-Habitat Skill templates, and 1-click **Export YAML**. |
-| **Pane 2 (Center)** | **Live 60fps Device Canvas** | Sub-40ms H.264 stream, visual `#E1` element overlays, `FLAG_SECURE` 1:1 simulated keypad overlay, and instant human takeover. |
+| **Pane 2 (Center)** | **Live 60fps Device Canvas** | Sub-40ms H.264 stream, visual `#E1` element overlays, protected-screen 1:1 interactive overlay, and instant human takeover. |
 | **Pane 3 (Right)** | **UI Inspector & Sandboxed Plugin Slot** | Live compressed UI hierarchy (`#E1`, bounds, resource IDs), network/log sidecar, or any third-party **sandboxed `iframe` companion plugin** built with the MIT TypeScript Plugin SDK. |
+
+Built for all-day debugging comfort across single-screen and multi-monitor desks:
+
+- **Progressive Split-Pane Expansion**: Starts from a clean, centered prompt canvas and unfolds the live phone and inspector panes on demand.
+- **Centered Handle Stepless Resizing & Double-Click Reset**: Drag the centered divider handle smoothly to any proportion, and double-click to snap back to equal widths.
+- **Edge-Dock Minimize**: Collapse side panels flush to the screen edge whenever you want maximum canvas space.
+- **Secondary Display Pop-Out**: Detach the live 60fps phone canvas into an independent window and move it onto a secondary monitor alongside your IDE.
+- **Instant AI / Classic Mode Switch**: Switch freely between AI Workbench and Classic remote-control mode without interrupting the active device session.
 
 ---
 

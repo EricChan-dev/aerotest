@@ -2,9 +2,9 @@
 
 # AeroTest
 
-**AI 时代的三端真机测试与验证基础设施**
+**AI 时代的移动真机测试与验证基础设施**
 
-*AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用一个零依赖单文件二进制覆盖 **Android、iOS (15–26) 与 HarmonyOS NEXT**，帮助你完善面向真实设备的自动化验证机制。*
+*AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用一个零依赖单文件二进制覆盖 **Android、iOS 与 HarmonyOS NEXT**，帮助你完善面向真实设备的自动化验证机制。*
 
 [![Release](https://img.shields.io/github/v/release/yingshuaichen/aerotest?color=18181b&label=Release)](https://github.com/yingshuaichen/aerotest/releases/latest)
 [![Docs](https://img.shields.io/badge/Docs-%E5%AE%98%E6%96%B9%E6%96%87%E6%A1%A3-2563eb.svg)](https://yingshuaichen.github.io/aerotest/zh/)
@@ -22,10 +22,10 @@
 
 ## AeroTest 是什么与核心设计哲学
 
-**AeroTest** 是为 AI 时代重新设计的单文件零依赖三端真机测试与诊断基础设施，建立在四项核心工程判断之上：
+**AeroTest** 是为 AI 时代重新设计的单文件零依赖移动真机测试与诊断基础设施，建立在四项核心工程判断之上：
 
-- **瓶颈在真机执行层，而非脚本生成** —— 大模型几秒就能写完移动端代码，真正的缺口是让 AI 与工程师安全、稳定、可审计地操控 Android、iOS (15–26) 与 HarmonyOS NEXT 真实手机，并在验证码/登录断点间通过 4 态互斥锁完成 60fps 人工接管。
-- **真实控件树优先，拒绝盲目截图烧 Token** —— `#E1` 短门牌号 + `snapshotId` 页面指纹护栏兼顾极低 Token 消耗与工业级点击确定性，弹窗瞬变时精准拦截误触；受 `FLAG_SECURE` 保护的黑屏页自动生成 1:1 可交互模拟盖板。
+- **瓶颈在真机执行层，而非脚本生成** —— 大模型几秒就能写完移动端代码，真正的缺口是让 AI 与工程师安全、稳定、可审计地操控 Android、iOS 与 HarmonyOS NEXT 真实手机，并在验证码/登录断点间通过 4 态互斥锁完成 60fps 人工接管。
+- **真实控件树优先，拒绝盲目截图烧 Token** —— `#E1` 短门牌号 + `snapshotId` 页面指纹护栏兼顾极低 Token 消耗与工业级点击确定性，弹窗瞬变时精准拦截误触；密码与支付黑屏保护页自动生成 1:1 可交互模拟盖板，实现密码页安全模拟点击。
 - **一次探索，沉淀为确定性工程资产** —— AI 自由探索跑通后一键固化为声明式 YAML 用例与多机套件，纳入四阶测试工程中心与严格三态门禁（`通过 / 失败 / 未测`）。
 - **极致轻量单二进制 × 生态开放共建** —— 零外部运行环境与数据库依赖，单文件 30 秒即起；核心引擎稳定演进，外围 TypeScript 插件 SDK 与双栖 `SKILL.md` 全面 MIT 开源。
 
@@ -35,25 +35,27 @@
 
 ## 产品预览
 
-### 1. AI 三联总控台（`1:1:1` 渐进式三联屏）
-左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布与 4 态互斥人工接管，右侧实时控件树与沙箱插件槽，支持一键切换经典模式。
+### 1. AI 三联总控台与高自由度工作台
+左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布与 4 态互斥人工接管，右侧实时控件树与沙箱插件槽。
 
-![AI 三联总控台](./docs-site/public/screenshots/01-ai-workbench.webp)
+专为高频调试打磨的高自由度交互体验：渐进式 `1:1:1` 分屏展开、居中抓手无级拖拽调宽、双击抓手一键均分复位、侧栏贴边最小化收纳、真机画面副屏飞出独立窗口，以及 AI 工作台与经典模式随时一键自由切换。
+
+![AI 三联总控台](./docs-site/public/screenshots/01-ai-workbench.png)
 
 ### 2. 四阶测试工程中心
 左侧编排声明式 YAML 用例、右侧联动真机实时预览；支持多机套件三态门禁（`通过 / 失败 / 未测`）、纯 Go 视觉回归基线对比、Cron 定时巡检与飞书/钉钉/企业微信/Slack 告警。
 
-![四阶测试工程中心](./docs-site/public/screenshots/02-engineering-studio.webp)
+![四阶测试工程中心](./docs-site/public/screenshots/02-engineering-studio.png)
 
-### 3. 三端真机矩阵
-在一个工作台中统一纳管 Android、iOS (15–26) 与 HarmonyOS NEXT 物理真机，提供亚 40ms H.264 远控、多机并发装包（`.apk`/`.ipa`/`.hap`）、1 控 N 同步镜像墙与 6 态断连自愈看门狗。
+### 3. 多平台真机矩阵
+在一个工作台中统一纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，提供亚 40ms H.264 远控、多机并发装包（`.apk`/`.ipa`/`.hap`）、1 控 N 同步镜像墙与 6 态断连自愈看门狗。
 
-![三端真机矩阵](./docs-site/public/screenshots/03-device-hub.webp)
+![多平台真机矩阵](./docs-site/public/screenshots/03-device-hub.png)
 
 ### 4. 深度诊断实验室
 无需 Root 手机，实时联动 CPU、PSS 内存、渲染 FPS/Jank 与电池温度示波曲线、USB 零配抓包、自然语言接口 Mock、6 档出海弱网预设与一键脱敏 AI 故障取证包。
 
-![深度诊断实验室](./docs-site/public/screenshots/04-diagnostics-lab.webp)
+![深度诊断实验室](./docs-site/public/screenshots/04-diagnostics-lab.png)
 
 ---
 
@@ -83,7 +85,7 @@ aerotest upgrade
 
 ### 第二步：插上手机，浏览器直连
 
-浏览器访问 **`http://127.0.0.1:8080`**（本机回环默认免密直进），插入 Android、iOS 或 HarmonyOS NEXT 真机即可立即远控。遇到驱动或环境异常可随时运行 `aerotest doctor` 一键体检。
+浏览器访问 **`http://localhost:8080`**（本机默认免密直进），插入 Android、iOS 或 HarmonyOS NEXT 真机即可立即远控。遇到驱动或环境异常可随时运行 `aerotest doctor` 一键体检。
 
 ### 第三步：接入你的 AI 编程工具
 
@@ -95,21 +97,21 @@ aerotest skill install --target cursor
 aerotest devices --json
 ```
 
-> 如需查看 Docker 容器部署、局域网共享、HTTPS 反向代理配置或双模 `?embed=1` `iframe` 嵌入详细参数，请查阅 [官方中文文档](https://yingshuaichen.github.io/aerotest/zh/guide/getting-started)。
+> 如需查看 Docker 容器部署、局域网共享、HTTPS 反向代理配置或整站/单页无框嵌入详细参数，请查阅 [官方中文文档](https://yingshuaichen.github.io/aerotest/zh/guide/getting-started)。
 
 ---
 
 ## 版本与下载
 
-AeroTest 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，插件/技能/生态 MIT 开源）** 架构：所有版本共享同一个单文件二进制，通过离线 Ed25519 许可证（`AERO1`）原地解锁能力，升级无需重装或迁移数据。
+AeroTest 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，插件/技能/生态 MIT 开源）** 架构：所有版本共享同一个单文件二进制，通过离线许可证原地升级解锁能力，无需重装或迁移数据。
 
 | 能力域 | `Personal` 个人免费版 | `Team` 敏捷团队版 | `Enterprise` 企业旗舰版 |
 | :--- | :--- | :--- | :--- |
-| **激活方式** | 永久免费、零催费弹窗 + **一键 14 天 Team 免费试用** | 离线 Ed25519 `AERO1` 密钥 | 离线 Ed25519 `AERO1` 集群密钥 |
-| **访问与设备配额** | `127.0.0.1` 本机单人 · 最多 **2 台** USB 真机 | `0.0.0.0` 局域网多人协同 · 单机最多 **15 台** 真机 | 跨机房无限集群 · PG/Redis HA · K8s |
+| **激活方式** | 永久免费 + **内置一键 14 天团队版免费试用** | 离线许可证原地升级 | 离线集群许可证原地升级 |
+| **访问与设备配额** | 仅限本机使用 · 最多连接 **2 台** USB 真机 | 支持局域网团队协作 · 单机最多 **15 台**真机 | 跨机房无限集群 · PG/Redis HA · K8s |
 | **AI、CLI 与 MCP** | 完整 AI 工作台（免费兜底 + BYOK）· 本机 CLI/MCP | 团队共享模型 · 团队 Skill 库 · 局域网 CLI/MCP | 内网私有大模型网关 · 5 级 RBAC · 审计日志 |
-| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整四阶工程中心 · 套件三态门禁 · Cron 巡检 · 群告警 | 多租户隔离 · 跨机矩阵分片 · 纯 Go `/wd/hub` W3C WebDriver 网关 |
-| **嵌入与安全护机** | 本机 `?embed=1` 预览 · `doctor` · `FLAG_SECURE` 模拟盖板 | 内网整站/无框 `iframe` 嵌入 · 电池超温自动暂停巡检 | `hideBranding` 白标去角标 · 智能 PDU 断电护机 · SSO 盲水印 |
+| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整四阶工程中心 · 套件三态门禁 · Cron 巡检 · 群告警 | 多租户隔离 · 跨机矩阵分片 · 纯 Go W3C WebDriver 兼容网关 |
+| **嵌入与安全护机** | 本机无框嵌入预览 · `doctor` · 密码页安全模拟点击 | 整站与单页无框嵌入 · 电池超温自动暂停巡检 | 白标去角标嵌入 · 智能 PDU 断电护机 · SSO 与盲水印 |
 
 ### 正式版二进制直链下载（`v1.0.1`）
 
@@ -131,7 +133,7 @@ AeroTest 采用 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发�
 - **TypeScript 插件 SDK**（[`sdk/`](./sdk/)）：包含 `plugin-runtime.d.ts` 与零依赖 `plugin-client.ts`，10 分钟即可构建第三栏沙箱 `iframe` 业务辅助面板。
 - **官方插件示例**（[`plugins/`](./plugins/)）：内置 `i18n-inspector` 多语种文案截断走查等参考插件与热加载说明。
 - **内外部双栖 Skill 库**（[`skills/`](./skills/)）：涵盖外部 AI 编程工具 `SKILL.md` 及首屏弹窗清理、弱网 502 走查、崩溃与网络根因定位、发版前多人设巡检等内部模板。
-- **CI 与嵌入示例**（[`examples/`](./examples/)）：GitHub Actions 真机回归流水线、双模 `?embed=1` 对比演示页及声明式 YAML 用例模板。
+- **CI 与嵌入示例**（[`examples/`](./examples/)）：GitHub Actions 真机回归流水线、整站与单页无框嵌入对比演示页及声明式 YAML 用例模板。
 
 ---
 

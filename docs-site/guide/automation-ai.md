@@ -2,7 +2,7 @@
 
 Scale from single-phone debugging to 4-stage YAML test engineering, multi-device fleet verification, transparent remote device tunneling, and deterministic CI pipelines.
 
-![4-Stage Test Engineering Studio](/screenshots/02-engineering-studio.webp)
+![4-Stage Test Engineering Studio](/screenshots/02-engineering-studio.png)
 
 ---
 

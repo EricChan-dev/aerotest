@@ -31,7 +31,7 @@
 | `GET` / `POST` | `/api/v1/devices/{serial}/preview` | 读取或刷新设备实时缩略图 |
 | `GET` / `POST` / `DELETE` | `/api/v1/devices/{serial}/apps`（`/install`、`/{pkg}/launch`、`/{pkg}/stop`、`/{pkg}`） | 查询、安装（`.apk`/`.ipa`/`.hap`）、启停与卸载应用 |
 | `POST` | `/api/v1/devices/{serial}/files` | 上传测试文件至设备下载目录 |
-| `GET` | `/api/v1/devices/{serial}/ui-hierarchy` | 获取三端统一 UI 控件树 |
+| `GET` | `/api/v1/devices/{serial}/ui-hierarchy` | 获取多平台统一 UI 控件树 |
 | `GET` | `/api/v1/devices/{serial}/logcat` · `/shell` · `/webview/cdp` | **[WS]** 实时日志（`logcat`/`hilog`）、Shell 终端与 WebView CDP |
 | `POST` | `/api/v1/devices/{serial}/ios/wda/launch` | macOS 本机一键托管启动 iOS WDA |
 | `GET` | `/api/v1/devices/{serial}/tunnel` | **[WS]** 透明远程真机隧道（`adb` / `ios_wda` / `harmony_hdc`） |
@@ -81,7 +81,7 @@
 | :--- | :--- |
 | **`up`** | `aerotest up [--listen 127.0.0.1:8080]` *（启动工作台；`Team` 局域网共享可指定 `--listen 0.0.0.0:8080`）* |
 | **`doctor`** | `aerotest doctor [--json]` *（一键检测 USB 驱动、ADB/iOS/HDC 工具链与主机健康状态）* |
-| **`devices`** | `aerotest devices [--json]` *（以结构化 JSON 查询在线三端真机）* |
+| **`devices`** | `aerotest devices [--json]` *（以结构化 JSON 查询在线移动真机）* |
 | **`skill install`** | `aerotest skill install [--target cursor\|claude-code\|codex\|trae\|antigravity] [<slug>]` *（安装双栖 `SKILL.md`）* |
 | **`run`** | `aerotest run <file.yaml> [--server URL] [--token TOK] [--serial s1,s2] [--wait] [--junit report.xml]` *（退出码：`0` 通过、`1` 失败、`2` 参数/连接错误）* |
 | **`mcp`** | `aerotest mcp [--server URL] [--token TOK] [--workspace WS]` *（stdio JSON-RPC 代理）* |

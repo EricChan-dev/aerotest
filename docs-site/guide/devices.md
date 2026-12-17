@@ -21,7 +21,7 @@ If screen streaming works but touch taps do not respond:
 
 ## iOS (Physical iPhone & iPad)
 
-AeroTest discovers USB-connected iOS devices natively and includes a **1-click managed WebDriverAgent (WDA) launcher** on macOS.
+AeroTest natively discovers USB-connected iOS devices — compatible with mainstream legacy models through the latest iOS releases — and includes a **1-click managed WebDriverAgent (WDA) launcher** on macOS.
 
 1. Connect your iPhone/iPad via USB and tap **Trust This Computer**.
 2. On iOS 16+, enable **Settings → Privacy & Security → Developer Mode**.
