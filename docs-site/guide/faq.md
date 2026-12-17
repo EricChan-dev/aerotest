@@ -6,7 +6,7 @@ Quick answers to the most common questions on installation formats, offline edit
 
 ## 1. Single-File Binary vs. Desktop Installer: Which Should I Choose?
 
-AeroTest v1.1.0 ships both a **unified single-file binary (`aerotest`)** and **native desktop installers** powered by the exact same core engine:
+AeroTest v1.2.1 ships both a **unified single-file binary (`aerotest`)** and **native desktop installers** powered by the exact same core engine:
 
 | Format | Best For | Key Advantages |
 | :--- | :--- | :--- |
@@ -93,5 +93,5 @@ AeroTest includes atomic in-place self-updates verified against `SHA256SUMS.txt`
 ## 8. Can I Use AeroTest Without Configuring Any LLM API Key?
 
 Yes — in two zero-config ways:
-1. **Built-in Free Fallback Quota**: AeroTest v1.1.0 includes a free fallback model quota right out of the box for natural-language driving and 1-click AI auto-diagnosis.
+1. **Built-in Free Fallback Quota**: AeroTest v1.2.1 includes a free fallback model quota right out of the box for natural-language driving and 1-click AI auto-diagnosis.
 2. **Use Your Existing AI Coding IDE**: Run `aerotest skill install --target cursor` (or `claude-code`, `codex`, `trae`, `antigravity`) or connect via MCP to drive physical devices directly through your IDE's existing model subscription.

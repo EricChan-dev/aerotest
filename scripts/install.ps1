@@ -99,7 +99,7 @@ if ($Version -eq "latest") {
     $ReleasePrefix = "$Repo/releases/download/v$CleanVer"
     $ArchiveName = "aerotest-v$CleanVer-windows-$Arch.zip"
   } else {
-    throw "Failed to resolve latest release tag from https://api.github.com/repos/$Repo/releases/latest. Set `$env:AEROTEST_VERSION='v1.1.0' and retry."
+    throw "Failed to resolve latest release tag from https://api.github.com/repos/$Repo/releases/latest. Set `$env:AEROTEST_VERSION='v1.2.1' and retry."
   }
 } else {
   $CleanVer = $Version.TrimStart("v")

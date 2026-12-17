@@ -4,16 +4,25 @@ Track official AeroTest releases, new capabilities, and reliability hardening. U
 
 ---
 
-## v1.2.0 (Upcoming)
+## v1.2.1
 
-**Theme: Simplified Chinese Default, Auto-Open Browser on Launch, Persistent Media Capture & Live 60fps Studio Recording**
+**Theme: Project Page & Multi-Mode Element Library, Element-First Recorder Reuse, Global Font Size & Real-Device QA Polish**
 
-### New Features & Experience Upgrades
-- **Simplified Chinese Default with 1-Click English Toggle**: Fresh startups now default to Simplified Chinese while keeping a 1-click toggle to English in the top-right header.
-- **Auto-Open Browser on `aerotest up`**: Automatically opens your default browser once the local server is ready; pass `--no-open` in headless or CI environments to suppress opening a browser.
-- **Persistent Remote-Control Screenshots, Recordings & Sharing**: Capture screenshots and screen recordings directly from the remote-control canvas with automatic persistence under `~/.aerotest/` (or Docker `/data` volume) plus 1-click download and sharing.
-- **Upgraded Live Test Recorder**: Adds **automatic app-launch detection**, **consecutive text-input coalescing**, **drag-and-drop step reordering**, and **full assertion event recording** for cleaner, production-ready YAML scripts.
-- **Live 60fps Device Canvas Linked in Test Studio**: The right-hand pane of 4-Stage Test Engineering Studio now stays linked to a live 60fps real-device screen for true WYSIWYG authoring, recording, and step debugging.
+> Supersedes `v1.2.0` — bundles all 28 real-device QA stability fixes and UX upgrades since `v1.1.0` together with `v1.2.1`'s new Page & Multi-Mode Element Library and Global Font Size capabilities.
+
+### New Features
+- **Project → Page Library → Multi-Mode Element Library**:
+  - **Manual & One-Click AI Page Capture**: Organize reusable UI pages manually (create, edit, mark common pages, and safely delete pages by moving elements into **Ungrouped** without data loss) or capture an entire live screen in one click — automatically saving a page cover, filtering interactive elements, cropping element thumbnails, generating semantic names via AI (with zero-config heuristic fallback), previewing deduplication (`New / Existing / Update`), and batch-saving into the project.
+  - **Multi-Mode Element Persistence & Execution**: Save elements as Structured Locators (`id` / `accessibilityId` / `text` / `xpath`), **Pure-Go Cropped Element Snapshot Image Matching** (`image_only`, zero CGo/OpenCV dependency), or **Dual-Mode Resilience** (`locator_first` with automatic cropped-snapshot image fallback before invoking the AI healer).
+- **Automation Recorder Element-Library-First Reuse**: Automatically matches recorded taps and inputs against the active project's Element Library first (displaying a reuse badge inline), crops snapshots for unmatched new elements, and offers one-click batch-saving of newly captured elements into the Page Library when saving a test case.
+- **Global Font Size Setting**: Added 3 global typography presets in the top bar — **Compact (`92%`)**, **Standard (`100%`)**, and **Large (`112%`)** — persisted locally without affecting remote-control canvas touch coordinates or split-pane layout ratios.
+
+### Studio, UX & Stability Upgrades (since v1.1.0)
+- **Simplified Chinese Default & Light/Dark Theme Polish**: Fresh startups now default to Simplified Chinese with a 1-click EN/ZH toggle in the top-right header, paired with refined Light/Dark contrast and readability across the console.
+- **Upgraded Live Automation Recorder**: Expanded coverage to 15+ event types with **automatic app-launch detection**, **continuous text-input aggregation**, **drag-and-drop step reordering**, and **full assertion event recording**.
+- **Live 60fps Device Canvas Linked in Test Studio**: The right-hand pane of the 4-Stage Test Engineering Studio stays linked to a live 60fps real-device screen for true WYSIWYG authoring, recording, and breakpoint debugging.
+- **Persistent Screen Recording & Media History Library**: Capture screenshots and screen recordings directly from the remote-control canvas with automatic persistence under `~/.aerotest/` (or Docker `/data` volume), browsable history, and 1-click download/sharing.
+- **Auto-Open Browser on `aerotest up` & 28 Real-Device QA Fixes**: Automatically opens your default browser once the local server is ready (pass `--no-open` in headless or CI environments), along with 28 real-device stability, streaming, and workflow fixes.
 
 ---
 

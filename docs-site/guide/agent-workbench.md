@@ -1,6 +1,6 @@
 # AI Omni-Workbench (`⌘2`)
 
-The **AI Omni-Workbench** is AeroTest v1.1.0's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
+The **AI Omni-Workbench** is AeroTest v1.2.1's progressive **`1:1:1` tri-pane console**: start from a clean, centered natural-language command canvas, expand the live 60fps device screen and the right-hand inspector/plugin slot on demand, and switch seamlessly between **AI Workbench** and **Classic Mode**.
 
 ![AI Omni-Workbench](/screenshots/01-ai-workbench.png)
 
@@ -21,6 +21,7 @@ Built for all-day debugging comfort across single-screen and multi-monitor desks
 - **Edge-Dock Minimize**: Collapse side panels flush to the screen edge whenever you want maximum canvas space.
 - **Secondary Display Pop-Out**: Detach the live 60fps phone canvas into an independent window and move it onto a secondary monitor alongside your IDE.
 - **Instant AI / Classic Mode Switch**: Switch freely between AI Workbench and Classic remote-control mode without interrupting the active device session.
+- **Global Font Size Setting**: Choose between **Compact (`92%`)**, **Standard (`100%`)**, and **Large (`112%`)** typography presets directly from the top bar (persisted locally without affecting remote canvas touch coordinates or split-pane ratios).
 
 ---
 
@@ -61,7 +62,7 @@ Pane 3 is an open extension slot powered by the MIT [`sdk/plugin-runtime.d.ts` &
 
 ## 5. Model Setup: Free Fallback + BYOK
 
-- **Zero-Config Free Fallback**: Fresh AeroTest v1.1.0 installations include a built-in free fallback model quota so you can experience natural-language testing right after `aerotest up`.
+- **Zero-Config Free Fallback**: Fresh AeroTest v1.2.1 installations include a built-in free fallback model quota so you can experience natural-language testing right after `aerotest up`.
 - **BYOK (Bring Your Own Key)**: Open **AI Config** to connect OpenAI, DeepSeek, Qwen, Gemini, or private **Ollama / vLLM** endpoints.
 - **Team & Enterprise**: `Team` unlocks shared team model profiles; `Enterprise` adds private LLM gateway routing and full audit logs.
 

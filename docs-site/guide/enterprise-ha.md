@@ -1,6 +1,6 @@
 # Editions & Enterprise HA
 
-AeroTest v1.1.0 uses a transparent **Core-Closed, Ecosystem-Open** architecture: **one unified `aerotest` binary** ships all tiers (`Personal`, `Team`, and `Enterprise`) and upgrades in place via offline licenses — no reinstallation or data migration required. All surrounding ecosystem packages (TypeScript Plugin SDK, official plugins, Dual-Habitat `SKILL.md` catalog, and CI/embed examples) are MIT open source at [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest).
+AeroTest v1.2.1 uses a transparent **Core-Closed, Ecosystem-Open** architecture: **one unified `aerotest` binary** ships all tiers (`Personal`, `Team`, and `Enterprise`) and upgrades in place via offline licenses — no reinstallation or data migration required. All surrounding ecosystem packages (TypeScript Plugin SDK, official plugins, Dual-Habitat `SKILL.md` catalog, and CI/embed examples) are MIT open source at [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest).
 
 ---
 
@@ -29,5 +29,5 @@ AeroTest v1.1.0 uses a transparent **Core-Closed, Ecosystem-Open** architecture:
 
 ## Request a Team / Enterprise License or POC
 
-- **Instant Trial**: Click **Start 14-Day Team Trial** directly inside AeroTest v1.1.0.
+- **Instant Trial**: Click **Start 14-Day Team Trial** directly inside AeroTest v1.2.1.
 - **Commercial Contact**: Email [chenyingshuaieric@gmail.com](mailto:chenyingshuaieric@gmail.com) with your approximate device count, deployment topology (LAN / on-prem / air-gapped), and target platforms.

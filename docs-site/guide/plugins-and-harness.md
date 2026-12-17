@@ -1,6 +1,6 @@
 # Plugins SDK & Seamless System Embedding
 
-AeroTest v1.1.0 follows a **Core-Closed, Ecosystem-Open** philosophy built around three ecosystem pillars:
+AeroTest v1.2.1 follows a **Core-Closed, Ecosystem-Open** philosophy built around three ecosystem pillars:
 
 1. **UI Extension Plugins (3rd-Pane Sandbox Slot)**: Use the lightweight MIT TypeScript Plugin SDK to build and mount custom panels in 10 minutes — multi-language copy audits, test-data generators, environment switchers, and analytics validators;
 2. **Community-Driven Device & Scenario Evolution**: Grow community plugins, patrol skill templates, and evolving device/ROM compatibility rule packs together under MIT;
