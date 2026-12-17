@@ -44,15 +44,17 @@ Built for high-freedom ergonomics: progressive split-pane expansion, centered-ha
 
 ![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.png)
 
-### 2. 4-Stage Test Engineering Studio
-- **Manual authoring & auto-recording side by side**: Visually compose steps or edit declarative YAML on the left paired with a **live 60fps real-device screen on the right**, record semantic scripts automatically while tapping a phone (with **automatic app-launch detection, consecutive text-input coalescing, drag-and-drop step reordering, and full assertion events**), or export directly from an AI run.
-- **Manual & AI-generated assertions**: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically.
-- **Concurrent multi-device suites & strict gates**: Select any number of real phones to run suites concurrently, debug with "Run From This Step" and step disable toggles, enforce 3-state release gates (`passed / failed / not_tested`), compare pure-Go visual baselines, schedule Cron patrols, and push Feishu/DingTalk/WeCom/Slack alerts.
+### 2. Script Automation Recording, Dual-Mode Playback & 4-Stage Studio *(Foundation for 1-to-N & Batch Automation)*
+**Record once on 1 device → reuse your Page & Element Library → replay deterministically across N devices.** Script recording and dual-mode playback form the core foundation for AeroTest's 1-to-N multi-device orchestration, batch operations, and unattended batch automation:
+- **Zero-code 15+ event recording on real devices**: Operate one physical phone naturally on the live 60fps right-hand canvas while AeroTest captures semantic steps on the left — including **smart Launcher-to-`launchApp` upgrade**, **continuous `inputText` + backspace aggregation**, swipe/longPress/keyEvent, **drag-and-drop step reordering**, and **one-click visibility/text assertions** — alongside manual YAML editing or 1-click export from AI explorations.
+- **Element-Library-First reuse & batch save**: Every tap and input automatically queries your Project's **Page Library & Element Library** first (reusing existing elements with an inline badge) and crops snapshots for newly discovered controls so they can be batch-saved into Pages in one click.
+- **Deterministic Dual-Mode Playback (3-tier resilience)**: Replay on any single phone or fan out in parallel across a **1-to-N device matrix** using **Structured Locator → Pure-Go Element Snapshot Image Fallback → AI Self-Healing** (zero CGo/OpenCV dependency).
+- **From one recording to batch automation & CI gates**: One recorded YAML workflow immediately drives **parallel multi-device batch regression** (with "Run From This Step" and step disable toggles), **24/7 scheduled Cron patrols**, **strict 3-state release gates** (`passed / failed / not_tested`), pure-Go visual baselines, and Feishu/DingTalk/WeCom/Slack alerts.
 
 ![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.png)
 
 ### 3. Multi-Platform Device Hub & Adaptive Live Wall
-Manage physical Android (4.4–15+), iOS (mainstream legacy models through the latest iOS), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, **persistent screenshot & screen-recording capture with 1-click sharing**, **built-in remote-control troubleshooting guidance**, concurrent `.apk`/`.ipa`/`.hap` installs, **an adaptive multi-device live wall with 2/3/4-column layout switching (not limited to 2×2) and 1-to-N semantic sync**, and self-healing hardware watchdogs.
+Manage physical Android (4.4–15+), iOS (mainstream legacy models through the latest iOS), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, **persistent screenshot & screen-recording capture with 1-click sharing**, **built-in remote-control troubleshooting guidance**, concurrent `.apk`/`.ipa`/`.hap` installs, **an adaptive multi-device live wall with 2/3/4-column layout switching (not limited to 2×2) and 1-to-N semantic sync** powered by the same recording & playback engine, and self-healing hardware watchdogs.
 
 ![Multi-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.png)
 
@@ -69,7 +71,7 @@ Zero-root live CPU, PSS memory, render FPS/Jank, and battery thermal curves sync
 
 ### Option 1: Download Native Desktop App (Recommended, Double-Click to Launch)
 
-Download the desktop installer for your OS from the [Desktop App Installers table](#desktop-app-installers-v110) below (or [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases)) and launch it directly — no terminal required.
+Download the desktop installer for your OS from the [Desktop App Installers table](#desktop-app-installers-v121) below (or [GitHub Releases](https://github.com/yingshuaichen/aerotest/releases)) and launch it directly — no terminal required.
 
 ### Option 2: 1-Line Install & Launch (`curl` / `irm`, Auto-Opens Browser)
 

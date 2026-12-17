@@ -99,7 +99,7 @@ import { withBase } from 'vitepress'
             <ul class="at-showcase-points">
               <li><strong>Plug-and-play multi-platform coverage</strong>: Native support for Android (4.4–15+), iOS (from mainstream legacy models to the latest iOS with 1-click managed WDA on macOS), and HarmonyOS NEXT, backed by a 6-state self-healing hardware watchdog and built-in remote-control anomaly guidance.</li>
               <li><strong>Sub-40ms 60fps remote control &amp; media capture</strong>: Smooth low-latency control with <strong>persistent screenshot &amp; screen-recording capture and 1-click sharing</strong>, concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, batch app resets, and transparent remote device tunnels.</li>
-              <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid with <strong>2/3/4-column layout switching</strong> (not capped at 2×2), drive one master while followers replicate actions semantically, and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
+              <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid with <strong>2/3/4-column layout switching</strong> (not capped at 2×2), drive one master while followers replicate actions semantically — powered by the same script recording &amp; dual-mode playback foundation — and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
               <li><strong>Built-in Deep Diagnostics Lab</strong>: Zero-root live CPU, PSS memory, FPS/Jank, and thermal curves paired with USB zero-config HTTP/HTTPS capture, SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics packs.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Coverage →</a>
@@ -161,22 +161,22 @@ import { withBase } from 'vitepress'
         <!-- 04 -->
         <div class="at-showcase-item is-reversed">
           <div class="at-showcase-copy">
-            <div class="at-showcase-kicker">04 · TEST ENGINEERING &amp; DELIVERY</div>
-            <h3>4-Stage Test Engineering Studio &amp; CI Gates</h3>
+            <div class="at-showcase-kicker">04 · RECORDING, DUAL-MODE PLAYBACK &amp; TEST ENGINEERING</div>
+            <h3>Script Recording, Dual-Mode Playback &amp; 4-Stage Studio</h3>
             <p class="at-showcase-lead">
-              Unify visual authoring, live recording, and AI explorations into maintainable suites that run concurrently across any device selection and gate every release.
+              The core foundation for 1-to-N multi-device orchestration, batch operations, and batch automation: <strong>Record Once on 1 Device → Reuse Page/Element Library → Dual-Mode Playback → 1-to-N &amp; CI Automation</strong>.
             </p>
             <ul class="at-showcase-points">
-              <li><strong>Manual authoring &amp; live auto-recording side by side</strong>: Build steps visually or edit declarative YAML on the left paired with a <strong>live 60fps real-device screen on the right</strong>, record semantic scripts automatically while tapping a phone (with <strong>automatic app-launch detection, consecutive text-input coalescing, drag-and-drop reordering, and full assertion events</strong>), or export directly from an AI run.</li>
-              <li><strong>Manual assertions &amp; AI-generated assertions</strong>: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically during exploration.</li>
-              <li><strong>Concurrent execution on any device fleet &amp; fast debugging</strong>: Select any number of real phones to run suites concurrently, and iterate rapidly with "Run From This Step", per-step disable toggles, and temporary environment overrides.</li>
-              <li><strong>Strict 3-state release gates &amp; 24/7 patrols</strong>: Enforce <code>passed</code> / <code>failed</code> / <code>not_tested</code> gates to eliminate false greens, emit JUnit reports for CI/CD, and run pure-Go visual baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
+              <li><strong>15+ event &amp; assertion auto-recording on real phones</strong>: Operate a live 60fps phone naturally instead of hand-writing brittle scripts — capturing <strong>smart Launcher-to-<code>launchApp</code> upgrade</strong>, <strong>continuous <code>inputText</code> + backspace aggregation</strong>, swipe/longPress/keyEvent, <strong>drag-and-drop step reordering</strong>, and one-click visibility/text assertions alongside visual/YAML editing or AI export.</li>
+              <li><strong>Element-Library-First reuse &amp; one-click batch save</strong>: During recording, every tap or input queries your Project's <strong>Page Library &amp; Element Library</strong> first (reusing existing controls with an inline badge) and crops snapshots for newly discovered controls so you can batch-save them into Pages in one click.</li>
+              <li><strong>Deterministic Dual-Mode Playback (3-tier resilience)</strong>: Replay on a single phone or fan out in parallel across a <strong>1-to-N multi-device matrix</strong> via <strong>Structured Locator → Pure-Go Element Snapshot Image Fallback → AI Self-Healing</strong> — zero CGo/OpenCV dependency.</li>
+              <li><strong>One recording → batch automation, patrols &amp; strict CI gates</strong>: Turn one YAML recording into concurrent multi-device suites (with "Run From This Step" and step disable toggles), <strong>24/7 scheduled Cron patrols</strong>, strict 3-state release gates (<code>passed</code> / <code>failed</code> / <code>not_tested</code>), JUnit reports, pure-Go visual baselines, and Feishu / DingTalk / WeCom / Slack alerts.</li>
             </ul>
-            <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore Test Engineering &amp; CI →</a>
+            <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore Recording, Dual-Mode Playback &amp; CI →</a>
           </div>
           <div class="at-showcase-media">
             <div class="at-media-frame">
-              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest Test Engineering & Delivery" loading="lazy" />
+              <img :src="withBase('/screenshots/02-engineering-studio.png')" alt="AeroTest Script Recording, Dual-Mode Playback & Test Engineering" loading="lazy" />
             </div>
           </div>
         </div>
