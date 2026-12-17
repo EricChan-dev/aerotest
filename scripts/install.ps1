@@ -11,7 +11,7 @@
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ErrorActionPreference = "Stop"
 
-$Repo = if ($env:AEROTEST_REPO) { $env:AEROTEST_REPO } else { "EricChan-dev/aerotest" }
+$Repo = if ($env:AEROTEST_REPO) { $env:AEROTEST_REPO } else { "yingshuaichen/aerotest" }
 $Version = if ($env:AEROTEST_VERSION) { $env:AEROTEST_VERSION } else { "latest" }
 $InstallDir = if ($env:AEROTEST_INSTALL_DIR) { $env:AEROTEST_INSTALL_DIR } else { Join-Path $HOME ".aerotest\bin" }
 $PrimaryBase = if ($env:AEROTEST_GITHUB_BASE) { $env:AEROTEST_GITHUB_BASE.TrimEnd("/") } else { "https://github.com" }

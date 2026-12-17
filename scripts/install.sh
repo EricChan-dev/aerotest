@@ -11,7 +11,7 @@
 
 set -eu
 
-REPO="${AEROTEST_REPO:-EricChan-dev/aerotest}"
+REPO="${AEROTEST_REPO:-yingshuaichen/aerotest}"
 VERSION="${AEROTEST_VERSION:-latest}"
 INSTALL_DIR="${AEROTEST_INSTALL_DIR:-$HOME/.aerotest/bin}"
 PRIMARY_BASE="${AEROTEST_GITHUB_BASE:-https://github.com}"

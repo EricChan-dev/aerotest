@@ -1,0 +1,31 @@
+# 版本体系与企业高可用
+
+AeroTest v1.0.0 采用清晰的 **Core-Closed, Ecosystem-Open（核心引擎闭源统一分发，外围生态 MIT 开源）** 架构：**同一个单文件二进制 `aerotest`** 包含全部版本能力（`Personal`、`Team`、`Enterprise`），通过离线 Ed25519 `AERO1` 许可证原地解锁，升级无需重装或迁移数据。周边生态（TypeScript 插件 SDK、官方插件、双栖 `SKILL.md` 技能库与 CI/嵌入示例）全部在 [`yingshuaichen/aerotest`](https://github.com/yingshuaichen/aerotest) 以 MIT 协议开源。
+
+---
+
+## 1. Personal vs. Team vs. Enterprise
+
+| 能力维度 | `Personal` 个人免费版 | `Team` 敏捷团队版 | `Enterprise` 企业旗舰版 |
+| :--- | :--- | :--- | :--- |
+| **激活方式** | 永久免费、零催费弹窗 + **一键 14 天 Team 免费试用** | 离线 Ed25519 `AERO1` 密钥 | 离线 Ed25519 `AERO1` 集群密钥 |
+| **访问与设备配额** | `127.0.0.1` 本机单人 · 最多 **2 台** USB 真机 | `0.0.0.0` 局域网多人协同 · 单机最多 **15 台** 真机 | 跨机房无限集群 · PostgreSQL + Redis HA · Kubernetes |
+| **AI、CLI 与 MCP** | 完整 AI 全域总控台（免费兜底 + BYOK）· 本机 `aerotest --json` CLI 与 MCP | 团队共享模型 · 团队双栖 Skill 库 · 局域网 CLI/MCP | 内网私有大模型网关（`vLLM`/`Ollama`）· **5 级 RBAC** · 不可篡改审计日志 |
+| **测试工程中心** | 单条 YAML 用例创作与本地试跑 | 完整 **四阶测试工程中心** · 套件三态门禁（`通过/失败/未测`）· Cron 巡检 · 群告警 | 多工作区隔离 · 跨机矩阵分片 · 纯 Go `/wd/hub` Appium 兼容网关 |
+| **嵌入与安全护机** | 本机 `?embed=1` 预览 · `aerotest doctor` · `FLAG_SECURE` 1:1 模拟盖板 | 内网 `full`/`chromeless` 嵌入（`at_emb_...`）· 电池超温自动暂停巡检 | `hideBranding=1` 白标去角标 · **智能 PDU 断电护机** · OIDC/LDAP SSO 与盲水印 |
+
+---
+
+## 2. 企业级落地亮点
+
+- **多主机分布式机柜**：将 Android、iOS、鸿蒙手机分散接入多台 Linux 与 Mac mini 节点，通过出向加密 WebSocket 统一汇入由 PostgreSQL + Redis 支撑的无状态高可用集群，彻底突破单机 USB 控制器上限。
+- **全离线内网交付**：无任何外部联网依赖，采用离线签名的 **Ed25519 `AERO1` 许可证**完成校验，并可无缝对接内网 `vLLM` / `Ollama` 私有大模型网关。
+- **存量 Appium 零重写过渡**：把现有 Python/Java/JS Appium 脚本当中的 Hub 地址指向 `https://<aerotest-cluster>/wd/hub` 即可直接跑在 AeroTest 真机集群上，平滑过渡到 AI 总控台与四阶 YAML 门禁。
+- **7×24 硬件防鼓包护机**：实时监测电池温升（`≥ 42°C`）并联动智能 PDU 插座自动断电降温，保护无人值守真机机柜。
+
+---
+
+## 试用与商业授权咨询
+
+- **立即体验**：在 AeroTest v1.0.0 界面内即可一键开启 **14 天 Team 免费试用**。
+- **商业与 POC 咨询**：发送邮件至 [chenyingshuaieric@gmail.com](mailto:chenyingshuaieric@gmail.com)，说明预计纳管真机数量、部署方式（局域网 / 内网离线 / 多机房）与目标平台即可。

@@ -1,6 +1,7 @@
 .DS_Store
-Thumbs.db
 node_modules/
-*.log
-*.tmp
 dist/
+*.log
+docs-site/node_modules/
+docs-site/.vitepress/dist/
+docs-site/.vitepress/cache/

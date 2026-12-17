@@ -28,7 +28,7 @@ jobs:
 
       - name: Install AeroTest CLI (verified via SHA256)
         run: |
-          curl -fsSL https://raw.githubusercontent.com/EricChan-dev/aerotest/main/scripts/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aerotest/main/scripts/install.sh | sh
           echo "$HOME/.aerotest/bin" >> "$GITHUB_PATH"
 
       - name: Verify AeroTest server & connected real devices
