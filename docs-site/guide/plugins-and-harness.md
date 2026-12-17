@@ -1,6 +1,10 @@
 # Plugins SDK & Seamless System Embedding
 
-AeroTest v1.0.1 follows a **Core-Closed, Ecosystem-Open** philosophy: you can extend the **3rd-pane companion slot** inside the AI Omni-Workbench using the MIT TypeScript Plugin SDK, or integrate AeroTest directly into your company's R&D portal or issue tracker via **Seamless System Embedding (Full & Chromeless)**.
+AeroTest v1.0.1 follows a **Core-Closed, Ecosystem-Open** philosophy built around three ecosystem pillars:
+
+1. **UI Extension Plugins (3rd-Pane Sandbox Slot)**: Use the lightweight MIT TypeScript Plugin SDK to build and mount custom panels in 10 minutes — multi-language copy audits, test-data generators, environment switchers, and analytics validators;
+2. **Community-Driven Device & Scenario Evolution**: Grow community plugins, patrol skill templates, and evolving device/ROM compatibility rule packs together under MIT;
+3. **Seamless System Embedding (Full & Chromeless)**: Integrate live device views, the full studio, or test reports directly into your R&D portal, CI dashboard, or issue tracker.
 
 ![Sandboxed 3rd-Pane Plugin Slot](/screenshots/05-plugin-sandbox.png)
 
@@ -10,7 +14,7 @@ AeroTest v1.0.1 follows a **Core-Closed, Ecosystem-Open** philosophy: you can ex
 
 Build a sandboxed 3rd-pane `iframe` companion panel in 10 minutes with zero runtime dependencies using the MIT-licensed SDK in [`sdk/`](https://github.com/yingshuaichen/aerotest/tree/main/sdk):
 
-- [`sdk/plugin-runtime.d.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-runtime.d.ts) — Complete TypeScript type definitions for the `aerotest-plugin-v1` host-to-plugin protocol, UI snapshots (`#E1` + `snapshotId`), device context, and RPC calls.
+- [`sdk/plugin-runtime.d.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-runtime.d.ts) — Complete TypeScript type definitions for the `aerotest-plugin-v1` host-to-plugin protocol, live UI snapshots (button numbers & screen state), device context, and RPC calls.
 - [`sdk/plugin-client.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-client.ts) — Zero-dependency `createAeroTestPluginClient(pluginId, options)` wrapper over `window.parent.postMessage`.
 
 ```ts
@@ -38,10 +42,12 @@ const snapshot = await client.getUISnapshot();
 console.log("Captured nodes:", snapshot.nodes.length);
 ```
 
-### Reference Plugin & Zero-Compile Hot-Loading
+### Reference Plugin, Common Use Cases & Community Co-Building
 
-- Explore the official reference plugin [`plugins/i18n-inspector/`](https://github.com/yingshuaichen/aerotest/tree/main/plugins/i18n-inspector) (live multi-language copy truncation and overflow audit).
-- Plain JSON/YAML plugin manifests can also add AI Workbench presets and internal HTTP tools, and expose them to external AI IDEs under `plugin_<pluginId>__<toolName>` by setting `"exposeToMcp": true`.
+- **Official Reference Plugin**: Explore [`plugins/i18n-inspector/`](https://github.com/yingshuaichen/aerotest/tree/main/plugins/i18n-inspector) (live multi-language copy truncation and overflow audit).
+- **Common Team Plugins**: 1-click test-data generators, staging/canary environment switchers, real-time analytics/tracking validators, and internal bug-filing drawers.
+- **Zero-Compile Hot-Loading & MCP Exposure**: Plain JSON/YAML plugin manifests can also add AI Workbench presets and internal HTTP tools, and expose them to external AI IDEs under `plugin_<pluginId>__<toolName>` by setting `"exposeToMcp": true`.
+- **Device & Scenario Co-Building**: Pull requests for new plugins, QA patrol skills, and evolving device/ROM compatibility rule packs are welcome in the MIT public repository.
 
 ---
 

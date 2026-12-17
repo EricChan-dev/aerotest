@@ -21,7 +21,7 @@ aerotest devices --json
 # 一键体检本机 USB 驱动、工具链与服务健康状态
 aerotest doctor --json
 
-# 采样带 #E1 门牌号与 snapshotId 指纹的精简控件树
+# 获取带极简按钮编号与画面变更校验的实时控件树
 aerotest ui-tree <serial> --json
 
 # 在 CI 流水线中执行声明式 YAML 用例并输出 JUnit 报告
@@ -51,8 +51,8 @@ aerotest skill install first-screen-popup-cleaner
 ```
 
 公开仓 [`skills/`](https://github.com/yingshuaichen/aerotest/tree/main/skills) 中的每一份双栖 `SKILL.md` 均支持双向复用：
-- **外部 AI 编程工具**：自动教会 Agent 使用 `#E1` + `snapshotId` 防误触护栏、`--json` CLI、MCP 权限档位与三态门禁（`passed / failed / not_tested`）。
-- **内部 AeroTest 工作台**：支持一键 `fork` 派生团队专属技能、工作区隔离、`secret: true` 密码参数自动脱敏（`***REDACTED***`），以及无损导入导出（`POST /api/v1/skills/import-md`、`GET /api/v1/skills/{id}/export-md`）。
+- **对外赋能 AI 编程工具**：自动教会 Cursor、Claude Code、Codex、Trae、Antigravity 等 Agent 使用极简按钮编号精准控机、防弹窗误触护栏、`--json` CLI、MCP 权限档位与三态门禁（`passed / failed / not_tested`），实现写完代码直接操作真机验证。
+- **对内沉淀团队测试流程**：在 AeroTest 工作台内一键 `fork` 派生团队专属业务测试流程与发版巡检模板，支持工作区隔离、`secret: true` 密码参数自动脱敏（`***REDACTED***`），以及无损导入导出（`POST /api/v1/skills/import-md`、`GET /api/v1/skills/{id}/export-md`）。
 
 ---
 
@@ -112,9 +112,9 @@ aerotest mcp install --client cursor --uninstall
 | 分组 | 工具名称 | 作用 |
 | :--- | :--- | :--- |
 | **设备与租约** | `list_devices`、`acquire_device_lease`、`release_device_lease` | 列出真机状态、申请/释放 4 态独占控机锁 |
-| **感知与取证** | `capture_screenshot`、`dump_ui_hierarchy`、`read_device_logs`、**`capture_bug_triage_pack`** | 截屏、获取 `#E1` + `snapshotId` 精简控件树、查日志与脱敏取证包 |
+| **感知与取证** | `capture_screenshot`、`dump_ui_hierarchy`、`read_device_logs`、**`capture_bug_triage_pack`** | 截屏、获取带极简编号的实时控件树、查日志与脱敏取证包 |
 | **诊断实验室** | `get_device_performance`、`list_network_requests`、`control_network_capture`、`set_network_throttle`、`upsert_network_mock` | 读性能曲线、启停抓包、切出海弱网与注入接口 Mock |
-| **交互与批量** | `install_app`、`launch_app`、`tap`、`swipe`、`input_text`、`press_key`、**`batch_actions`**、`push_file` | 装包（`.apk`/`.ipa`/`.hap`）、按 `#E1` 点击或单次批量执行 1–20 步动作 |
+| **交互与批量** | `install_app`、`launch_app`、`tap`、`swipe`、`input_text`、`press_key`、**`batch_actions`**、`push_file` | 装包（`.apk`/`.ipa`/`.hap`）、按按钮编号精准点击或单次批量执行 1–20 步动作 |
 | **WebView / H5 CDP** | `list_webviews`、`webview_get_dom`、`webview_inspect_storage`、`webview_click`、`webview_fill`、`webview_navigate`、`webview_eval` | 跨 Android / iOS / 纯血鸿蒙检视与操控混合 H5 页面 |
 | **视觉与定时巡检** | `compare_visual_baseline`、`list_scheduled_patrols`、`trigger_scheduled_patrol` | 比对视觉回归基线并生成热力图；查询或立即触发定时 Cron 巡检 |
 | **接管与沉淀** | `request_human_takeover`、`export_session_to_testcase` | 遇验证码呼叫人工 60fps 接管；将操作记录一键固化为 YAML 用例 |

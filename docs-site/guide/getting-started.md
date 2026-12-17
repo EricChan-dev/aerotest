@@ -70,7 +70,7 @@ aerotest doctor --json
 
 ## 4. Connect Your AI Coding Agent (`aerotest skill install`)
 
-Teach **Cursor, Claude Code, OpenAI Codex, Trae, or Antigravity** how to control real phones with `#E1` + `snapshotId` guardrails in one command:
+Teach **Cursor, Claude Code, OpenAI Codex, Trae, or Antigravity** how to drive real phones with compact button numbering and anti-popup mis-click protection in one command:
 
 ```bash
 # Install the official Dual-Habitat skill into your AI coding agent

@@ -27,7 +27,7 @@
 **AeroTest** is a single-binary, zero-dependency real-device testing and diagnostics platform built for the AI era. It is grounded in four architectural principles:
 
 - **The bottleneck is real-device execution, not code generation** — Large models write mobile code in seconds; the real gap is giving AI and engineers a safe, stable, auditable execution layer over physical Android, iOS, and HarmonyOS NEXT hardware, complete with 4-state control mutex locks and 60fps human takeover on OTP/CAPTCHA flows.
-- **Real UI trees first — no blind screenshot token burn** — Compact `#E1` element handles paired with `snapshotId` page-fingerprint guardrails minimize token cost while rejecting stale clicks during sudden popups. Protected password and payment screens automatically render a 1:1 interactive overlay for safe simulated clicks.
+- **Real UI trees first — no blind screenshot token burn** — **Automatically assigns compact numeric labels (like `#E1`, `#E2`) to every button on screen** so AI taps accurately by number without uploading full screenshots every step; verifies the screen hasn't changed right before each click to block popup mis-clicks instantly; protected password and payment screens automatically render a 1:1 interactive overlay for safe clicks.
 - **Explore once, crystallize into deterministic engineering assets** — Once an AI exploration succeeds, freeze the verified path into declarative YAML cases and multi-device suites governed by a 4-stage Test Engineering Studio and strict 3-state release gates (`passed / failed / not_tested`).
 - **Single zero-dependency binary × open ecosystem** — No external runtimes or databases; start in 30 seconds from one executable while building on an MIT-open TypeScript Plugin SDK and Dual-Habitat `SKILL.md` catalog.
 
@@ -38,19 +38,21 @@
 ## Product Preview
 
 ### 1. AI Omni-Workbench & High-Freedom Workspace
-Drive real phones in natural language with live execution traces, mid-run steering, 4-state mutex takeover on login/CAPTCHA, `#E1` + `snapshotId` mis-click protection, and a sandboxed 3rd-pane plugin slot.
+Drive real phones in natural language with live execution traces, mid-run steering, compact button numbering with instant anti-popup mis-click protection, 4-state mutex takeover on login/CAPTCHA, 1-click YAML export, and a sandboxed 3rd-pane plugin slot.
 
 Built for high-freedom ergonomics: progressive split-pane expansion, centered-handle stepless resizing, double-click equal-split reset, edge-dock panel minimize, secondary-display pop-out windows, and instant switching between AI Workbench and Classic Mode.
 
 ![AI Omni-Workbench](./docs-site/public/screenshots/01-ai-workbench.png)
 
 ### 2. 4-Stage Test Engineering Studio
-Author declarative YAML cases with live device preview, orchestrate multi-device suites with 3-state gates (`passed / failed / not_tested`), compare pure-Go visual regression baselines, schedule Cron patrols, and push ChatOps alerts.
+- **Manual authoring & auto-recording side by side**: Visually compose steps or edit declarative YAML with a live phone preview, record semantic scripts automatically while tapping a real device, or export directly from an AI run.
+- **Manual & AI-generated assertions**: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically.
+- **Concurrent multi-device suites & strict gates**: Select any number of real phones to run suites concurrently, debug with "Run From This Step" and step disable toggles, enforce 3-state release gates (`passed / failed / not_tested`), compare pure-Go visual baselines, schedule Cron patrols, and push Feishu/DingTalk/WeCom/Slack alerts.
 
 ![4-Stage Test Engineering Studio](./docs-site/public/screenshots/02-engineering-studio.png)
 
-### 3. Multi-Platform Device Hub
-Manage physical Android, iOS, and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, batch `.apk`/`.ipa`/`.hap` installs, 1-to-N sync walls, and self-healing hardware watchdogs.
+### 3. Multi-Platform Device Hub & Adaptive Live Wall
+Manage physical Android (4.4–15+), iOS (mainstream legacy models through the latest iOS), and HarmonyOS NEXT devices in one workspace with sub-40ms H.264 remote control, concurrent `.apk`/`.ipa`/`.hap` installs, **an adaptive multi-device live wall (not limited to 2×2) with 1-to-N semantic sync**, and self-healing hardware watchdogs.
 
 ![Multi-Platform Device Hub](./docs-site/public/screenshots/03-device-hub.png)
 
@@ -132,9 +134,9 @@ AeroTest uses a **Core-Closed, Ecosystem-Open** model: one unified binary ships 
 
 This public repository (`yingshuaichen/aerotest`) hosts the MIT-licensed open ecosystem around AeroTest:
 
-- **TypeScript Plugin SDK** ([`sdk/`](./sdk/)) — `plugin-runtime.d.ts` & zero-dependency `plugin-client.ts` for building sandboxed 3rd-pane `iframe` companion panels in 10 minutes.
-- **Official Plugins** ([`plugins/`](./plugins/)) — Reference plugins such as `i18n-inspector` (live multi-language copy truncation audit).
-- **Dual-Habitat Skills** ([`skills/`](./skills/)) — External coding-agent `SKILL.md` skills and built-in exploratory patrol templates (popup cleaner, weak-net 502 walkthrough, crash/network triage, pre-release multi-persona patrol).
+- **UI Extension Plugin SDK** ([`sdk/`](./sdk/) & [`plugins/`](./plugins/)) — Lightweight TypeScript Plugin SDK (`plugin-runtime.d.ts` & zero-dependency `plugin-client.ts`) to build and mount custom 3rd-pane companion panels in 10 minutes (multi-language copy audit `i18n-inspector`, test-data generators, environment switchers, analytics validators).
+- **Dual-Habitat Skills** ([`skills/`](./skills/)) — One `SKILL.md` format to capture internal team QA workflows and release patrols while empowering external AI coding agents (Cursor, Claude Code, Codex, Trae, Antigravity) to verify code directly on physical phones.
+- **Community-Driven Device & Scenario Evolution** — Grow community plugins, patrol templates, and evolving device/ROM compatibility rule packs together under MIT.
 - **CI & Embed Examples** ([`examples/`](./examples/)) — GitHub Actions CI gates, full-site & chromeless embed demo page, and declarative YAML test cases.
 
 ---

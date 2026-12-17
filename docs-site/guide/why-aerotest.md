@@ -42,12 +42,12 @@ A single pure-Go binary (`aerotest`) connects directly to physical **Android, iO
 - **6-state self-healing hardware watchdog** and a **4+1 legacy compatibility ladder** to recover gracefully from USB glitches, restricted ROMs, and older devices.
 - **Built-in Deep Diagnostics Lab** right beside the live screen: zero-root CPU/PSS/FPS/thermal oscilloscopes, USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics bundles.
 
-### Pillar 2: Deterministic `#E1` + `snapshotId` UI-Tree Protocol
+### Pillar 2: Compact Button Numbering & Anti-Popup Mis-Click Protection
 
 AeroTest prioritizes **real native UI hierarchies** (augmented by WebView CDP for hybrid H5 pages) over blind screenshot polling:
 
-- **Compact `#E1` element handles**: Compresses verbose accessibility trees into clean, token-efficient interactive handles so AI agents reason accurately at a fraction of the token cost.
-- **`snapshotId` page-fingerprint guardrail**: Every action binds to the captured `snapshotId`. If a sudden popup, ad countdown, or system dialog alters the screen mid-step, AeroTest rejects the stale click instead of mis-tapping, refreshes the hierarchy, and lets the agent resolve the interruption cleanly.
+- **Automatic numeric labels for every button**: Compresses verbose accessibility trees into clean, short numeric labels (such as `#E1`, `#E2`) so AI simply taps by number — cutting token overhead dramatically without uploading full screenshots on every step.
+- **Pre-click screen-change verification**: Before executing every click, the engine verifies whether the screen still matches the captured state (backed internally by a snapshot identifier). If a sudden popup, ad countdown, or system dialog alters the screen mid-step, AeroTest **immediately blocks the stale click**, refreshes the screen state, and lets AI dismiss the popup cleanly.
 - **1:1 `FLAG_SECURE` interactive overlay**: On protected banking or password screens where hardware video is intentionally blacked out, AeroTest renders a synchronized 1:1 interactive overlay from the live UI tree so verification never goes blind.
 
 ### Pillar 3: Human-in-the-Loop Mutex Takeover

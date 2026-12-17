@@ -1,6 +1,10 @@
 # 插件 SDK 与系统无缝嵌入
 
-AeroTest v1.0.1 遵循 **Core-Closed, Ecosystem-Open** 理念：你既可以使用 MIT 开源的 TypeScript 插件 SDK 在 10 分钟内为 AI 总控台开发**第 3 栏沙箱伴随插件**，也可以通过**系统无缝嵌入（整站与单页无框模式）**，将 AeroTest 直接嵌入企业内部研发门户、CI 看板或工单系统。
+AeroTest v1.0.1 遵循 **Core-Closed, Ecosystem-Open** 理念，依托开放生态重点提供三项核心扩展能力：
+
+1. **UI 扩展插件（第 3 栏沙箱槽）**：开放轻量 MIT TypeScript 插件 SDK，团队 10 分钟即可开发并在工作台第 3 栏挂载专属面板（多语种文案走查、测试造数、环境切流、埋点校验等）；
+2. **持续演进的机型与场景共建**：通过 MIT 开源生态汇集社区插件、行业巡检技能模板以及持续演进的机型/ROM 兼容规则包，让平台能力与设备适配随社区持续生长；
+3. **系统无缝嵌入（整站与单页无框模式）**：将真机实时画面、工作台或测试报告安全嵌入企业研发门户、CI 看板与缺陷工单系统。
 
 ![第 3 栏沙箱插件扩展槽](/screenshots/05-plugin-sandbox.png)
 
@@ -10,7 +14,7 @@ AeroTest v1.0.1 遵循 **Core-Closed, Ecosystem-Open** 理念：你既可以使�
 
 公开仓 [`sdk/`](https://github.com/yingshuaichen/aerotest/tree/main/sdk) 提供零外部依赖的 MIT 开源 TypeScript SDK，专用于构建第 3 栏隔离沙箱插件：
 
-- [`sdk/plugin-runtime.d.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-runtime.d.ts) — 完整的 `aerotest-plugin-v1` 宿主通信协议类型定义，涵盖 `#E1` + `snapshotId` 控件快照、设备上下文与安全 RPC 方法。
+- [`sdk/plugin-runtime.d.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-runtime.d.ts) — 完整的 `aerotest-plugin-v1` 宿主通信协议类型定义，涵盖实时控件快照（按钮编号与页面状态快照）、设备上下文与安全 RPC 方法。
 - [`sdk/plugin-client.ts`](https://github.com/yingshuaichen/aerotest/blob/main/sdk/plugin-client.ts) — 零依赖的 `createAeroTestPluginClient(pluginId, options)` 封装，基于 `window.parent.postMessage` 通信。
 
 ```ts
@@ -38,10 +42,12 @@ const snapshot = await client.getUISnapshot();
 console.log("当前控件总数:", snapshot.nodes.length);
 ```
 
-### 官方示例插件与免编译热加载
+### 官方示例插件、典型扩展场景与社区共建
 
-- 参考官方示例插件 [`plugins/i18n-inspector/`](https://github.com/yingshuaichen/aerotest/tree/main/plugins/i18n-inspector)（实时多语种文案截断与溢出走查）。
-- 纯 JSON/YAML 清单插件同样支持热加载，可向 AI 总控台注入场景预设与内部 HTTP 工具；设置 `"exposeToMcp": true` 即可自动以 `plugin_<pluginId>__<toolName>` 暴露给外部 AI IDE。
+- **官方示例插件**：参考 [`plugins/i18n-inspector/`](https://github.com/yingshuaichen/aerotest/tree/main/plugins/i18n-inspector)（实时多语种文案截断与溢出走查）。
+- **典型团队自定义插件场景**：测试账号一键造数、研发/预发/生产环境切流、客户端埋点事件实时校验、内部缺陷一键提单。
+- **免编译热加载与 MCP 暴露**：纯 JSON/YAML 清单插件同样支持热加载，可向 AI 总控台注入场景预设与内部 HTTP 工具；设置 `"exposeToMcp": true` 即可自动以 `plugin_<pluginId>__<toolName>` 暴露给外部 AI IDE。
+- **机型与场景社区共建**：欢迎在公开仓通过 PR 贡献通用插件、巡检技能模板与后续演进的机型/ROM 兼容规则包，共同完善复杂真机矩阵的适配覆盖。
 
 ---
 

@@ -11,8 +11,8 @@ The **AI Omni-Workbench** is AeroTest v1.0.1's progressive **`1:1:1` tri-pane co
 | Pane | Role | Key Capabilities |
 | :--- | :--- | :--- |
 | **Pane 1 (Left)** | **AI Conversation & Timeline** | Natural-language goals, step-by-step execution trace, live **Steer** mid-run corrections, Dual-Habitat Skill templates, and 1-click **Export YAML**. |
-| **Pane 2 (Center)** | **Live 60fps Device Canvas** | Sub-40ms H.264 stream, visual `#E1` element overlays, protected-screen 1:1 interactive overlay, and instant human takeover. |
-| **Pane 3 (Right)** | **UI Inspector & Sandboxed Plugin Slot** | Live compressed UI hierarchy (`#E1`, bounds, resource IDs), network/log sidecar, or any third-party **sandboxed `iframe` companion plugin** built with the MIT TypeScript Plugin SDK. |
+| **Pane 2 (Center)** | **Live 60fps Device Canvas** | Sub-40ms H.264 stream, visual button-number overlays (like `#E1`), protected-screen 1:1 interactive overlay, and instant human takeover. |
+| **Pane 3 (Right)** | **UI Inspector & Sandboxed Plugin Slot** | Live compressed UI hierarchy (button numbers, bounds, resource IDs), network/log sidecar, or any third-party **sandboxed `iframe` companion plugin** built with the MIT TypeScript Plugin SDK. |
 
 Built for all-day debugging comfort across single-screen and multi-monitor desks:
 
@@ -37,15 +37,15 @@ To guarantee that an AI agent and a human engineer never fight over touch events
 
 ---
 
-## 3. Deterministic `#E1` + `snapshotId` Mis-Click Guardrail
+## 3. Compact Button Numbering & Anti-Popup Mis-Click Protection
 
-Mobile screens change unpredictably — splash ads dismiss, toast banners appear, or permission dialogs pop up right between perception and click. Pure coordinate clicking (`tap(x, y)`) routinely taps the wrong button.
+Mobile screens change unpredictably — splash ads dismiss, toast banners appear, or permission dialogs pop up right between reading the screen and clicking. Pure screenshot + coordinate clicking (`tap(x, y)`) burns tokens on every step and routinely taps the wrong button.
 
-AeroTest solves this with **deterministic `#E1` element handles bound to a `snapshotId` fingerprint**:
+AeroTest solves this with **compact button numbering paired with pre-click screen-change verification**:
 
-1. Every UI tree capture assigns compact handles (`#E1`, `#E2`, ...) and a cryptographic/monotonic `snapshotId`.
-2. When the agent issues `tap(handle="#E1", snapshotId="snap_...")`, the engine verifies that the current screen still matches `snapshotId` (or that the target node's identity and bounds remain valid).
-3. If a sudden popup alters the page mid-step, AeroTest **rejects the stale action instead of mis-clicking**, refreshes the snapshot, and lets the agent handle the popup cleanly.
+1. **Automatic numeric labels for every button**: Each UI tree snapshot assigns short numeric labels (like `#E1`, `#E2`) to every interactive control and records the current screen snapshot ID (`snapshotId`). AI simply clicks by number without uploading full screenshots every step.
+2. **Pre-click screen verification**: When AI issues an action (such as `tap(handle="#E1", snapshotId="snap_...")`), the engine verifies right before tapping that the live screen still matches what AI saw.
+3. **Instant mis-click blocking on popups**: If a sudden popup alters the screen mid-step, AeroTest **immediately blocks the stale click**, refreshes the screen state, and lets AI dismiss the popup cleanly before continuing.
 
 ---
 

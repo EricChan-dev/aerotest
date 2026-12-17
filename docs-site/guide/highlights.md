@@ -1,6 +1,6 @@
 # Craft & Highlights
 
-Great testing tools are defined not only by architecture, but by the daily details that eliminate friction. Below are **10 signature craft highlights** engineered into AeroTest from real-world mobile verification workflows.
+Great testing tools are defined not only by architecture, but by the daily details that eliminate friction. Below are **11 signature craft highlights** engineered into AeroTest from real-world mobile verification workflows.
 
 ---
 
@@ -45,16 +45,25 @@ During automated runs, accidental manual taps break execution, while OTP codes, 
 
 ---
 
-## 5. Smart Popup Dismissal & Stale-Click Guardrails
+## 5. Compact Button Numbering & Anti-Popup Mis-Click Protection
 
-Sudden permission prompts, privacy dialogs, and splash ads are the #1 cause of flaky mobile tests. AeroTest guards against them at two levels:
+Pure screenshot-based AI agents upload full images on every step and guess `(x, y)` pixel coordinates — burning tokens slowly and mis-tapping whenever the layout shifts. AeroTest combines **compact button numbering with pre-click screen-change verification**:
 
-- **Built-In Popup Guard**: Recognizes and dismisses recurring system permissions, update prompts, and splash ads automatically;
-- **Page-Fingerprint Guardrail**: Verifies the live screen fingerprint right before executing an action—if an unexpected popup appeared a millisecond earlier, the stale click is physically blocked and a fresh snapshot is returned.
+- **Automatic Numeric Labels for Every Control**: AeroTest reads the live UI tree and assigns a short numeric label (such as `#E1`, `#E2`) to every interactive button on screen. AI simply picks the number to click accurately — no repeated screenshot token burn.
+- **Instant Mis-Click Blocking When Screens Change**: Right before executing a tap, the engine verifies whether the live screen still matches what AI saw. If an ad, permission dialog, or toast popped up a millisecond earlier, the stale click is blocked immediately and a fresh snapshot is returned so AI can dismiss the popup first.
 
 ---
 
-## 6. Three-Tier Error Cards & 1-Click AI Diagnostics
+## 6. Smart Popup & Splash-Ad Auto-Dismissal
+
+Sudden permission prompts, privacy dialogs, version update banners, and splash ads are the #1 cause of flaky mobile runs:
+
+- **Built-In Popup Guard**: Recognizes and dismisses recurring system permissions, update prompts, and splash ads automatically without cluttering every test case with defensive boilerplate.
+- **Paired With Anti-Mis-Click Protection**: Even when an unseen promo modal appears mid-step, pre-click screen verification blocks wrong taps immediately so the main flow stays clean.
+
+---
+
+## 7. Three-Tier Error Cards & 1-Click AI Diagnostics
 
 Instead of dumping raw stack traces on screen, every error across AeroTest uses a unified three-tier diagnostic card:
 
@@ -64,7 +73,7 @@ Instead of dumping raw stack traces on screen, every error across AeroTest uses 
 
 ---
 
-## 7. Breakpoint Debugging & "Run From This Step"
+## 8. Breakpoint Debugging & "Run From This Step"
 
 Editing a 15-step flow should never force you to replay from step 1 every time. AeroTest's Test Engineering Studio supports iterative debugging out of the box:
 
@@ -72,11 +81,11 @@ Editing a 15-step flow should never force you to replay from step 1 every time. 
 
 - **Disable Individual Steps**: Temporarily toggle steps off while isolating an issue;
 - **Run From This Step**: Start execution directly from any intermediate step against the current screen state;
-- **Flexible Pre-Run Picker & Temporary Overrides**: Choose target devices and apply temporary environment overrides right before running, with automatic cleanup afterward.
+- **Flexible Pre-Run Picker & Temporary Overrides**: Select any number of real devices for concurrent suite runs and apply temporary environment overrides right before running, with automatic cleanup afterward.
 
 ---
 
-## 8. Tri-State Release Gates & Anti-False-Green Checks
+## 9. Tri-State Release Gates & Anti-False-Green Checks
 
 Standard pass/fail flags can hide untested flows or empty network captures behind misleading green badges:
 
@@ -87,7 +96,7 @@ Standard pass/fail flags can hide untested flows or empty network captures behin
 
 ---
 
-## 9. Hotplug Debounce, Hang Auto-Recovery & Black-Screen Watchdog
+## 10. Hotplug Debounce, Hang Auto-Recovery & Black-Screen Watchdog
 
 Engineered for unattended labs and long-running regression suites:
 
@@ -97,7 +106,7 @@ Engineered for unattended labs and long-running regression suites:
 
 ---
 
-## 10. 1-Click Environment Doctor & In-Place Self-Upgrade
+## 11. 1-Click Environment Doctor & In-Place Self-Upgrade
 
 - **Environment Doctor (`aerotest doctor`)**: Checks connected devices, drivers, ports, and thermal health in one command with actionable fixes;
 - **In-Place Self-Upgrade (`aerotest upgrade`)**: Checks for new releases, verifies SHA-256 checksums with mirror fallback, and replaces the binary atomically—also available directly from the Web top bar with one-click restart.

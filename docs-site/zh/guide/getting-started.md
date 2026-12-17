@@ -71,7 +71,7 @@ aerotest doctor --json
 
 ## 4. 接入 AI 编程工具（`aerotest skill install`）
 
-一条命令将带有 `#E1` + `snapshotId` 防误触护栏的双栖技能安装到 **Cursor、Claude Code、Codex、Trae 或 Antigravity**：
+一条命令将内置极简按钮编号控机与防弹窗误触能力的双栖技能安装到 **Cursor、Claude Code、Codex、Trae 或 Antigravity**：
 
 ```bash
 # 安装官方双栖 Skill 到常用 AI 编程工具

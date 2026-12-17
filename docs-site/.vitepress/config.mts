@@ -6,7 +6,6 @@ const enSidebar = [
     items: [
       { text: "What is AeroTest", link: "/guide/why-aerotest" },
       { text: "30-Second Quick Start", link: "/guide/getting-started" },
-      { text: "Craft & Highlights", link: "/guide/highlights" },
     ],
   },
   {
@@ -36,6 +35,12 @@ const enSidebar = [
     ],
   },
   {
+    text: "Craft & Highlights",
+    items: [
+      { text: "11 Craft Highlights", link: "/guide/highlights" },
+    ],
+  },
+  {
     text: "Editions & Security",
     items: [
       { text: "Editions & Enterprise HA", link: "/guide/enterprise-ha" },
@@ -58,7 +63,6 @@ const zhSidebar = [
     items: [
       { text: "什么是 AeroTest", link: "/zh/guide/why-aerotest" },
       { text: "30 秒快速上手", link: "/zh/guide/getting-started" },
-      { text: "细节与亮点合集", link: "/zh/guide/highlights" },
     ],
   },
   {
@@ -85,6 +89,12 @@ const zhSidebar = [
     text: "4. 测试工程化能力",
     items: [
       { text: "四阶测试工程中心、矩阵与 CI", link: "/zh/guide/automation-ai" },
+    ],
+  },
+  {
+    text: "细节与亮点合集",
+    items: [
+      { text: "11 大细节与亮点", link: "/zh/guide/highlights" },
     ],
   },
   {

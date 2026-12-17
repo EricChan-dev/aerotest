@@ -6,13 +6,13 @@ Scale from single-phone debugging to 4-stage YAML test engineering, multi-device
 
 ---
 
-## 1. Multi-Device Batch Ops & 1-to-N Sync Wall
+## 1. Multi-Device Batch Ops & Unlimited 1-to-N Live Wall
 
-Select multiple online Android, iOS, and HarmonyOS NEXT devices in **Device Matrix (`⌘1`)** to:
+Select any number of online Android, iOS, and HarmonyOS NEXT devices in **Device Matrix (`⌘1`)** to:
 
 - **Batch Install & Launch**: Upload one `.apk`, `.ipa`, or `.hap` and install concurrently across selected devices.
 - **Batch Maintenance**: Clear app data, launch/stop apps, return Home, or apply weak-network presets across the fleet.
-- **1-to-N Cross-Platform Sync Mirror Wall**: Operate one master device while follower phones replicate semantic actions simultaneously; any follower that triggers a crash, HTTP `5xx`, or severe frame drop flashes a **red-border alert** with 1-click Bug Forensics.
+- **Adaptive Multi-Device Live Wall & 1-to-N Semantic Sync**: Monitor any number of real phones in an adaptive grid (not limited to 2×2); operate one master device while follower phones replicate actions semantically; any follower that triggers a crash, HTTP `5xx`, or severe frame drop flashes a **red-border alert** with 1-click Bug Forensics.
 
 ---
 
@@ -31,9 +31,14 @@ aerotest connect <DEVICE_SERIAL>
 
 ---
 
-## 3. Deterministic YAML CI Gate (`run`)
+## 3. Case Authoring, Dual-Track Assertions, Concurrent Fleet Runs & CI Gate (`run`)
 
-Turn manual recordings (`12px` semantic recorder) or AI explorations into versioned YAML files and run them in GitHub Actions, GitLab CI, or Jenkins:
+The 4-Stage Test Engineering Studio unifies authoring, assertions, debugging, and multi-device gating:
+
+- **Manual Authoring & Live Auto-Recording Side by Side**: Visually compose steps or edit declarative YAML on the left with a live device preview on the right, automatically record semantic scripts while operating a real phone, or export directly from an AI run.
+- **Manual Assertions & AI-Generated Assertions**: Insert precise assertions manually while recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically during exploration.
+- **Concurrent Execution on Any Device Selection & Fast Debugging**: Select any number of real devices to run suites concurrently, and iterate rapidly with "Run From This Step", per-step disable toggles, and temporary environment overrides.
+- **3-Tier AI Locator Self-Healing & Strict 3-State Gates**: Recovers cleanly from minor UI ID shifts, enforces strict **`passed` / `failed` / `not_tested`** release gates against false greens, and exports offline HTML matrix reports plus JUnit XML for GitHub Actions, GitLab CI, or Jenkins:
 
 ```bash
 aerotest run ./tests/checkout-smoke.yaml \
@@ -48,8 +53,6 @@ aerotest run ./tests/checkout-smoke.yaml \
 | **`0`** | All test cases passed across target devices |
 | **`1`** | One or more assertions failed or timed out |
 | **`2`** | Invalid CLI arguments, YAML syntax, or server connection error |
-
-- Also supports the **4-Stage Test Engineering Studio** (live-preview YAML authoring → multi-device suites with 3-state gates `passed / failed / not_tested` → HTML matrix reports with visual diff heatmaps → CI Webhooks) and **3-tier AI locator self-healing** when UI IDs shift slightly.
 
 ![Multi-Device Suites & 3-State Release Gates](/screenshots/07-suites-and-gates.png)
 

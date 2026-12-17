@@ -39,7 +39,7 @@ import { withBase } from 'vitepress'
         <span class="at-eyebrow">Philosophy · Why AeroTest</span>
         <h2 class="at-section-title">对 AI 时代移动测试的四个核心判断</h2>
         <p class="at-section-subtitle">
-          AeroTest 不是把聊天框贴在投屏窗口旁边，而是围绕“真机执行确定性”与“工程资产沉淀”重新设计的底座。
+          AeroTest 不是在投屏窗口旁贴一个聊天框，而是围绕真机执行确定性与工程资产沉淀打造的测试底座。
         </p>
       </div>
       <div class="at-philosophy-grid">
@@ -54,7 +54,7 @@ import { withBase } from 'vitepress'
           <span class="at-card-index">02 / 确定性感知协议</span>
           <h3>真实控件树优先，拒绝盲目截图烧 Token</h3>
           <p>
-            <code>#E1</code> 短门牌号与 <code>snapshotId</code> 页面指纹护栏，兼顾极低 Token 消耗与工业级点击确定性；遇到密码与支付黑屏保护页自动生成 1:1 可交互模拟盖板，实现密码页安全模拟点击。
+            自动为屏幕上的每个按钮编上极简数字编号（如 <code>#E1</code>、<code>#E2</code>），AI 只需报编号就能精准点击，无需反复上传高清截图烧 Token；操作前自动核对画面是否发生变化，弹窗突然跳出时立刻拦截误点，密码与支付黑屏页自动生成 1:1 可交互模拟盖板。
           </p>
         </article>
         <article class="at-philosophy-card">
@@ -94,12 +94,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">01 · DEVICE COVERAGE &amp; REMOTE CONTROL</div>
             <h3>设备覆盖与实时远控</h3>
             <p class="at-showcase-lead">
-              统一纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，提供亚 40ms 低延迟远控、批量并发操作、1 控 N 同步镜像墙与零 Root 深度诊断。
+              统一纳管 Android、iOS 与 HarmonyOS NEXT 物理真机，提供亚 40ms 流畅远控、任意多机实时同步墙与零 Root 深度诊断。
             </p>
             <ul class="at-showcase-points">
-              <li>零依赖纯 Go 硬件引擎，内置 6 态断连自愈看门狗、多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）与 1 控 N 异常红框预警墙。</li>
-              <li>同源深度诊断实验室：实时采集 CPU、PSS 内存、渲染 FPS / Jank 与电池温度曲线，并支持 Android USB 零配抓包与 SSL Pinning 智能透传。</li>
-              <li>支持自然语言一句话改 Mock、6 档出海弱网预设，以及一键导出自动脱敏的 AI 故障取证包。</li>
+              <li><strong>三端真机即插即用</strong>：原生覆盖 Android（4.4–15+）、iOS（兼容主流老机型与最新系统，macOS 内置 WDA 一键托管）与纯血鸿蒙 HarmonyOS NEXT，纯 Go 引擎内置 6 态断连自愈看门狗。</li>
+              <li><strong>亚 40ms 流畅远控与批量运维</strong>：60fps 低延迟画面操控，支持多机并发装包（<code>.apk</code> / <code>.ipa</code> / <code>.hap</code>）、批量清理数据、强停与远程真机隧道直连。</li>
+              <li><strong>任意多机实时墙与 1 控 N 同步协同</strong>：自适应网格同时监控任意多台真机（不限 2×2 数量），操作一台主机即可让其余从机按语义同步响应，任意设备报错立即红框脉冲预警。</li>
+              <li><strong>同源内置深度诊断实验室</strong>：无需 Root 实时联动 CPU / 内存 / FPS / 电池温度曲线、Android USB 零配抓包与 SSL Pinning 透传、自然语言改 Mock、6 档出海弱网预设及一键脱敏故障取证包。</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/zh/guide/devices')">了解移动真机接入 →</a>
             &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -120,9 +121,10 @@ import { withBase } from 'vitepress'
               左侧自然语言指挥与口头纠偏，中间 60fps 实时真机画布，右侧控件检视与沙箱插件槽，完整打通人机协同闭环。
             </p>
             <ul class="at-showcase-points">
-              <li>4 态控机互斥锁保障人机不抢触控，遇验证码或生物识别 60fps 一键人工接管并断点续跑。</li>
-              <li><code>#E1</code> + <code>snapshotId</code> 双重指纹校验，开屏广告或弹窗瞬变时精准拦截陈旧误触。</li>
-              <li>遇到密码与支付黑屏保护页自动生成 1:1 可交互模拟盖板，实现密码页安全模拟点击。</li>
+              <li><strong>自然语言指挥与运行中随时纠偏</strong>：一句话描述测试目标即可驱动真机执行，过程中可实时发送口头补充指令调整路径，无需中断重来。</li>
+              <li><strong>极简按钮编号精准控机与防弹窗误触</strong>：自动为屏幕上的每个按钮编上极简数字编号（如 <code>#E1</code>、<code>#E2</code>），AI 报编号即可精准点击、省去反复传截图烧 Token；操作前自动核对画面是否变化，弹窗突然跳出时立刻拦截误点。</li>
+              <li><strong>4 态人机互斥与验证码一键接管</strong>：AI 控机时自动防误触，遇到短信验证码、滑块或生物识别自动暂停，点击即可 60fps 人工接管，处理完毕交回 AI 断点续跑。</li>
+              <li><strong>黑屏模拟盖板与探索一键固化</strong>：密码与支付黑屏保护页自动生成 1:1 可交互模拟盖板实现安全模拟点击；探索跑通的链路一键固化为可版本管理的 YAML 回归资产。</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/zh/guide/agent-workbench')">了解 AI 全域总控台 →</a>
           </div>
@@ -138,12 +140,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">03 · OPEN PLUGIN &amp; SKILL ECOSYSTEM</div>
             <h3>开放插件与技能生态</h3>
             <p class="at-showcase-lead">
-              MIT 开源 TypeScript 插件 SDK 赋能第 3 栏沙箱扩展，双栖 <code>SKILL.md</code> 与分级 MCP 打通外部 AI 编程工具，并支持系统无缝嵌入企业研发门户。
+              围绕轻量插件 SDK、双栖技能库与 MIT 开源生态，让团队快速沉淀专属工具、打通外部 AI 编程助手，并与社区共建持续演进的机型与场景能力。
             </p>
             <ul class="at-showcase-points">
-              <li>第 3 栏开放沙箱插件槽，可挂载多语种截断走查（<code>i18n-inspector</code>）、测试造数等业务扩展面板，实时同步设备与选中控件。</li>
-              <li>统一 <code>aerotest --json</code> CLI、34 个分级 MCP 工具与双栖 <code>SKILL.md</code> 技能库，一键直连 Cursor、Claude Code、Codex、Trae 与 Antigravity。</li>
-              <li>支持系统无缝嵌入（整站与单页无框模式），轻松将真机画面或测试报告嵌入企业研发门户与缺陷工单系统。</li>
+              <li><strong>UI 扩展插件（第 3 栏沙箱槽）</strong>：开放轻量 TypeScript 插件 SDK，团队 10 分钟即可开发并在工作台第 3 栏挂载专属面板（多语种文案走查 <code>i18n-inspector</code>、测试造数、环境切流、埋点校验等），实时同步设备与选中控件。</li>
+              <li><strong>双栖 Skill 技能库与外部 AI 编程直连</strong>：同一份 <code>SKILL.md</code> 对内沉淀团队业务测试流程与发版巡检模板，对外无缝赋能 Cursor、Claude Code、Codex、Trae、Antigravity 等 AI 编程工具，结合 CLI 与 34 个分级 MCP 工具直接操控真机验证代码。</li>
+              <li><strong>持续演进的机型与场景共建</strong>：通过 MIT 开源生态汇集社区插件、行业巡检技能模板与持续演进的机型/ROM 兼容规则包，让平台能力与真机适配随社区持续生长。</li>
+              <li><strong>系统无缝嵌入企业门户</strong>：支持整站门户与单页无框模式（<code>layout=full</code> / <code>chromeless</code>）及短效作用域令牌，轻松将真机实时画面或测试报告嵌入企业研发门户、CI 看板与缺陷工单系统。</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/zh/guide/plugins-and-harness')">了解插件 SDK 与系统无缝嵌入 →</a>
             &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -161,12 +164,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">04 · TEST ENGINEERING &amp; DELIVERY</div>
             <h3>测试工程化能力</h3>
             <p class="at-showcase-lead">
-              将单次探索平滑升级为团队级自动化资产：从声明式 YAML 创作、多机套件编排到三态发版门禁、视觉回归与定时巡检。
+              把探索、录制与手工编排统一沉淀为可维护、可批量并发执行的团队级自动化资产，用严格门禁守护每一次发版。
             </p>
             <ul class="at-showcase-points">
-              <li>左侧编排 YAML 用例、右侧联动真机实时预览，支持从 AI 会话或手动录制一键导出。</li>
-              <li>多机套件执行内置严格三态门禁（<code>通过 / 失败 / 未测</code>），原生输出 JUnit 报告接入 CI/CD。</li>
-              <li>内置纯 Go 视觉回归基线对比、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警推送。</li>
+              <li><strong>手动编排与真机自动录制双轨并行</strong>：既支持在左侧可视化编排步骤或直接编辑声明式 YAML（右侧联动真机实时预览），也支持手点真机自动录制生成语义化脚本，或从 AI 探索一键导出。</li>
+              <li><strong>手动插入断言与 AI 自动断言全覆盖</strong>：既支持在录制与编辑时手动插入精准断言（文本、控件状态、网络状态码、视觉基线比对），也支持 AI 探索自动生成验证断言，拒绝静默漏测。</li>
+              <li><strong>任意多机批量并发执行与高效调试</strong>：执行套件前自由勾选任意多台真机批量并发跑测，搭配「从此步开跑」、单步禁用跳过与临时环境覆盖，长链路改一步无需从头重跑。</li>
+              <li><strong>严格三态发版门禁与全天候巡检</strong>：内置严格三态门禁（<code>通过 / 失败 / 未测</code>）杜绝假绿灯，原生输出 JUnit 报告接入 CI/CD，集成纯 Go 视觉回归、Cron 定时巡检与飞书 / 钉钉 / 企业微信 / Slack 告警。</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/zh/guide/automation-ai')">了解测试工程化与 CI 门禁 →</a>
           </div>

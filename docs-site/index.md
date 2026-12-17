@@ -54,7 +54,7 @@ import { withBase } from 'vitepress'
           <span class="at-card-index">02 / DETERMINISTIC PERCEPTION</span>
           <h3>Real UI Trees First — No Blind Screenshot Token Burn</h3>
           <p>
-            Compact <code>#E1</code> handles paired with <code>snapshotId</code> page-fingerprint guardrails cut token overhead while blocking popup mis-clicks. Protected password and payment screens auto-render a 1:1 interactive overlay for safe clicks.
+            AeroTest automatically assigns compact numeric labels (like <code>#E1</code>, <code>#E2</code>) to every button on screen so AI can tap accurately by number without uploading full screenshots every step. Before each tap, it checks whether the screen changed and blocks mis-clicks the instant a popup appears; protected password screens auto-render a 1:1 interactive overlay.
           </p>
         </article>
         <article class="at-philosophy-card">
@@ -94,12 +94,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">01 · DEVICE COVERAGE &amp; REMOTE CONTROL</div>
             <h3>Device Coverage, Remote Control &amp; Diagnostics</h3>
             <p class="at-showcase-lead">
-              Plug in physical Android, iOS, and HarmonyOS NEXT phones over USB for sub-40ms H.264 remote control, batch ops, 1-to-N sync walls, and zero-root diagnostics.
+              Plug in physical Android, iOS, and HarmonyOS NEXT phones over USB for sub-40ms remote control, unlimited adaptive device walls, 1-to-N sync, and zero-root diagnostics.
             </p>
             <ul class="at-showcase-points">
-              <li>Pure-Go hardware engine with 6-state self-healing watchdogs, concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, and 1-to-N mirror walls with live anomaly alerts.</li>
-              <li>Built-in Deep Diagnostics Lab: real-time CPU, PSS memory, FPS/Jank, and thermal curves alongside USB zero-config HTTP/HTTPS capture with SSL-Pinning auto-passthrough.</li>
-              <li>Natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted AI Bug Forensics bundles.</li>
+              <li><strong>Plug-and-play tri-platform coverage</strong>: Native support for Android (4.4–15+), iOS (from mainstream legacy models to the latest iOS with 1-click managed WDA on macOS), and HarmonyOS NEXT, backed by a 6-state self-healing hardware watchdog.</li>
+              <li><strong>Sub-40ms 60fps remote control &amp; batch ops</strong>: Smooth low-latency control with concurrent <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> installs, batch app resets, and transparent remote device tunnels.</li>
+              <li><strong>Adaptive multi-device live wall &amp; 1-to-N sync</strong>: Monitor any number of real phones in an adaptive grid (not capped at 2×2), drive one master while followers replicate actions semantically, and spot crashes or <code>5xx</code> errors via pulsing red-border alerts.</li>
+              <li><strong>Built-in Deep Diagnostics Lab</strong>: Zero-root live CPU, PSS memory, FPS/Jank, and thermal curves paired with USB zero-config HTTP/HTTPS capture, SSL-Pinning auto-passthrough, natural-language API mocking, 6 overseas weak-network presets, and 1-click redacted Bug Forensics packs.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/devices')">Explore Device Coverage →</a>
             &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -120,9 +121,10 @@ import { withBase } from 'vitepress'
               Drive physical phones in natural language with real-time execution traces, live mid-run steering, and seamless human-AI handoff.
             </p>
             <ul class="at-showcase-points">
-              <li>4-state device control mutex lock with instant 60fps human takeover on OTP, CAPTCHA, or biometric prompts.</li>
-              <li><code>#E1</code> + <code>snapshotId</code> verification rejects stale clicks when splash ads or permission dialogs appear mid-step.</li>
-              <li>Protected password and payment screens auto-render a 1:1 interactive overlay so verification never goes blind.</li>
+              <li><strong>Natural-language control &amp; live mid-run steering</strong>: Describe a test goal in plain language and guide the agent mid-execution without restarting from scratch.</li>
+              <li><strong>Compact button numbering &amp; anti-popup mis-click protection</strong>: Every on-screen control gets a short numeric label (like <code>#E1</code>, <code>#E2</code>) so AI clicks accurately without burning tokens on repeated screenshots; each action verifies the screen hasn't changed and immediately blocks mis-clicks when a popup suddenly appears.</li>
+              <li><strong>4-state control mutex &amp; 60fps human takeover</strong>: Prevents human/AI touch conflicts, pauses cleanly on SMS OTPs, CAPTCHAs, or biometrics, and resumes right from the checkpoint after you hand control back.</li>
+              <li><strong>Protected-screen overlay &amp; 1-click asset export</strong>: Auto-renders a 1:1 interactive overlay on blacked-out password and payment screens, and exports verified explorations into versionable YAML regression cases in one click.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/agent-workbench')">Explore AI Omni-Workbench →</a>
           </div>
@@ -138,12 +140,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">03 · OPEN PLUGIN &amp; SKILL ECOSYSTEM</div>
             <h3>Open Plugin SDK, MCP &amp; Dual-Habitat Skills</h3>
             <p class="at-showcase-lead">
-              Extend the 3rd-pane companion slot with an MIT TypeScript Plugin SDK, share Dual-Habitat <code>SKILL.md</code> workflows with external AI IDEs, and embed AeroTest seamlessly into enterprise portals.
+              Built around an MIT-open ecosystem for custom workbench UI plugins, Dual-Habitat skills shared with AI coding agents, and community-grown device &amp; workflow recipes.
             </p>
             <ul class="at-showcase-points">
-              <li>Sandboxed 3rd-pane <code>iframe</code> plugins (such as <code>i18n-inspector</code>) synced live with the active device and selected <code>#E1</code> UI node.</li>
-              <li>Unified <code>aerotest --json</code> CLI, 34 tiered MCP tools, and Dual-Habitat <code>SKILL.md</code> catalog for Cursor, Claude Code, Codex, Trae, and Antigravity.</li>
-              <li>Seamless System Embedding (Full &amp; Chromeless) for integrating real-device views or test reports directly into R&amp;D portals and bug trackers.</li>
+              <li><strong>UI Extension Plugins (3rd-pane sandbox slot)</strong>: Use the lightweight TypeScript Plugin SDK to build and mount custom companion panels in 10 minutes — from multi-language copy auditing (<code>i18n-inspector</code>) to test-data generators, environment switchers, and analytics validators.</li>
+              <li><strong>Dual-Habitat Skill Library &amp; AI IDE integration</strong>: Share one <code>SKILL.md</code> format internally for team QA workflows and release patrols, and externally to empower Cursor, Claude Code, Codex, Trae, and Antigravity alongside <code>aerotest --json</code> CLI and 34 tiered MCP tools.</li>
+              <li><strong>Community-driven device &amp; scenario evolution</strong>: Grow plugins, patrol templates, and evolving device/ROM compatibility rule packs together through the MIT open ecosystem.</li>
+              <li><strong>Seamless System Embedding</strong>: Embed Full Portal or Chromeless single-device/report views (<code>layout=full</code> / <code>chromeless</code>) with short-lived scoped tokens straight into R&amp;D portals, CI dashboards, and issue trackers.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/plugins-and-harness')">Explore Plugins &amp; Embedding →</a>
             &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -161,12 +164,13 @@ import { withBase } from 'vitepress'
             <div class="at-showcase-kicker">04 · TEST ENGINEERING &amp; DELIVERY</div>
             <h3>4-Stage Test Engineering Studio &amp; CI Gates</h3>
             <p class="at-showcase-lead">
-              Turn exploratory runs into maintainable YAML suites that gate every pull request and scheduled patrol across your device fleet.
+              Unify visual authoring, live recording, and AI explorations into maintainable suites that run concurrently across any device selection and gate every release.
             </p>
             <ul class="at-showcase-points">
-              <li>Split-screen YAML case authoring with live device preview and 1-click export from AI or manual sessions.</li>
-              <li>Multi-device suites with strict 3-state release verdicts (<code>passed</code> / <code>failed</code> / <code>not_tested</code>) and JUnit CI output.</li>
-              <li>Built-in pure-Go visual regression baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
+              <li><strong>Manual authoring &amp; live auto-recording side by side</strong>: Build steps visually or edit declarative YAML on the left with a live phone preview on the right, record semantic scripts automatically while tapping a real phone, or export directly from an AI run.</li>
+              <li><strong>Manual assertions &amp; AI-generated assertions</strong>: Insert precise assertions manually during recording or editing (text, control attributes, HTTP status codes, visual baselines), or let AI generate verification assertions automatically during exploration.</li>
+              <li><strong>Concurrent execution on any device fleet &amp; fast debugging</strong>: Select any number of real phones to run suites concurrently, and iterate rapidly with "Run From This Step", per-step disable toggles, and temporary environment overrides.</li>
+              <li><strong>Strict 3-state release gates &amp; 24/7 patrols</strong>: Enforce <code>passed</code> / <code>failed</code> / <code>not_tested</code> gates to eliminate false greens, emit JUnit reports for CI/CD, and run pure-Go visual baselines, Cron patrols, and Feishu / DingTalk / WeCom / Slack alerts.</li>
             </ul>
             <a class="at-inline-link" :href="withBase('/guide/automation-ai')">Explore Test Engineering &amp; CI →</a>
           </div>

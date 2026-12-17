@@ -21,7 +21,7 @@ aerotest devices --json
 # Diagnose local USB drivers, toolchains, and server health
 aerotest doctor --json
 
-# Inspect compressed UI tree with #E1 handles and snapshotId
+# Inspect live UI tree with compact button numbers & screen-change verification
 aerotest ui-tree <serial> --json
 
 # Execute deterministic YAML test cases in CI with JUnit output
@@ -51,8 +51,8 @@ aerotest skill install first-screen-popup-cleaner
 ```
 
 Every Dual-Habitat `SKILL.md` in [`skills/`](https://github.com/yingshuaichen/aerotest/tree/main/skills) works in both worlds:
-- **External Coding Agents**: Teaches `#E1` + `snapshotId` stale-page protection, `--json` CLI usage, MCP tool tiers, and 3-state suite verdicts (`passed / failed / not_tested`).
-- **Internal AeroTest Studio**: Supports one-click `fork`, workspace isolation, `secret: true` parameter masking (`***REDACTED***`), and lossless Markdown import/export (`POST /api/v1/skills/import-md`, `GET /api/v1/skills/{id}/export-md`).
+- **External AI Coding Agents**: Automatically teaches Cursor, Claude Code, Codex, Trae, and Antigravity how to drive real phones with compact button numbering, anti-popup mis-click protection, `--json` CLI commands, MCP tool tiers, and 3-state suite verdicts (`passed / failed / not_tested`).
+- **Internal AeroTest Studio**: Captures reusable team QA flows and release patrol templates with one-click `fork`, workspace isolation, `secret: true` parameter masking (`***REDACTED***`), and lossless Markdown import/export (`POST /api/v1/skills/import-md`, `GET /api/v1/skills/{id}/export-md`).
 
 ---
 
@@ -112,9 +112,9 @@ In multi-user `Enterprise` deployments, MCP tokens and CLI sessions are further 
 | Group | Tools | What They Do |
 | :--- | :--- | :--- |
 | **Devices & Leases** | `list_devices`, `acquire_device_lease`, `release_device_lease` | Discover phones and claim/release exclusive 4-state control locks |
-| **Observe & Triage** | `capture_screenshot`, `dump_ui_hierarchy`, `read_device_logs`, **`capture_bug_triage_pack`** | Inspect screens, `#E1` + `snapshotId` UI trees, crash logs & redacted bug packs |
+| **Observe & Triage** | `capture_screenshot`, `dump_ui_hierarchy`, `read_device_logs`, **`capture_bug_triage_pack`** | Inspect screens, live UI trees with compact button numbers, crash logs & redacted bug packs |
 | **Diagnostics Lab** | `get_device_performance`, `list_network_requests`, `control_network_capture`, `set_network_throttle`, `upsert_network_mock` | Read live metrics, start capture, switch weak networks & inject API mocks |
-| **Control & Batch** | `install_app`, `launch_app`, `tap`, `swipe`, `input_text`, `press_key`, **`batch_actions`**, `push_file` | Install `.apk`/`.ipa`/`.hap`, tap `#E1` handles, or batch 1–20 actions in 1 RPC |
+| **Control & Batch** | `install_app`, `launch_app`, `tap`, `swipe`, `input_text`, `press_key`, **`batch_actions`**, `push_file` | Install `.apk`/`.ipa`/`.hap`, click by button number, or batch 1–20 actions in 1 RPC |
 | **WebView / H5 CDP** | `list_webviews`, `webview_get_dom`, `webview_inspect_storage`, `webview_click`, `webview_fill`, `webview_navigate`, `webview_eval` | Inspect & drive Hybrid H5/WebView pages across Android, iOS & HarmonyOS NEXT |
 | **Visual & Patrols** | `compare_visual_baseline`, `list_scheduled_patrols`, `trigger_scheduled_patrol` | Pixel/heatmap visual regression comparison & on-demand Cron patrol execution |
 | **Human & CI** | `request_human_takeover`, `export_session_to_testcase` | Trigger 60fps human takeover on OTP/CAPTCHA; crystallize runs as YAML |
