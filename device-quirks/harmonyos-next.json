@@ -1,0 +1,38 @@
+{
+  "id": "harmonyos-next",
+  "name": "HarmonyOS NEXT (API 12+ / 5.0+)",
+  "version": "1.0.0",
+  "platform": "harmonyos",
+  "brands": ["huawei", "harmonyos"],
+  "osVersionPrefix": ["5.", "6.", "12", "13", "14", "15"],
+  "popupMatchers": [
+    {
+      "id": "harmony-hdc-trust",
+      "titlePattern": "(是否允许\\s*USB\\s*调试|信任此设备|允许计算机调试)",
+      "buttonTexts": ["始终允许", "允许", "信任", "Allow"],
+      "action": "warn_manual",
+      "packageNames": ["com.ohos.systemui", "com.huawei.hmos.settings"],
+      "notes": "首次通过 hdc 连接宿主机时需在真机屏幕手动勾选『始终允许』并确认，之后重新插拔可免确认。"
+    },
+    {
+      "id": "harmony-runtime-permission",
+      "titlePattern": "(是否允许.*访问|权限申请|获取您的)",
+      "buttonTexts": ["仅在使用期间允许", "始终允许", "允许", "Allow"],
+      "action": "tap_button",
+      "packageNames": ["com.ohos.permissionmanager", "com.huawei.hmos.permissionmanager"]
+    }
+  ],
+  "recommendedStream": {
+    "maxSize": 1080,
+    "maxFps": 30,
+    "bitRateKbps": 4000,
+    "codec": "h264",
+    "audio": false,
+    "notes": "HarmonyOS NEXT 建议采用 1080p / 30fps，确保 hdc 通道与 uitest 控件树抓取稳定低延迟。"
+  },
+  "notes": [
+    "请确保宿主机 PATH 中已配置 DevEco Command Line Tools 提供的 hdc 可执行文件。",
+    "HarmonyOS NEXT 真机需要在『设置 -> 系统 -> 开发者选项』中开启『USB 调试』，首次接入请解锁屏幕并点击『信任』。",
+    "安装 HAP 调试包需确保设备 UDID 已加入对应签名 Profile，否则 hdc bm install 会返回签名校验失败。"
+  ]
+}

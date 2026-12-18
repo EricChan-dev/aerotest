@@ -4,6 +4,32 @@ Track official AeroTest releases, new capabilities, and reliability hardening. U
 
 ---
 
+## v1.3.0
+
+**Theme: Major Edition Entitlement Upgrade, Enhanced Native iOS & File Manager, 10 Official MIT Plugins, 12 Dual-Habitat Skills & 5 Device-Quirks Rule Packs**
+
+### Key Highlights & Capabilities
+- **Major Edition Entitlement Upgrade**:
+  - **`Personal` (Free Forever)**: Online physical device limit raised to **5 devices**, with **Test Suites and multi-device parallel execution permanently unlocked** so individual developers and QA engineers can run multi-device regression suites out of the box.
+  - **`Team`**: Upgraded to support up to **2 nodes** (e.g., a primary host plus 1 heterogeneous secondary node such as a Mac hosting iOS devices) and up to **15 concurrent online devices**. Scheduled patrols, alert notifications, LAN collaboration, and team sharing continue to be unlocked in `Team` and above.
+- **Native iOS & Simulator Enhancements, Device File Manager & Seamless Multi-Tab Stream Pooling**:
+  - Strengthened native iOS 17–26 device session handling and iOS Simulator support for higher reliability and smoother responsiveness.
+  - Added a built-in **Device File Manager & Transfer Panel** to browse, upload, and download device files directly inside the console.
+  - Introduced **multi-tab seamless stream pooling**, smooth multi-viewer control arbitration, and low-latency rendering hardening so multiple browser tabs or teammates viewing the same device stay fluid without stream contention.
+- **Open-Source Device Compatibility Rules (5 `device-quirks` Packs) & Hot-Reload Engine**:
+  - Published 5 declarative compatibility rule packs in the public repository covering Xiaomi, Huawei/Honor, OPPO/vivo, HarmonyOS NEXT, and iOS 17–26.
+  - Loaded **100% offline by default** on the server, with live local override support under `<dataDir>/quirks/` and optional safe on-demand sync to adapt quickly to OEM ROM and OS quirks.
+- **10 Official Open-Source Plugins + Automatic `<dataDir>/plugins` Discovery**:
+  - Expanded the official zero-build, dual-theme MIT plugin suite to **10 plugins**: **6 compatibility repair & audit plugins** (`rom-compat-doctor`, `popup-guard`, `foldable-dpi-guard`, `ios-harmony-bridge-helper`, `deeplink-scheme-runner`, `perf-thermal-guard`), **3 quality & network diagnostics plugins** (`i18n-inspector`, `a11y-touch-auditor`, `api-error-radar`), and **1 ecosystem rule collector** (`device-quirk-collector`).
+  - Added native server support for `ui-panel` and `hybrid` plugin protocols alongside automatic directory scanning of `~/.aerotest/plugins/` (`<dataDir>/plugins`) for drop-in extensibility.
+- **12 Official Dual-Habitat `SKILL.md` Workflows for Real-Device Compatibility & Triage**:
+  - Shipped **12** MIT Dual-Habitat `SKILL.md` workflows covering **1 external coding-agent master skill** (`aerotest-cli-mcp`), **5 real-device compatibility & OS adaptation skills** (OEM ROM install & multi-layer permission popups, HarmonyOS NEXT migration audits, iOS 17–26 safe-area/permission/keyboard checklists, foldable & large-font scaling patrols, and `FLAG_SECURE` black-screen payment UI-tree verification), **4 release patrol & fault walkthrough skills** (multi-persona patrol, first-screen popup cleanup, weak-net & 502 resilience, and redacted env-switch login), and **2 forensics & 1-to-N CI regression triage skills** (joint crash-stack & API root-cause attribution and 3-in-1 1-to-N regression triage).
+- **60-Second Mobile MCP Onboarding & 100% Offline Zero-Telemetry Pledge**:
+  - Added a **60-second real-device MCP setup guide** on the homepage and docs for AI coding assistants (Cursor, Claude Code, Antigravity).
+  - Published a transparent **100% offline, zero-telemetry, zero-silent-egress** security commitment with self-verification steps for air-gapped and privacy-sensitive environments.
+
+---
+
 ## v1.2.1
 
 **Theme: Project Page & Multi-Mode Element Library, Element-First Recorder Reuse, Global Font Size & Real-Device QA Polish**

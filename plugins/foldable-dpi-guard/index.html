@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Foldable & DPI Layout Guard</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.chip {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+
+    button.chip.active {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      min-width: 0;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .metric-val.sm {
+      font-size: 11px;
+      padding-top: 3px;
+    }
+
+    .filter-bar {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-bar {
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .issue-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      transition: border-color 0.12s ease;
+    }
+
+    .issue-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .issue-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .issue-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.overflow {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.notch {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.nav {
+      color: var(--brand-primary);
+      border-color: color-mix(in srgb, var(--brand-primary) 35%, transparent);
+    }
+
+    .badge.squeeze {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .issue-title {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .issue-detail {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .issue-meta {
+      margin-top: 5px;
+      font-size: 10px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 18px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M12 4v16" />
+          <path d="M7 9h2" />
+          <path d="M15 15h2" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>折叠屏 / 异形屏 / 大字号布局走查器</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <button type="button" class="primary" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>扫描布局</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制缺陷 Markdown</span>
+    </button>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">检出布局缺陷</div>
+      <div id="issueCount" class="metric-val mono" style="color: var(--status-danger)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">屏幕分辨率</div>
+      <div id="screenSize" class="metric-val sm mono">-</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">屏幕形态判断</div>
+      <div id="formFactor" class="metric-val sm">-</div>
+    </div>
+  </section>
+
+  <section class="filter-bar" aria-label="按缺陷类型筛选">
+    <button type="button" class="chip active" data-filter="all">全部 (<span id="cntAll">0</span>)</button>
+    <button type="button" class="chip" data-filter="overflow">边界裁切 (<span id="cntOverflow">0</span>)</button>
+    <button type="button" class="chip" data-filter="notch">顶部安全区 (<span id="cntNotch">0</span>)</button>
+    <button type="button" class="chip" data-filter="nav">底部手势区 (<span id="cntNav">0</span>)</button>
+    <button type="button" class="chip" data-filter="squeeze">文本挤压 (<span id="cntSqueeze">0</span>)</button>
+  </section>
+
+  <div class="status-bar">
+    <span id="statusText">悬停任意缺陷卡片可在真机画布上高亮定位</span>
+    <span id="safeZoneHint" class="mono" style="color: var(--text-muted)">top&lt;72 / bottom&lt;60</span>
+  </div>
+
+  <main id="issueList" class="list" aria-label="布局兼容缺陷列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      const TOP_SAFE_PX = 72;
+      const BOTTOM_SAFE_PX = 60;
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+      let activeDevice = null;
+      let activeFilter = "all";
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const DEMO_SNAPSHOT = {
+        snapshotId: "demo-foldable-01",
+        serial: "demo-fold5",
+        platform: "android",
+        screenWidth: 1812,
+        screenHeight: 2176,
+        activePackage: "com.example.shop",
+        activeActivity: ".checkout.OrderConfirmActivity",
+        root: {
+          refId: "#E0",
+          className: "android.widget.FrameLayout",
+          clickable: false,
+          editable: false,
+          enabled: true,
+          visible: true,
+          bounds: { x: 0, y: 0, width: 1812, height: 2176 },
+          children: [
+            {
+              refId: "#E2",
+              className: "android.widget.ImageButton",
+              resourceId: "com.example.shop:id/btn_back",
+              contentDesc: "返回上一页",
+              clickable: true,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 24, y: 36, width: 88, height: 88 }
+            },
+            {
+              refId: "#E9",
+              className: "android.widget.TextView",
+              resourceId: "com.example.shop:id/tv_coupon_banner",
+              text: "限时满减优惠券叠加立减金额说明",
+              clickable: false,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 1540, y: 520, width: 340, height: 64 }
+            },
+            {
+              refId: "#E14",
+              className: "android.widget.TextView",
+              resourceId: "com.example.shop:id/tv_elder_price_hint",
+              text: "含运费险与极速退款服务保障权益",
+              clickable: false,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 48, y: 980, width: 196, height: 42 }
+            },
+            {
+              refId: "#E21",
+              className: "android.widget.Button",
+              resourceId: "com.example.shop:id/btn_submit_order",
+              text: "立即提交订单",
+              clickable: true,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 1200, y: 2048, width: 560, height: 96 }
+            }
+          ]
+        }
+      };
+
+      let currentSnapshot = DEMO_SNAPSHOT;
+      let currentIssues = [];
+
+      function flattenNodes(root) {
+        const out = [];
+        function walk(node) {
+          if (!node) return;
+          out.push(node);
+          if (Array.isArray(node.children)) {
+            for (let i = 0; i < node.children.length; i++) walk(node.children[i]);
+          }
+        }
+        walk(root);
+        return out;
+      }
+
+      function estimateVisualChars(str) {
+        let weight = 0;
+        for (let i = 0; i < str.length; i++) {
+          const code = str.charCodeAt(i);
+          weight += code > 255 ? 1.8 : 1;
+        }
+        return weight;
+      }
+
+      function classifyFormFactor(w, h) {
+        if (!w || !h) return "未知形态";
+        const ratio = Math.min(w, h) / Math.max(w, h);
+        if (ratio >= 0.72) return "折叠屏展开 / 宽屏";
+        if (ratio <= 0.44) return "修长外屏 / 带鱼屏";
+        return "常规直板屏";
+      }
+
+      function auditLayout(snapshot) {
+        if (!snapshot || !snapshot.root) return [];
+        const sw = Number(snapshot.screenWidth || (activeDevice && activeDevice.width) || 1080);
+        const sh = Number(snapshot.screenHeight || (activeDevice && activeDevice.height) || 2400);
+        const nodes = flattenNodes(snapshot.root);
+        const issues = [];
+
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          if (!node.visible || !node.bounds) continue;
+          const b = node.bounds;
+          if (b.width <= 0 || b.height <= 0) continue;
+          const isRootFull = b.x === 0 && b.y === 0 && b.width >= sw && b.height >= sh;
+          if (isRootFull) continue;
+
+          const label = String(node.text || node.contentDesc || node.accessibilityId || node.resourceId || node.className).trim();
+
+          // 1. Out of screen bounds clipping
+          if (b.x < 0 || b.y < 0 || b.x + b.width > sw || b.y + b.height > sh) {
+            const overflowRight = Math.max(0, b.x + b.width - sw);
+            const overflowBottom = Math.max(0, b.y + b.height - sh);
+            const parts = [];
+            if (b.x < 0) parts.push("左越界 " + Math.abs(b.x) + "px");
+            if (b.y < 0) parts.push("上越界 " + Math.abs(b.y) + "px");
+            if (overflowRight > 0) parts.push("右越界 " + overflowRight + "px");
+            if (overflowBottom > 0) parts.push("下越界 " + overflowBottom + "px");
+            issues.push({
+              type: "overflow",
+              typeLabel: "超出屏幕边界裁切",
+              severity: "高",
+              refId: node.refId,
+              label: label,
+              detail: parts.join(" · ") + "（屏幕 " + sw + "x" + sh + "）",
+              bounds: b,
+              resourceId: node.resourceId || ""
+            });
+          }
+
+          // 2. Top status bar / notch / dynamic island intrusion for clickable controls
+          if (node.clickable && b.y >= 0 && b.y < TOP_SAFE_PX) {
+            issues.push({
+              type: "notch",
+              typeLabel: "顶部安全区侵入",
+              severity: "中",
+              refId: node.refId,
+              label: label,
+              detail: "可点击控件顶部 y=" + b.y + "px 小于安全区阈值 " + TOP_SAFE_PX + "px，易被状态栏/刘海/灵动岛遮挡",
+              bounds: b,
+              resourceId: node.resourceId || ""
+            });
+          }
+
+          // 3. Bottom gesture navigation bar overlap risk
+          if (node.clickable && b.y + b.height > sh - BOTTOM_SAFE_PX && b.y + b.height <= sh + 20) {
+            issues.push({
+              type: "nav",
+              typeLabel: "底部手势条遮挡风险",
+              severity: "中",
+              refId: node.refId,
+              label: label,
+              detail: "控件底边 y+h=" + (b.y + b.height) + "px 侵入底部 " + BOTTOM_SAFE_PX + "px 手势导航区",
+              bounds: b,
+              resourceId: node.resourceId || ""
+            });
+          }
+
+          // 4. Large-font / narrow-container text squeeze
+          const textVal = String(node.text || "").trim();
+          if (textVal.length >= 6 && b.width > 0 && b.height > 0) {
+            const visualChars = estimateVisualChars(textVal);
+            const pxPerUnit = b.width / visualChars;
+            const singleLineLike = b.height <= 64;
+            if (singleLineLike && pxPerUnit < 14) {
+              issues.push({
+                type: "squeeze",
+                typeLabel: "大字号/窄容器文本挤压",
+                severity: "中",
+                refId: node.refId,
+                label: textVal,
+                detail: "宽文本（约 " + textVal.length + " 字）落在 " + b.width + "x" + b.height + "px 窄容器内（均宽 " + pxPerUnit.toFixed(1) + "px/单位），大字号下极易截断或重叠",
+                bounds: b,
+                resourceId: node.resourceId || ""
+              });
+            }
+          }
+        }
+        return issues;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function render() {
+        const sw = Number((currentSnapshot && currentSnapshot.screenWidth) || (activeDevice && activeDevice.width) || 0);
+        const sh = Number((currentSnapshot && currentSnapshot.screenHeight) || (activeDevice && activeDevice.height) || 0);
+        document.getElementById("screenSize").textContent = sw && sh ? sw + " x " + sh : "-";
+        document.getElementById("formFactor").textContent = classifyFormFactor(sw, sh);
+        document.getElementById("issueCount").textContent = String(currentIssues.length);
+        document.getElementById("issueCount").style.color =
+          currentIssues.length > 0 ? "var(--status-danger)" : "var(--status-ok)";
+
+        const counts = { all: currentIssues.length, overflow: 0, notch: 0, nav: 0, squeeze: 0 };
+        currentIssues.forEach(function (item) {
+          if (counts[item.type] !== undefined) counts[item.type] += 1;
+        });
+        document.getElementById("cntAll").textContent = String(counts.all);
+        document.getElementById("cntOverflow").textContent = String(counts.overflow);
+        document.getElementById("cntNotch").textContent = String(counts.notch);
+        document.getElementById("cntNav").textContent = String(counts.nav);
+        document.getElementById("cntSqueeze").textContent = String(counts.squeeze);
+
+        const filtered = activeFilter === "all"
+          ? currentIssues
+          : currentIssues.filter(function (i) { return i.type === activeFilter; });
+
+        const listEl = document.getElementById("issueList");
+        if (filtered.length === 0) {
+          listEl.innerHTML =
+            '<div class="empty-state">当前筛选条件下未发现屏幕布局兼容缺陷。</div>';
+          return;
+        }
+
+        listEl.innerHTML = "";
+        filtered.forEach(function (item) {
+          const card = document.createElement("article");
+          card.className = "issue-card";
+          const b = item.bounds;
+          card.innerHTML =
+            '<div class="issue-top">' +
+              '<div class="issue-left">' +
+                '<span class="badge ' + item.type + '">' + escapeHtml(item.typeLabel) + '</span>' +
+                '<span class="badge mono">' + escapeHtml(item.refId) + '</span>' +
+              '</div>' +
+              '<span class="mono" style="font-size: 10px; color: var(--text-muted)">风险: ' + escapeHtml(item.severity) + '</span>' +
+            '</div>' +
+            '<div class="issue-title">' + escapeHtml(item.label) + '</div>' +
+            '<div class="issue-detail">' + escapeHtml(item.detail) + '</div>' +
+            '<div class="issue-meta mono">' +
+              '<span>bounds: (' + b.x + ', ' + b.y + ') ' + b.width + 'x' + b.height + '</span>' +
+              (item.resourceId ? '<span>id: ' + escapeHtml(item.resourceId) + '</span>' : '') +
+            '</div>';
+
+          card.addEventListener("mouseenter", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: item.bounds }
+            });
+          });
+          card.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+          listEl.appendChild(card);
+        });
+      }
+
+      async function scanLayout() {
+        document.getElementById("statusText").textContent = "正在抓取当前真机 UI 树坐标...";
+        try {
+          const snapshot = await callHostRpc("uiTree.capture", { includeInvisible: false });
+          if (snapshot && snapshot.root) {
+            currentSnapshot = snapshot;
+            currentIssues = auditLayout(snapshot);
+            document.getElementById("statusText").textContent =
+              currentIssues.length > 0
+                ? "走查完成：检出 " + currentIssues.length + " 处布局兼容风险（悬停卡片可高亮）"
+                : "走查完成：当前页面未发现明显越界或安全区侵入";
+            render();
+            return;
+          }
+        } catch (_err) {}
+
+        currentSnapshot = DEMO_SNAPSHOT;
+        currentIssues = auditLayout(currentSnapshot);
+        document.getElementById("statusText").textContent =
+          "离线预览模式：已加载折叠屏展开态演示快照（检出 " + currentIssues.length + " 项）";
+        render();
+      }
+
+      function buildMarkdown() {
+        const sw = (currentSnapshot && currentSnapshot.screenWidth) || 0;
+        const sh = (currentSnapshot && currentSnapshot.screenHeight) || 0;
+        const lines = [
+          "## AeroTest 屏幕布局兼容走查报告",
+          "",
+          "- **设备**：" + (activeDevice ? activeDevice.brand + " " + activeDevice.model + " (" + activeDevice.platform + " " + activeDevice.osVersion + ")" : "离线演示折叠屏"),
+          "- **分辨率与形态**：`" + sw + "x" + sh + "` · " + classifyFormFactor(sw, sh),
+          "- **页面包名**：`" + ((currentSnapshot && currentSnapshot.activePackage) || "-") + "`",
+          "- **检出缺陷数**：" + currentIssues.length,
+          "",
+          "| 节点 | 缺陷类型 | 控件文案/标识 | 坐标 (x,y,w,h) | 说明 |",
+          "| :--- | :--- | :--- | :--- | :--- |"
+        ];
+        currentIssues.forEach(function (it) {
+          const b = it.bounds;
+          lines.push(
+            "| `" + it.refId + "` | " + it.typeLabel + " | " +
+            String(it.label).replace(/\|/g, "\\|") + " | `" +
+            b.x + "," + b.y + "," + b.width + "," + b.height + "` | " +
+            String(it.detail).replace(/\|/g, "\\|") + " |"
+          );
+        });
+        return lines.join("\n");
+      }
+
+      const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG = '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+      let copyTimer = null;
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+          activeDevice = (msg.payload && msg.payload.activeDevice) || null;
+          if (activeDevice) {
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+            scanLayout();
+          } else {
+            document.getElementById("deviceLabel").textContent = "已连接宿主 · 等待选中在线真机";
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          activeDevice = (msg.payload && msg.payload.device) || null;
+          document.getElementById("deviceLabel").textContent = activeDevice
+            ? (activeDevice.alias || activeDevice.model || activeDevice.serial) + " (" + activeDevice.platform + ")"
+            : "当前未选中在线真机";
+          if (activeDevice) scanLayout();
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error((msg.error && msg.error.message) || "rpc-failed"));
+        }
+      });
+
+      document.querySelectorAll(".chip").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeFilter = btn.getAttribute("data-filter") || "all";
+          document.querySelectorAll(".chip").forEach(function (b) {
+            b.classList.toggle("active", b === btn);
+          });
+          render();
+        });
+      });
+
+      document.getElementById("scanBtn").addEventListener("click", scanLayout);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+      document.getElementById("copyBtn").addEventListener("click", function () {
+        copyTextSafe(buildMarkdown()).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制缺陷 Markdown";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "foldable-dpi-guard", sdkVersion: "1.0" }
+      });
+
+      currentIssues = auditLayout(currentSnapshot);
+      render();
+    })();
+  </script>
+</body>
+</html>

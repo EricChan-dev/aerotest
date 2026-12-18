@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — API Error & Slow Request Radar</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .threshold-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .threshold-box input {
+      width: 54px;
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+      outline: none;
+      text-align: right;
+    }
+
+    select, button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    select {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 8px;
+      outline: none;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover {
+      opacity: 0.9;
+    }
+
+    button.sm {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .req-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      transition: border-color 0.12s ease;
+    }
+
+    .req-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .req-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .req-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.danger {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.warn {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.ok {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .req-path {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .req-meta {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 20px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" />
+          <path d="M4 6h.01" />
+          <path d="M2.29 9.62A10 10 0 1 0 21.31 8.35" />
+          <path d="M16.24 7.76A6 6 0 1 0 8.23 16.67" />
+          <path d="M12 18h.01" />
+          <path d="M17.99 11.66A6 6 0 0 1 15.77 16.67" />
+          <circle cx="12" cy="12" r="2" />
+          <path d="m13.41 10.59 5.66-5.66" />
+        </svg>
+      </span>
+      <div>
+        <h1>接口异常与慢请求雷达</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线抓包预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <label class="threshold-box" title="超过该毫秒数的请求将标记为慢请求">
+        <span>慢阈值</span>
+        <input id="slowThreshold" class="mono" type="number" min="100" step="100" value="1500" />
+        <span class="mono">ms</span>
+      </label>
+      <select id="filterMode" aria-label="接口筛选模式">
+        <option value="alerts">异常 + 慢请求</option>
+        <option value="errors">仅 4xx/5xx 异常</option>
+        <option value="slow">仅慢请求</option>
+        <option value="all">全部抓包</option>
+      </select>
+      <button type="button" class="primary" id="refreshBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>刷新抓包</span>
+      </button>
+    </div>
+
+    <button type="button" id="copySummaryBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制异常汇总</span>
+    </button>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">捕获接口总数</div>
+      <div id="totalCount" class="metric-val mono">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">4xx / 5xx 异常</div>
+      <div id="errorCount" class="metric-val mono" style="color: var(--status-danger)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">慢请求数量</div>
+      <div id="slowCount" class="metric-val mono" style="color: var(--status-warn)">0</div>
+    </div>
+  </section>
+
+  <main id="requestList" class="list" aria-label="接口请求监控列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let activeDevice = null;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 2500);
+
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const now = Date.now();
+      const DEMO_REQUESTS = [
+        {
+          id: "net_1",
+          method: "POST",
+          url: "https://api.example.com/v2/checkout/orders",
+          status: 502,
+          durationMs: 2480,
+          timestamp: now - 14000
+        },
+        {
+          id: "net_2",
+          method: "GET",
+          url: "https://api.example.com/v2/user/profile?expand=wallet",
+          status: 401,
+          durationMs: 186,
+          timestamp: now - 26000
+        },
+        {
+          id: "net_3",
+          method: "GET",
+          url: "https://api.example.com/v2/feed/recommendations?page=1&size=20",
+          status: 200,
+          durationMs: 1920,
+          timestamp: now - 42000
+        },
+        {
+          id: "net_4",
+          method: "POST",
+          url: "https://api.example.com/v2/events/batch",
+          status: 429,
+          durationMs: 312,
+          timestamp: now - 58000
+        },
+        {
+          id: "net_5",
+          method: "GET",
+          url: "https://api.example.com/v2/config/flags",
+          status: 200,
+          durationMs: 124,
+          timestamp: now - 72000
+        }
+      ];
+
+      let records = DEMO_REQUESTS.slice();
+
+      function getThresholdMs() {
+        const val = parseInt(document.getElementById("slowThreshold").value, 10);
+        return Number.isFinite(val) && val > 0 ? val : 1500;
+      }
+
+      function parseUrlParts(rawUrl) {
+        try {
+          const u = new URL(rawUrl);
+          return { host: u.host, path: u.pathname + u.search };
+        } catch (_err) {
+          return { host: "-", path: String(rawUrl || "") };
+        }
+      }
+
+      function formatClock(ts) {
+        if (!ts) return "--:--:--";
+        const d = new Date(ts);
+        const pad = function (n) { return String(n).padStart(2, "0"); };
+        return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+      }
+
+      function buildCurl(rec) {
+        const escapedUrl = String(rec.url || "").replace(/'/g, "'\\''");
+        return "curl -i -X " + String(rec.method || "GET").toUpperCase() + " '" + escapedUrl + "'";
+      }
+
+      function buildMarkdownSummary(threshold) {
+        const flagged = records.filter(function (r) {
+          return r.status >= 400 || r.durationMs >= threshold;
+        });
+        const deviceInfo = activeDevice
+          ? (activeDevice.brand + " " + activeDevice.model + " (" + activeDevice.platform + " " + activeDevice.osVersion + ")")
+          : "Offline Preview";
+
+        const lines = [
+          "# 接口异常与慢请求汇总报告",
+          "",
+          "- 设备信息: `" + deviceInfo + "`",
+          "- 慢请求阈值: `" + threshold + "ms`",
+          "- 异常/慢请求数: `" + flagged.length + " / " + records.length + "`",
+          "",
+          "| 方法 | 状态码 | 耗时 | 路径 | 时间 |",
+          "| :--- | :--- | :--- | :--- | :--- |"
+        ];
+        flagged.forEach(function (r) {
+          const parts = parseUrlParts(r.url);
+          lines.push(
+            "| `" + r.method + "` | `" + r.status + "` | `" + r.durationMs + "ms` | `" +
+            parts.path + "` | " + formatClock(r.timestamp) + " |"
+          );
+        });
+        return lines.join("\n");
+      }
+
+      function render() {
+        const threshold = getThresholdMs();
+        const mode = document.getElementById("filterMode").value;
+
+        const errRecords = records.filter(function (r) { return r.status >= 400; });
+        const slowRecords = records.filter(function (r) { return r.durationMs >= threshold; });
+
+        document.getElementById("totalCount").textContent = String(records.length);
+        document.getElementById("errorCount").textContent = String(errRecords.length);
+        document.getElementById("slowCount").textContent = String(slowRecords.length);
+
+        const filtered = records.filter(function (r) {
+          const isErr = r.status >= 400;
+          const isSlow = r.durationMs >= threshold;
+          if (mode === "errors") return isErr;
+          if (mode === "slow") return isSlow;
+          if (mode === "alerts") return isErr || isSlow;
+          return true;
+        });
+
+        const listEl = document.getElementById("requestList");
+        listEl.innerHTML = "";
+
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "当前筛选条件下未命中异常或慢请求。";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach(function (rec) {
+          const isErr = rec.status >= 400;
+          const isSlow = rec.durationMs >= threshold;
+          const parts = parseUrlParts(rec.url);
+
+          const card = document.createElement("div");
+          card.className = "req-card";
+
+          const top = document.createElement("div");
+          top.className = "req-top";
+
+          const left = document.createElement("div");
+          left.className = "req-left";
+
+          const methodBadge = document.createElement("span");
+          methodBadge.className = "badge mono";
+          methodBadge.textContent = String(rec.method || "GET").toUpperCase();
+
+          const statusBadge = document.createElement("span");
+          statusBadge.className = "badge mono " + (isErr ? "danger" : "ok");
+          statusBadge.textContent = String(rec.status || 0);
+
+          const durBadge = document.createElement("span");
+          durBadge.className = "badge mono " + (isSlow ? "warn" : "");
+          durBadge.textContent = rec.durationMs + "ms" + (isSlow ? " · 慢" : "");
+
+          left.appendChild(methodBadge);
+          left.appendChild(statusBadge);
+          left.appendChild(durBadge);
+
+          const curlBtn = document.createElement("button");
+          curlBtn.type = "button";
+          curlBtn.className = "sm";
+          curlBtn.textContent = "复制 cURL";
+          curlBtn.addEventListener("click", function () {
+            copyTextSafe(buildCurl(rec)).then(function (ok) {
+              if (!ok) return;
+              curlBtn.textContent = "已复制";
+              setTimeout(function () {
+                curlBtn.textContent = "复制 cURL";
+              }, 1600);
+            });
+          });
+
+          top.appendChild(left);
+          top.appendChild(curlBtn);
+
+          const pathEl = document.createElement("div");
+          pathEl.className = "req-path mono";
+          pathEl.textContent = parts.path;
+
+          const meta = document.createElement("div");
+          meta.className = "req-meta mono";
+          meta.textContent = parts.host + " · " + formatClock(rec.timestamp);
+
+          card.appendChild(top);
+          card.appendChild(pathEl);
+          card.appendChild(meta);
+          listEl.appendChild(card);
+        });
+      }
+
+      function refreshTraffic() {
+        callHostRpc("network.listRecent", { limit: 100 })
+          .then(function (list) {
+            if (Array.isArray(list)) {
+              records = list.slice().sort(function (a, b) {
+                return (b.timestamp || 0) - (a.timestamp || 0);
+              });
+            }
+            render();
+          })
+          .catch(function () {
+            render();
+          });
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+          activeDevice = msg.payload?.activeDevice || null;
+          if (activeDevice) {
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+            refreshTraffic();
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          activeDevice = msg.payload?.device || null;
+          document.getElementById("deviceLabel").textContent = activeDevice
+            ? (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")"
+            : "当前未选中在线真机";
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error?.message || "rpc-failed"));
+          }
+        }
+      });
+
+      let copyTimer = null;
+      const CHECK_SVG =
+        '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG =
+        '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      document.getElementById("refreshBtn").addEventListener("click", refreshTraffic);
+      document.getElementById("filterMode").addEventListener("change", render);
+      document.getElementById("slowThreshold").addEventListener("input", render);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+
+      document.getElementById("copySummaryBtn").addEventListener("click", function () {
+        copyTextSafe(buildMarkdownSummary(getThresholdMs())).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制异常汇总";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "api-error-radar", sdkVersion: "1.0" }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

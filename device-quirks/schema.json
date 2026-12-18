@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/yingshuaichen/aerotest/main/device-quirks/schema.json",
+  "title": "AeroTest Device Quirk Pack",
+  "description": "Declarative device, ROM, popup matcher, and stream recommendation rule pack for AeroTest.",
+  "type": "object",
+  "required": ["id", "name", "platform"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$",
+      "description": "Unique identifier for the quirk pack (matches filename without .json)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Human-readable name of the quirk pack."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Semantic version of the rule pack (e.g. 1.0.0)."
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["android", "ios", "harmonyos"],
+      "description": "Target mobile OS platform."
+    },
+    "brands": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Case-insensitive device brand aliases matched by this pack."
+    },
+    "models": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Optional device model names or trailing-wildcard prefixes (e.g. '23116*')."
+    },
+    "osVersionPrefix": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Optional OS version prefixes (e.g. '14', '17.', '5.0')."
+    },
+    "popupMatchers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/popupMatcher" }
+    },
+    "recommendedStream": {
+      "$ref": "#/$defs/recommendedStream"
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/quirkRule" },
+      "description": "Optional fine-grained sub-rules within this pack."
+    }
+  },
+  "$defs": {
+    "popupMatcher": {
+      "type": "object",
+      "required": ["id", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "titlePattern": {
+          "type": "string",
+          "description": "Regular expression or keyword matching the dialog title/body."
+        },
+        "buttonTexts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Ordered candidate button labels to tap when the popup appears."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["tap_button", "dismiss", "warn_manual"],
+          "description": "Handling strategy when this system popup is detected."
+        },
+        "packageNames": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Optional Android/HarmonyOS package names owning the popup window."
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "recommendedStream": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxSize": {
+          "type": "integer",
+          "minimum": 360,
+          "maximum": 4096
+        },
+        "maxFps": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 120
+        },
+        "bitRateKbps": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 32000
+        },
+        "codec": {
+          "type": "string",
+          "enum": ["h264", "h265", "mjpeg"]
+        },
+        "audio": {
+          "type": "boolean"
+        },
+        "encoder": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "quirkRule": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "ios", "harmonyos"]
+        },
+        "brands": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "models": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "osVersionPrefix": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "popupMatchers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/popupMatcher" }
+        },
+        "recommendedStream": {
+          "$ref": "#/$defs/recommendedStream"
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Popup & System Dialog Guard</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.sm {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      min-width: 0;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .metric-val.pkg {
+      font-size: 11px;
+      padding-top: 4px;
+    }
+
+    .status-bar {
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .node-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      transition: border-color 0.12s ease;
+    }
+
+    .node-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .node-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.permission {
+      color: var(--brand-primary);
+      border-color: color-mix(in srgb, var(--brand-primary) 35%, transparent);
+    }
+
+    .badge.install {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.privacy {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .badge.ad {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .node-text {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .node-meta {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 20px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>首屏与系统弹窗清理助手</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <button type="button" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>扫描弹窗</span>
+      </button>
+      <button type="button" class="primary" id="clearAllBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+        </svg>
+        <span>一键清理</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyDraftBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制规则草稿</span>
+    </button>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">命中弹窗按钮</div>
+      <div id="hitCount" class="metric-val mono" style="color: var(--status-warn)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">本轮已清理</div>
+      <div id="clearedCount" class="metric-val mono" style="color: var(--status-ok)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">当前前台包名</div>
+      <div id="pkgLabel" class="metric-val pkg mono">-</div>
+    </div>
+  </section>
+
+  <div id="statusBar" class="status-bar">
+    <span id="statusText">就绪：点击「扫描弹窗」识别当前屏幕弹窗按钮</span>
+    <span id="snapshotBadge" class="mono" style="color: var(--text-muted)">demo</span>
+  </div>
+
+  <main id="hitList" class="list" aria-label="命中弹窗按钮列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const POPUP_RULES = [
+        {
+          id: "sys-permission-allow",
+          category: "permission",
+          categoryLabel: "系统权限",
+          priority: 1,
+          textPatterns: [
+            /^仅在使用中允许$/,
+            /^使用应用时允许$/,
+            /^始终允许$/,
+            /^本次允许$/,
+            /^允许$/,
+            /^while using the app$/i,
+            /^only this time$/i,
+            /^allow all$/i,
+            /^allow$/i
+          ],
+          idPatterns: [
+            /permission_allow/i,
+            /permission_allow_foreground_only_button/i,
+            /permission_allow_one_time_button/i
+          ]
+        },
+        {
+          id: "sys-install-confirm",
+          category: "install",
+          categoryLabel: "安装确认",
+          priority: 2,
+          textPatterns: [
+            /^继续安装$/,
+            /^仍然安装$/,
+            /^允许本次安装$/,
+            /^允许安装$/,
+            /^继续$/,
+            /^continue installing$/i,
+            /^install anyway$/i,
+            /^install$/i
+          ],
+          idPatterns: [/packageinstaller.*button1/i, /ok_button/i],
+          packageHint: /packageinstaller|securitycenter|installer/i
+        },
+        {
+          id: "app-privacy-consent",
+          category: "privacy",
+          categoryLabel: "隐私协议",
+          priority: 3,
+          textPatterns: [
+            /^同意并继续$/,
+            /^同意并进入$/,
+            /^同意$/,
+            /^我知道了$/,
+            /^知道了$/,
+            /^好的$/,
+            /^agree & continue$/i,
+            /^accept & continue$/i,
+            /^accept$/i,
+            /^agree$/i,
+            /^got it$/i
+          ],
+          idPatterns: [/btn_agree/i, /privacy_agree/i, /consent_accept/i]
+        },
+        {
+          id: "app-splash-ad-dismiss",
+          category: "ad",
+          categoryLabel: "开屏与营销",
+          priority: 4,
+          textPatterns: [
+            /^跳过(\s*\d+\s*s?|\s*广告)?$/i,
+            /^关闭$/,
+            /^暂不升级$/,
+            /^稍后再说$/,
+            /^以后再说$/,
+            /^下次再说$/,
+            /^残忍拒绝$/,
+            /^skip(\s*\d+s?)?$/i,
+            /^close$/i,
+            /^not now$/i,
+            /^later$/i,
+            /^dismiss$/i
+          ],
+          idPatterns: [/skip_btn/i, /btn_skip/i, /iv_close/i, /close_btn/i, /dialog_close/i]
+        }
+      ];
+
+      const DEMO_SNAPSHOT = {
+        snapshotId: "demo-snap-popup-01",
+        serial: "demo-device",
+        platform: "android",
+        capturedAt: Date.now(),
+        screenWidth: 1080,
+        screenHeight: 2400,
+        activePackage: "com.android.permissioncontroller",
+        activeActivity: ".permission.ui.GrantPermissionsActivity",
+        root: {
+          refId: "#E0",
+          className: "android.widget.FrameLayout",
+          clickable: false,
+          editable: false,
+          enabled: true,
+          visible: true,
+          bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+          children: [
+            {
+              refId: "#E3",
+              className: "android.widget.Button",
+              packageName: "com.android.permissioncontroller",
+              resourceId: "com.android.permissioncontroller:id/permission_allow_foreground_only_button",
+              text: "仅在使用中允许",
+              clickable: true,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 108, y: 1460, width: 864, height: 128 }
+            },
+            {
+              refId: "#E7",
+              className: "android.widget.Button",
+              packageName: "com.example.shop",
+              resourceId: "com.example.shop:id/btn_agree_privacy",
+              text: "同意并继续",
+              clickable: true,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 140, y: 1620, width: 800, height: 116 }
+            },
+            {
+              refId: "#E11",
+              className: "android.widget.TextView",
+              packageName: "com.example.shop",
+              resourceId: "com.example.shop:id/splash_skip_btn",
+              text: "跳过 3s",
+              clickable: true,
+              editable: false,
+              enabled: true,
+              visible: true,
+              bounds: { x: 860, y: 118, width: 164, height: 68 }
+            }
+          ]
+        }
+      };
+
+      let currentSnapshot = DEMO_SNAPSHOT;
+      let currentHits = [];
+      let clearedTotal = 0;
+      let activeDevice = null;
+
+      function flattenClickableNodes(node, acc) {
+        if (!node || typeof node !== "object") return acc;
+        if (node.visible !== false && node.enabled !== false && node.clickable) {
+          acc.push(node);
+        }
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            flattenClickableNodes(child, acc);
+          }
+        }
+        return acc;
+      }
+
+      function matchPopupRule(node, activePackage) {
+        const label = String(node.text || node.contentDesc || "").trim();
+        const resId = String(node.resourceId || node.accessibilityId || "").trim();
+        const pkg = String(node.packageName || activePackage || "").trim();
+
+        for (const rule of POPUP_RULES) {
+          if (label) {
+            for (const re of rule.textPatterns) {
+              if (re.test(label)) {
+                return { rule: rule, matchedBy: "text", matchedValue: label };
+              }
+            }
+          }
+          if (resId) {
+            for (const re of rule.idPatterns) {
+              if (re.test(resId)) {
+                if (!rule.packageHint || rule.packageHint.test(pkg) || rule.packageHint.test(resId)) {
+                  return { rule: rule, matchedBy: "resourceId", matchedValue: resId };
+                }
+              }
+            }
+          }
+        }
+        return null;
+      }
+
+      function analyzeSnapshot(snapshot) {
+        const clickable = flattenClickableNodes(snapshot?.root, []);
+        const hits = [];
+        for (const node of clickable) {
+          const matched = matchPopupRule(node, snapshot?.activePackage);
+          if (matched) {
+            hits.push({
+              refId: node.refId || "#E?",
+              text: String(node.text || node.contentDesc || "(无文本)").trim(),
+              resourceId: node.resourceId || node.accessibilityId || "",
+              packageName: node.packageName || snapshot?.activePackage || "",
+              className: node.className || "",
+              bounds: node.bounds || { x: 0, y: 0, width: 0, height: 0 },
+              category: matched.rule.category,
+              categoryLabel: matched.rule.categoryLabel,
+              ruleId: matched.rule.id,
+              priority: matched.rule.priority,
+              matchedBy: matched.matchedBy,
+              matchedValue: matched.matchedValue,
+              dismissed: false
+            });
+          }
+        }
+        hits.sort(function (a, b) {
+          return a.priority - b.priority;
+        });
+        return hits;
+      }
+
+      function buildRuleDraftJson() {
+        const draft = {
+          $schemaVersion: "1.0",
+          kind: "popup-dismiss-draft",
+          generatedAt: new Date().toISOString(),
+          device: activeDevice
+            ? {
+                platform: activeDevice.platform,
+                brand: activeDevice.brand,
+                model: activeDevice.model,
+                osVersion: activeDevice.osVersion
+              }
+            : { platform: currentSnapshot?.platform || "android" },
+          activePackage: currentSnapshot?.activePackage || "",
+          activeActivity: currentSnapshot?.activeActivity || "",
+          matchedTargets: currentHits.map(function (h) {
+            return {
+              category: h.category,
+              ruleId: h.ruleId,
+              refId: h.refId,
+              text: h.text,
+              resourceId: h.resourceId || undefined,
+              packageName: h.packageName || undefined,
+              bounds: h.bounds
+            };
+          })
+        };
+        return JSON.stringify(draft, null, 2);
+      }
+
+      function setStatus(text) {
+        document.getElementById("statusText").textContent = text;
+      }
+
+      function render() {
+        document.getElementById("hitCount").textContent = String(
+          currentHits.filter(function (h) { return !h.dismissed; }).length
+        );
+        document.getElementById("clearedCount").textContent = String(clearedTotal);
+        document.getElementById("pkgLabel").textContent =
+          currentSnapshot?.activePackage || "-";
+        document.getElementById("snapshotBadge").textContent =
+          currentSnapshot?.snapshotId
+            ? currentSnapshot.snapshotId.slice(0, 14)
+            : "demo";
+
+        const clearAllBtn = document.getElementById("clearAllBtn");
+        const remaining = currentHits.filter(function (h) { return !h.dismissed; });
+        clearAllBtn.disabled = remaining.length === 0;
+
+        const listEl = document.getElementById("hitList");
+        listEl.innerHTML = "";
+
+        if (currentHits.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "当前屏幕未识别到常见系统权限、安装确认、隐私协议或开屏广告弹窗按钮。";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        currentHits.forEach(function (item) {
+          const card = document.createElement("div");
+          card.className = "node-card";
+          if (item.dismissed) {
+            card.style.opacity = "0.55";
+          }
+
+          card.addEventListener("mouseenter", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: item.bounds }
+            });
+          });
+          card.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+
+          const top = document.createElement("div");
+          top.className = "node-top";
+
+          const left = document.createElement("div");
+          left.className = "node-left";
+
+          const refSpan = document.createElement("span");
+          refSpan.className = "mono";
+          refSpan.style.fontWeight = "600";
+          refSpan.textContent = item.refId;
+
+          const catBadge = document.createElement("span");
+          catBadge.className = "badge " + item.category;
+          catBadge.textContent = item.categoryLabel;
+
+          const matchBadge = document.createElement("span");
+          matchBadge.className = "badge mono";
+          matchBadge.textContent = item.matchedBy;
+
+          left.appendChild(refSpan);
+          left.appendChild(catBadge);
+          left.appendChild(matchBadge);
+
+          const actBtn = document.createElement("button");
+          actBtn.type = "button";
+          actBtn.className = "sm";
+          actBtn.disabled = item.dismissed;
+          actBtn.textContent = item.dismissed ? "已点击" : "点击处理";
+          actBtn.addEventListener("click", function () {
+            dismissSingle(item, actBtn);
+          });
+
+          top.appendChild(left);
+          top.appendChild(actBtn);
+
+          const body = document.createElement("div");
+          body.className = "node-text";
+          body.textContent = item.text;
+
+          const meta = document.createElement("div");
+          meta.className = "node-meta mono";
+          meta.textContent =
+            (item.resourceId || item.className || "node") +
+            " · (" + item.bounds.x + "," + item.bounds.y + " " +
+            item.bounds.width + "x" + item.bounds.height + ")";
+
+          card.appendChild(top);
+          card.appendChild(body);
+          card.appendChild(meta);
+          listEl.appendChild(card);
+        });
+      }
+
+      async function dismissSingle(item, btnEl) {
+        if (btnEl) {
+          btnEl.disabled = true;
+          btnEl.textContent = "执行中...";
+        }
+
+        if (!isConnected) {
+          item.dismissed = true;
+          clearedTotal += 1;
+          setStatus("离线预览模式：已模拟点击 " + item.refId + " (" + item.text + ")");
+          render();
+          return true;
+        }
+
+        try {
+          const res = await callHostRpc("device.act", {
+            type: "tap",
+            refId: item.refId,
+            snapshotId: currentSnapshot?.snapshotId
+          });
+          if (res && res.ok) {
+            item.dismissed = true;
+            clearedTotal += 1;
+            setStatus("已点击 " + item.refId + " (" + item.text + ")");
+            render();
+            return true;
+          }
+          if (res && res.staleSnapshot) {
+            setStatus("界面已变化（快照过期），请点击「扫描弹窗」刷新后重试");
+          } else {
+            setStatus("点击失败：" + (res?.message || "宿主拒绝执行"));
+          }
+        } catch (err) {
+          setStatus("点击异常：" + (err?.message || "未知错误"));
+        }
+
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = "点击处理";
+        }
+        return false;
+      }
+
+      async function scanScreen() {
+        setStatus("正在抓取当前真机 UI 树...");
+        try {
+          const snapshot = await callHostRpc("uiTree.capture", { includeInvisible: false });
+          if (snapshot && snapshot.root) {
+            currentSnapshot = snapshot;
+            currentHits = analyzeSnapshot(snapshot);
+            setStatus(
+              currentHits.length > 0
+                ? "扫描完成：识别到 " + currentHits.length + " 个弹窗候选按钮"
+                : "扫描完成：当前屏幕未发现常见弹窗"
+            );
+            render();
+            return;
+          }
+        } catch (_err) {
+          // Standalone fallback
+        }
+        currentHits = analyzeSnapshot(currentSnapshot);
+        setStatus("离线预览模式：已加载内置弹窗快照（命中 " + currentHits.length + " 项）");
+        render();
+      }
+
+      async function clearAllPopups() {
+        const targets = currentHits.filter(function (h) { return !h.dismissed; });
+        if (targets.length === 0) return;
+
+        if (!isConnected) {
+          targets.forEach(function (t) {
+            t.dismissed = true;
+            clearedTotal += 1;
+          });
+          setStatus("离线预览模式：已模拟一键清理 " + targets.length + " 个弹窗按钮");
+          render();
+          return;
+        }
+
+        // Click highest-priority popup first, then re-scan to avoid stale snapshot
+        const first = targets[0];
+        const ok = await dismissSingle(first, null);
+        if (ok) {
+          setTimeout(function () {
+            scanScreen();
+          }, 450);
+        }
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+          activeDevice = msg.payload?.activeDevice || null;
+          if (activeDevice) {
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+            scanScreen();
+          } else {
+            document.getElementById("deviceLabel").textContent = "已连接宿主 · 等待选中在线真机";
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          activeDevice = msg.payload?.device || null;
+          document.getElementById("deviceLabel").textContent = activeDevice
+            ? (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")"
+            : "当前未选中在线真机";
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error?.message || "rpc-failed"));
+          }
+        }
+      });
+
+      let copyTimer = null;
+      const CHECK_SVG =
+        '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG =
+        '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      document.getElementById("scanBtn").addEventListener("click", scanScreen);
+      document.getElementById("clearAllBtn").addEventListener("click", clearAllPopups);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+
+      document.getElementById("copyDraftBtn").addEventListener("click", function () {
+        copyTextSafe(buildRuleDraftJson()).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制规则草稿";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "popup-guard", sdkVersion: "1.0" }
+      });
+
+      currentHits = analyzeSnapshot(currentSnapshot);
+      render();
+    })();
+  </script>
+</body>
+</html>

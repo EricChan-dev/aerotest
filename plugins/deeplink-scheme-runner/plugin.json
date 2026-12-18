@@ -1,0 +1,23 @@
+{
+  "id": "deeplink-scheme-runner",
+  "name": "DeepLink & Route Compatibility Runner",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Persists team DeepLink, Universal Link, and HarmonyOS Want routes via plugin storage, compares foreground package and UI snapshots before and after navigation, and exports compatibility matrices.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "device:act",
+    "storage:plugin",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "路由兼容验证",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

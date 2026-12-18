@@ -1,0 +1,21 @@
+{
+  "id": "api-error-radar",
+  "name": "API Error & Slow Request Radar",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Monitors captured device network requests, highlights 4xx/5xx API failures and slow requests above a configurable threshold, and exports cURL or Markdown bug summaries.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "network:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "接口雷达",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

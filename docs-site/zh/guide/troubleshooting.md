@@ -19,7 +19,7 @@
 
 ## 2. 1 分钟定位：运行 `aerotest doctor`
 
-`aerotest doctor` 是 AeroTest v1.2.1 内置的一键环境体检命令，会自动扫描本机与全部已连真机的驱动、端口、工具链与设备健康状态，并给出可直接复制执行的修复命令。
+`aerotest doctor` 是 AeroTest v1.3.0 内置的一键环境体检命令，会自动扫描本机与全部已连真机的驱动、端口、工具链与设备健康状态，并给出可直接复制执行的修复命令。
 
 ```bash
 # 终端彩色可读体检报告（附一键修复建议）
@@ -69,7 +69,7 @@ AeroTest 导出的诊断包与取证包均经过内置脱敏过滤器自动处�
 
 ## 5. 提交工单前建议准备的信息
 
-1. AeroTest 版本号（`aerotest --version`，如 `v1.2.1`）与操作系统架构（如 `macOS arm64` / `Linux amd64` / `Windows amd64`）。
+1. AeroTest 版本号（`aerotest --version`，如 `v1.3.0`）与操作系统架构（如 `macOS arm64` / `Linux amd64` / `Windows amd64`）。
 2. `aerotest doctor --json` 的输出结果。
 3. 目标设备型号、系统版本（如 `Android 14` / `iOS 17.5` / `HarmonyOS NEXT 5.0`）以及脱敏后的设备标识。
 4. 最短复现步骤，以及影响范围（单设备 / 单页面 / 全量设备）。

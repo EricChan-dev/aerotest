@@ -1,0 +1,22 @@
+{
+  "id": "rom-compat-doctor",
+  "name": "ROM Compatibility Doctor",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Matches domestic Android ROM, HarmonyOS NEXT, and iOS compatibility profiles, detects blocking system dialogs in the live UI tree, and fixes them with one click.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "device:act",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "ROM兼容诊断",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

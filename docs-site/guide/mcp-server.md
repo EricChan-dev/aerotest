@@ -1,10 +1,67 @@
 # CLI, MCP & Dual-Habitat Skills
 
-AeroTest v1.2.1 connects external AI coding agents (**Cursor, Claude Code, OpenAI Codex, Trae, Antigravity**) and CI pipelines to physical Android, iOS, and HarmonyOS NEXT devices through three unified interfaces:
+AeroTest v1.3.0 connects external AI coding agents (**Cursor, Claude Code, OpenAI Codex, Trae, Antigravity**) and CI pipelines to physical Android, iOS, and HarmonyOS NEXT devices through three unified interfaces:
 
-1. **Unified `aerotest --json` CLI** for deterministic scripts and shell-capable agents.
-2. **Tiered MCP Server** (`34` built-in real-device & WebView CDP tools + inbound external connectors).
+1. **Tiered Mobile MCP Server** (`34` built-in real-device & WebView CDP tools via Streamable HTTP or `aerotest mcp` stdio + inbound external connectors).
+2. **Unified `aerotest --json` CLI** for deterministic scripts and shell-capable agents.
 3. **Dual-Habitat `SKILL.md` Catalog** shared losslessly between external coding agents and AeroTest's internal AI Workbench.
+
+---
+
+## 60-Second Quick Setup (Cursor / Claude Code / Antigravity)
+
+Keep `aerotest up` running with a phone connected over USB, then wire up Mobile MCP in **60 seconds**:
+
+### Step 1: Register AeroTest MCP (1 Command or Copy-Paste JSON)
+
+**One-command auto setup (recommended, with automatic backup)**:
+
+```bash
+aerotest mcp install --client cursor
+aerotest mcp install --client claude-code
+aerotest mcp install --client antigravity
+```
+
+**Or copy-paste JSON directly into your MCP client**:
+
+- **Streamable HTTP Mode (recommended, zero proxy — Cursor, Antigravity & universal HTTP MCP clients)**:
+
+```json
+{
+  "mcpServers": {
+    "aerotest": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp"
+    }
+  }
+}
+```
+
+- **Local `stdio` Mode (Claude Code & generic stdio MCP clients)**:
+
+```json
+{
+  "mcpServers": {
+    "aerotest": {
+      "command": "aerotest",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### Step 2: Install the Dual-Habitat Skill (Optional, Highly Recommended)
+
+```bash
+aerotest skill install --target cursor        # or claude-code / antigravity / codex / trae
+```
+
+### Step 3: Run the 3-Step Real-Device Loop in Natural Language
+
+Ask your AI coding agent — e.g. *"Install the newly built APK on my phone, walk through login and checkout, and check for errors"* — and it automatically executes:
+
+1. **Install & Launch**: Calls `install_app` + `launch_app` to deploy and launch your `.apk` / `.ipa` / `.hap`;
+2. **Read Real UI Tree / Screenshot**: Calls `dump_ui_hierarchy` first for compact button numbers (`#E1`, `#E2`) and `snapshotId` stale-page protection (calling `capture_screenshot` only when visual verification is needed);
+3. **Test, Triage & Fix**: Drives the flow via `tap` / `input_text` / `batch_actions`, pulls `read_device_logs` and `capture_bug_triage_pack` on failure, patches the bug, and re-verifies right away.
 
 ![Dual-Habitat Skills Library](/screenshots/06-skills-library.png)
 

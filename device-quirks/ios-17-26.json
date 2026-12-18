@@ -1,0 +1,43 @@
+{
+  "id": "ios-17-26",
+  "name": "Apple iOS 17–26",
+  "version": "1.0.0",
+  "platform": "ios",
+  "brands": ["apple"],
+  "osVersionPrefix": ["17.", "18.", "19.", "26."],
+  "popupMatchers": [
+    {
+      "id": "ios-trust-computer",
+      "titlePattern": "(要信任此电脑吗|Trust This Computer)",
+      "buttonTexts": ["信任", "Trust"],
+      "action": "warn_manual",
+      "notes": "首次 USB 配对必须在 iOS 设备上手动点击『信任』并输入锁屏密码，系统不允许自动化跳过配对确认。"
+    },
+    {
+      "id": "ios-system-permission",
+      "titlePattern": "(想给您发送通知|允许.*使用您的位置|想要查找并连接到本地网络|允许.*访问|Would Like to|Allow.*to)",
+      "buttonTexts": ["使用 App 时允许", "允许", "好", "Allow While Using App", "Allow", "OK"],
+      "action": "tap_button",
+      "notes": "常见 iOS 系统级权限弹窗（通知、定位、本地网络、相册、相机），可通过 WDA alert 处理自动确认。"
+    },
+    {
+      "id": "ios-app-tracking",
+      "titlePattern": "(允许.*跟踪您在其他公司的|Ask App Not to Track)",
+      "buttonTexts": ["要求 App 不跟踪", "允许", "Ask App Not to Track", "Allow"],
+      "action": "tap_button"
+    }
+  ],
+  "recommendedStream": {
+    "maxSize": 1080,
+    "maxFps": 30,
+    "bitRateKbps": 4000,
+    "codec": "mjpeg",
+    "audio": false,
+    "notes": "iOS WDA MJPEG 通道建议 1080p / 30fps，避免高分辨率抓帧占用过多 USB 带宽。"
+  },
+  "notes": [
+    "iOS 17–26 必须在设备『设置 -> 隐私与安全性 -> 开发者模式』中手动开启开发者模式并重启设备。",
+    "iOS 17+ 引入了 CoreDevice RemoteXPC 安全隧道，拉起 WebDriverAgent (WDA) 需要确保开发者镜像（DDI）已正确挂载且 WDA 签名证书在设备『VPN 与设备管理』中处于已信任状态。",
+    "若 WDA 启动后无响应，请先解锁屏幕并确认未停留在锁屏密码界面或『信任此电脑』弹窗。"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "a11y-touch-auditor",
+  "name": "Accessibility & Touch Target Auditor",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Audits live UI hierarchy for undersized touch targets (<44px logical), missing accessibility labels on clickable icons, deep nesting, and overlapping bounds.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "无障碍走查",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

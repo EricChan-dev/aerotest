@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Accessibility & Touch Target Auditor</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    select, button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    select {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 8px;
+      outline: none;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover {
+      opacity: 0.9;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .node-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+
+    .node-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+    }
+
+    .badge.danger {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.warn {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.ok {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .node-text {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .node-meta {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 20px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 3v3" />
+          <path d="M12 18v3" />
+          <path d="M3 12h3" />
+          <path d="M18 12h3" />
+        </svg>
+      </span>
+      <div>
+        <h1>无障碍与触控热区走查</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="severityFilter" aria-label="按严重级别筛选">
+        <option value="all">全部问题</option>
+        <option value="danger">仅严重 (High)</option>
+        <option value="warn">仅警告 (Medium)</option>
+      </select>
+      <select id="densitySelect" aria-label="逻辑像素倍率">
+        <option value="auto">倍率: 自动估算</option>
+        <option value="3">倍率: 3x (1080p+)</option>
+        <option value="2">倍率: 2x (720p)</option>
+        <option value="1">倍率: 1x (物理像素)</option>
+      </select>
+      <button type="button" class="primary" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>开始走查</span>
+      </button>
+    </div>
+
+    <div class="controls">
+      <select id="exportFormat" aria-label="报告导出格式">
+        <option value="md">Markdown</option>
+        <option value="json">JSON</option>
+      </select>
+      <button type="button" id="copyReportBtn">
+        <span id="copyIconWrap">
+          <svg viewBox="0 0 24 24">
+            <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+          </svg>
+        </span>
+        <span id="copyBtnText">复制报告</span>
+      </button>
+    </div>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">可交互节点数</div>
+      <div id="interactiveCount" class="metric-val mono">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">严重风险 (High)</div>
+      <div id="dangerCount" class="metric-val mono" style="color: var(--status-danger)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">警告建议 (Medium)</div>
+      <div id="warnCount" class="metric-val mono" style="color: var(--status-warn)">0</div>
+    </div>
+  </section>
+
+  <main id="issueList" class="list" aria-label="无障碍与触控走查结果列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 2500);
+
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const DEMO_SNAPSHOT = {
+        snapshotId: "demo-a11y-01",
+        serial: "demo-device",
+        platform: "android",
+        screenWidth: 1080,
+        screenHeight: 2400,
+        activePackage: "com.example.wallet",
+        root: {
+          refId: "#E0",
+          className: "android.widget.FrameLayout",
+          clickable: false,
+          enabled: true,
+          visible: true,
+          bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+          children: [
+            {
+              refId: "#E4",
+              className: "android.widget.ImageButton",
+              resourceId: "com.example.wallet:id/iv_close_banner",
+              text: "",
+              contentDesc: "",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 960, y: 180, width: 72, height: 72 }
+            },
+            {
+              refId: "#E8",
+              className: "android.widget.TextView",
+              resourceId: "com.example.wallet:id/tv_terms_link",
+              text: "服务协议",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 64, y: 1920, width: 168, height: 108 }
+            },
+            {
+              refId: "#E9",
+              className: "android.widget.CheckBox",
+              resourceId: "com.example.wallet:id/cb_agree",
+              text: "",
+              contentDesc: "勾选同意协议",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 48, y: 1920, width: 120, height: 108 }
+            },
+            {
+              refId: "#E15",
+              className: "android.widget.Button",
+              resourceId: "com.example.wallet:id/btn_pay_now",
+              text: "立即支付",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 48, y: 2120, width: 984, height: 144 }
+            }
+          ]
+        }
+      };
+
+      let currentSnapshot = DEMO_SNAPSHOT;
+      let latestIssues = [];
+      let latestInteractiveCount = 0;
+
+      function resolveScale(snapshot) {
+        const mode = document.getElementById("densitySelect").value;
+        if (mode !== "auto") return parseFloat(mode) || 3;
+        const w = Number(snapshot?.screenWidth || 1080);
+        if (w >= 1000) return 3;
+        if (w >= 640) return 2;
+        return 1;
+      }
+
+      function hasReadableTextInSubtree(node) {
+        if (!node || typeof node !== "object") return false;
+        const t = String(node.text || "").trim();
+        const cd = String(node.contentDesc || "").trim();
+        const aid = String(node.accessibilityId || "").trim();
+        if (t || cd || aid) return true;
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            if (hasReadableTextInSubtree(child)) return true;
+          }
+        }
+        return false;
+      }
+
+      function collectNodes(node, depth, parentPath, acc) {
+        if (!node || typeof node !== "object") return acc;
+        const id = node.refId || ("#D" + depth + "_" + acc.length);
+        const path = parentPath.concat([id]);
+        acc.push({ node: node, depth: depth, pathSet: new Set(path), id: id });
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            collectNodes(child, depth + 1, path, acc);
+          }
+        }
+        return acc;
+      }
+
+      function computeOverlapRatio(a, b) {
+        const xOverlap = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+        const yOverlap = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+        const interArea = xOverlap * yOverlap;
+        if (interArea <= 0) return 0;
+        const areaA = Math.max(1, a.width * a.height);
+        const areaB = Math.max(1, b.width * b.height);
+        return interArea / Math.min(areaA, areaB);
+      }
+
+      function auditSnapshot(snapshot) {
+        const scale = resolveScale(snapshot);
+        const all = collectNodes(snapshot?.root, 1, [], []);
+        const interactive = all.filter(function (entry) {
+          const n = entry.node;
+          return n.clickable && n.visible !== false && n.enabled !== false && n.bounds && n.bounds.width > 0 && n.bounds.height > 0;
+        });
+
+        const issues = [];
+
+        interactive.forEach(function (entry) {
+          const n = entry.node;
+          const logicalW = Math.round(n.bounds.width / scale);
+          const logicalH = Math.round(n.bounds.height / scale);
+          const minDim = Math.min(logicalW, logicalH);
+
+          if (minDim < 44) {
+            issues.push({
+              severity: minDim < 32 ? "danger" : "warn",
+              rule: "touch-target",
+              ruleLabel: "触控热区过小",
+              refId: n.refId || entry.id,
+              resourceId: n.resourceId || n.accessibilityId || n.className || "node",
+              label: String(n.text || n.contentDesc || "(无文本)").trim(),
+              detail: "逻辑尺寸 " + logicalW + "x" + logicalH + "px（建议 >= 44x44px，当前按 " + scale + "x 换算）",
+              bounds: n.bounds,
+              depth: entry.depth
+            });
+          }
+
+          if (!hasReadableTextInSubtree(n)) {
+            issues.push({
+              severity: "danger",
+              rule: "missing-a11y-label",
+              ruleLabel: "缺少无障碍标签",
+              refId: n.refId || entry.id,
+              resourceId: n.resourceId || n.className || "node",
+              label: "(空文本图标)",
+              detail: "可点击控件缺少 text、contentDesc 与 accessibilityId，读屏软件无法播报",
+              bounds: n.bounds,
+              depth: entry.depth
+            });
+          }
+        });
+
+        // Check clickable sibling/non-ancestor overlaps
+        for (let i = 0; i < interactive.length; i++) {
+          for (let j = i + 1; j < interactive.length; j++) {
+            const a = interactive[i];
+            const b = interactive[j];
+            if (a.pathSet.has(b.id) || b.pathSet.has(a.id)) continue;
+            const ratio = computeOverlapRatio(a.node.bounds, b.node.bounds);
+            if (ratio >= 0.25) {
+              issues.push({
+                severity: "warn",
+                rule: "bounds-overlap",
+                ruleLabel: "热区重叠异常",
+                refId: (a.node.refId || a.id) + " / " + (b.node.refId || b.id),
+                resourceId: (a.node.resourceId || a.node.className || "node"),
+                label: String(a.node.text || a.node.contentDesc || a.id) + " 与 " + String(b.node.text || b.node.contentDesc || b.id),
+                detail: "两个独立可点击控件存在 " + Math.round(ratio * 100) + "% 区域重叠，易引发误触",
+                bounds: a.node.bounds,
+                depth: Math.max(a.depth, b.depth)
+              });
+            }
+          }
+        }
+
+        // Check excessive hierarchy depth
+        let deepest = null;
+        for (const entry of all) {
+          if (!deepest || entry.depth > deepest.depth) deepest = entry;
+        }
+        if (deepest && deepest.depth >= 16) {
+          issues.push({
+            severity: "warn",
+            rule: "deep-hierarchy",
+            ruleLabel: "节点层级过深",
+            refId: deepest.node.refId || deepest.id,
+            resourceId: deepest.node.resourceId || deepest.node.className || "node",
+            label: String(deepest.node.text || deepest.node.contentDesc || "(深层容器)"),
+            detail: "视图树最大嵌套深度达 " + deepest.depth + " 层（建议控制在 15 层以内以降低渲染与遍历开销）",
+            bounds: deepest.node.bounds || { x: 0, y: 0, width: 0, height: 0 },
+            depth: deepest.depth
+          });
+        }
+
+        issues.sort(function (a, b) {
+          if (a.severity === b.severity) return 0;
+          return a.severity === "danger" ? -1 : 1;
+        });
+
+        return { interactiveCount: interactive.length, issues: issues };
+      }
+
+      function buildExportText(format) {
+        if (format === "json") {
+          return JSON.stringify(
+            {
+              activePackage: currentSnapshot?.activePackage || "",
+              interactiveCount: latestInteractiveCount,
+              issueCount: latestIssues.length,
+              issues: latestIssues
+            },
+            null,
+            2
+          );
+        }
+
+        const lines = [
+          "# 无障碍与触控热区走查报告",
+          "",
+          "- 前台包名: `" + (currentSnapshot?.activePackage || "-") + "`",
+          "- 可交互节点数: `" + latestInteractiveCount + "`",
+          "- 检出问题数: `" + latestIssues.length + "`",
+          "",
+          "| 级别 | 规则 | 控件 | 资源标识 | 说明 |",
+          "| :--- | :--- | :--- | :--- | :--- |"
+        ];
+        latestIssues.forEach(function (item) {
+          const sev = item.severity === "danger" ? "严重" : "警告";
+          lines.push(
+            "| " + sev + " | " + item.ruleLabel + " | `" + item.refId + "` | `" +
+            item.resourceId + "` | " + item.detail + " |"
+          );
+        });
+        return lines.join("\n");
+      }
+
+      function render() {
+        const result = auditSnapshot(currentSnapshot);
+        latestInteractiveCount = result.interactiveCount;
+        latestIssues = result.issues;
+
+        const filter = document.getElementById("severityFilter").value;
+        const visible = latestIssues.filter(function (item) {
+          return filter === "all" || item.severity === filter;
+        });
+
+        const dangerCnt = latestIssues.filter(function (i) { return i.severity === "danger"; }).length;
+        const warnCnt = latestIssues.filter(function (i) { return i.severity === "warn"; }).length;
+
+        document.getElementById("interactiveCount").textContent = String(latestInteractiveCount);
+        document.getElementById("dangerCount").textContent = String(dangerCnt);
+        document.getElementById("warnCount").textContent = String(warnCnt);
+
+        const listEl = document.getElementById("issueList");
+        listEl.innerHTML = "";
+
+        if (visible.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "当前筛选条件下未发现无障碍或触控热区风险。";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        visible.forEach(function (item) {
+          const card = document.createElement("div");
+          card.className = "node-card";
+          card.addEventListener("mouseenter", function () {
+            if (item.bounds && item.bounds.width > 0) {
+              postToHost({
+                channel: CHANNEL,
+                type: "aerotest:plugin:highlight-bounds",
+                payload: { bounds: item.bounds }
+              });
+            }
+          });
+          card.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+
+          const top = document.createElement("div");
+          top.className = "node-top";
+
+          const refSpan = document.createElement("span");
+          refSpan.className = "mono";
+          refSpan.style.fontWeight = "600";
+          refSpan.textContent = item.refId + " · " + item.label;
+
+          const badge = document.createElement("span");
+          badge.className = "badge " + item.severity;
+          badge.textContent = item.ruleLabel;
+
+          top.appendChild(refSpan);
+          top.appendChild(badge);
+
+          const body = document.createElement("div");
+          body.className = "node-text";
+          body.textContent = item.detail;
+
+          const meta = document.createElement("div");
+          meta.className = "node-meta mono";
+          meta.textContent =
+            item.resourceId + " · 深度 " + item.depth + " · " +
+            item.bounds.width + "x" + item.bounds.height + "px";
+
+          card.appendChild(top);
+          card.appendChild(body);
+          card.appendChild(meta);
+          listEl.appendChild(card);
+        });
+      }
+
+      function scanScreen() {
+        callHostRpc("uiTree.capture", { includeInvisible: false })
+          .then(function (snapshot) {
+            if (snapshot && snapshot.root) {
+              currentSnapshot = snapshot;
+            }
+            render();
+          })
+          .catch(function () {
+            render();
+          });
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+          const dev = msg.payload?.activeDevice;
+          if (dev) {
+            document.getElementById("deviceLabel").textContent =
+              (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")";
+            scanScreen();
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          const dev = msg.payload?.device;
+          document.getElementById("deviceLabel").textContent = dev
+            ? (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")"
+            : "当前未选中在线真机";
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error?.message || "rpc-failed"));
+          }
+        }
+      });
+
+      let copyTimer = null;
+      const CHECK_SVG =
+        '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG =
+        '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      document.getElementById("scanBtn").addEventListener("click", scanScreen);
+      document.getElementById("severityFilter").addEventListener("change", render);
+      document.getElementById("densitySelect").addEventListener("change", render);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+
+      document.getElementById("copyReportBtn").addEventListener("click", function () {
+        const fmt = document.getElementById("exportFormat").value;
+        copyTextSafe(buildExportText(fmt)).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制报告";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "a11y-touch-auditor", sdkVersion: "1.0" }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

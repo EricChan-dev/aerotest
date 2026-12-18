@@ -6,9 +6,9 @@ For engineers curious about what runs under the hood: AeroTest is designed for *
 
 ## 1. Single-Binary Design
 
-- **Pure Go (`CGO_ENABLED=0`)**: Compiles into a single unified `aerotest` binary (plus lightweight `aerotest-agent` for multi-host Enterprise racks) with zero external runtime dependencies (no Java, Node.js, Python, MySQL, or `libimobiledevice`).
+- **Pure Go (`CGO_ENABLED=0`)**: Compiles into a single unified `aerotest` binary (plus lightweight `aerotest-agent` for `Team` worker nodes and multi-host `Enterprise` racks) with zero external runtime dependencies (no Java, Node.js, Python, MySQL, or `libimobiledevice`).
 - **Embedded Web Studio & SQLite**: The React frontend and pure-Go SQLite database are bundled directly inside the server executable.
-- **In-Process Local Bridge**: In `Personal` and `Team` single-host modes, the device agent runs in-process over zero-copy memory channels; in `Enterprise` multi-host clusters, remote `aerotest-agent` nodes connect outbound via multiplexed WebSockets.
+- **In-Process Local Bridge vs. Distributed Nodes**: `Personal` runs the device agent in-process over zero-copy memory channels (up to 5 local USB devices); `Team` extends local capture with 1 remote `aerotest-agent` worker node (up to 2 nodes and 15 online devices total); `Enterprise` connects unlimited remote `aerotest-agent` nodes outbound via multiplexed WebSockets.
 
 ---
 

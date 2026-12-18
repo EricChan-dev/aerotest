@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — ROM Compatibility Doctor</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button, select {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 0 9px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    button:hover:not(:disabled), select:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.sm {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+
+    .profile-card {
+      margin-top: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+    }
+
+    .profile-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .profile-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.danger {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.warn {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.ok {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .badge.info {
+      color: var(--brand-primary);
+      border-color: color-mix(in srgb, var(--brand-primary) 35%, transparent);
+    }
+
+    .param-grid {
+      margin-top: 8px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .param-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+
+    .param-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .param-val {
+      margin-top: 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .status-bar {
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .section-title {
+      margin-top: 12px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 10px;
+      transition: border-color 0.12s ease;
+    }
+
+    .card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .card-title {
+      margin-top: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .card-desc {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .card-meta {
+      margin-top: 4px;
+      font-size: 10px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pitfall-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 8px 10px;
+    }
+
+    .pitfall-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .pitfall-name {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .pitfall-fix {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 16px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+          <path d="M12 8v4" />
+          <path d="M12 16h.01" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>国产 ROM 兼容自检与一键修复台</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="profileSelect" aria-label="选择或覆盖 ROM 档案">
+        <option value="xiaomi">小米 HyperOS / MIUI</option>
+        <option value="huawei">华为 EMUI</option>
+        <option value="honor">荣耀 MagicOS</option>
+        <option value="oppo">OPPO ColorOS</option>
+        <option value="vivo">vivo OriginOS</option>
+        <option value="harmonyos">HarmonyOS NEXT</option>
+        <option value="ios">iOS 17–26</option>
+      </select>
+      <button type="button" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>扫描阻塞</span>
+      </button>
+      <button type="button" class="primary" id="fixAllBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+        <span>一键放行</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制诊断报告</span>
+    </button>
+  </section>
+
+  <section class="profile-card">
+    <div class="profile-head">
+      <div class="profile-title">
+        <span id="profileName">小米 HyperOS / MIUI</span>
+        <span id="matchBadge" class="badge info">离线演示</span>
+      </div>
+      <span id="osBadge" class="mono" style="font-size: 11px; color: var(--text-muted)">Android 14</span>
+    </div>
+    <div class="param-grid">
+      <div class="param-box">
+        <div class="param-label">推荐投屏参数</div>
+        <div id="castParam" class="param-val mono">-</div>
+      </div>
+      <div class="param-box">
+        <div class="param-label">高频拦截通道</div>
+        <div id="riskParam" class="param-val">-</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="status-bar">
+    <span id="statusText">就绪：点击「扫描阻塞」检测当前真机 ROM 拦截弹窗</span>
+    <span id="hitStat" class="mono" style="color: var(--text-muted)">命中 0 / 已修复 0</span>
+  </div>
+
+  <div class="section-title">
+    <span>实时 UI 树命中的 ROM 阻塞弹窗</span>
+    <span id="pkgHint" class="mono" style="font-weight: 400; color: var(--text-muted)">-</span>
+  </div>
+  <main id="hitList" class="list" aria-label="命中阻塞列表"></main>
+
+  <div class="section-title">
+    <span>当前机型专项避坑清单</span>
+    <span id="pitfallCount" class="mono" style="font-weight: 400; color: var(--text-muted)">0 项</span>
+  </div>
+  <section id="pitfallList" class="list" aria-label="机型专项避坑清单"></section>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+      let activeDevice = null;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const ROM_PROFILES = {
+        xiaomi: {
+          id: "xiaomi",
+          name: "小米 HyperOS / MIUI",
+          brands: ["xiaomi", "redmi", "poco", "blackshark"],
+          platform: "android",
+          castParam: "maxSize=1080 · 4Mbps · H.264 · 关闭系统优化",
+          riskParam: "USB 安装二次确认 / 安全设置注入拦截",
+          rules: [
+            {
+              id: "miui-usb-install",
+              label: "MIUI USB 安装确认",
+              level: "danger",
+              texts: [/^继续安装$/, /^允许本次安装$/, /^允许$/, /^install anyway$/i],
+              ids: [/miui.*button1/i, /ok_button/i, /btn_allow/i],
+              pkg: /miui\.securitycenter|packageinstaller/i
+            },
+            {
+              id: "miui-perm",
+              label: "HyperOS 权限弹窗",
+              level: "warn",
+              texts: [/^仅在使用中允许$/, /^始终允许$/, /^本次允许$/, /^同意并继续$/],
+              ids: [/permission_allow/i, /allow_button/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "必须开启「USB 调试（安全设置）」",
+              level: "danger",
+              fix: "设置 -> 更多设置 -> 开发者选项 -> 同时开启「USB 调试」「USB 安装」与「USB 调试（安全设置）」，否则模拟点击与输入会被系统静默拒绝。"
+            },
+            {
+              title: "安装 APK 触发 10 秒倒计时拦截",
+              level: "warn",
+              fix: "在手机管家关闭「应用安装监控」，或在自动化前置步骤配合本插件一键放行「继续安装」按钮。"
+            },
+            {
+              title: "关闭「MIUI/HyperOS 优化」避免跨进程冻结",
+              level: "info",
+              fix: "长跑测试前将电池模式设为「无限制」，避免息屏 5 分钟后 Agent 或被测进程被墓碑机制回收。"
+            }
+          ]
+        },
+        huawei: {
+          id: "huawei",
+          name: "华为 EMUI",
+          brands: ["huawei"],
+          platform: "android",
+          castParam: "maxSize=1080 · 4Mbps · 开启仅充电模式下允许 ADB",
+          riskParam: "纯净模式拦截 / 华为账号安装校验",
+          rules: [
+            {
+              id: "emui-install",
+              label: "EMUI 安装安全确认",
+              level: "danger",
+              texts: [/^继续安装$/, /^了解风险并继续安装$/, /^允许$/, /^确定$/],
+              ids: [/hw_install/i, /button1/i],
+              pkg: /packageinstaller|systemmanager/i
+            },
+            {
+              id: "emui-perm",
+              label: "EMUI 权限授予",
+              level: "warn",
+              texts: [/^仅使用期间允许$/, /^始终允许$/, /^允许$/],
+              ids: [/permission_allow/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "开启「仅充电模式下允许 ADB 调试」",
+              level: "danger",
+              fix: "开发者选项中勾选「仅充电模式下允许 ADB 调试」并关闭「监控 ADB 安装应用」，防止插拔线缆后设备频繁掉线。"
+            },
+            {
+              title: "关闭纯净模式（增强防护）",
+              level: "warn",
+              fix: "设置 -> 系统和更新 -> 纯净模式 -> 退出增强防护，否则侧载测试包会被强制拦截。"
+            },
+            {
+              title: "关闭密码框安全键盘",
+              level: "info",
+              fix: "设置 -> 系统和更新 -> 语言和输入法 -> 关闭「安全输入」，避免登录页输入密码时黑屏或无法注入文本。"
+            }
+          ]
+        },
+        honor: {
+          id: "honor",
+          name: "荣耀 MagicOS",
+          brands: ["honor"],
+          platform: "android",
+          castParam: "maxSize=1080 · 4Mbps · 仅充电允许 ADB",
+          riskParam: "荣耀账号安装验证 / 后台应用自启限制",
+          rules: [
+            {
+              id: "magic-install",
+              label: "MagicOS 安装放行",
+              level: "danger",
+              texts: [/^继续安装$/, /^允许安装$/, /^始终允许$/, /^允许$/],
+              ids: [/button1/i, /install_confirm/i],
+              pkg: /packageinstaller|hihonor/i
+            },
+            {
+              id: "magic-perm",
+              label: "MagicOS 权限弹窗",
+              level: "warn",
+              texts: [/^仅使用期间允许$/, /^本次允许$/, /^允许$/],
+              ids: [/permission_allow/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "关闭「监控 ADB 安装应用」",
+              level: "danger",
+              fix: "开发者选项 -> 关闭「监控 ADB 安装应用」，同时勾选「仅充电模式下允许 ADB 调试」。"
+            },
+            {
+              title: "应用启动管理设为手动允许后台活动",
+              level: "warn",
+              fix: "设置 -> 应用 -> 应用启动管理 -> 关闭被测应用的自动管理，允许后台活动与关联启动。"
+            }
+          ]
+        },
+        oppo: {
+          id: "oppo",
+          name: "OPPO / 一加 / 真我 ColorOS",
+          brands: ["oppo", "oneplus", "realme"],
+          platform: "android",
+          castParam: "maxSize=1080 · 4Mbps · 开启禁止权限监控",
+          riskParam: "禁止权限监控未开 / 密码安装校验",
+          rules: [
+            {
+              id: "coloros-install",
+              label: "ColorOS 安装确认",
+              level: "danger",
+              texts: [/^继续安装$/, /^仍要安装$/, /^安装$/, /^允许$/],
+              ids: [/oppo.*install/i, /color.*confirm/i, /button1/i],
+              pkg: /packageinstaller|safecenter|oplus/i
+            },
+            {
+              id: "coloros-perm",
+              label: "ColorOS 权限弹窗",
+              level: "warn",
+              texts: [/^使用应用时允许$/, /^仅本次允许$/, /^始终允许$/, /^允许$/],
+              ids: [/permission_allow/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "务必开启开发者选项底部「禁止权限监控」",
+              level: "danger",
+              fix: "开发者选项拉到最底部打开「禁止权限监控」，否则 UI 树抓取与模拟点击会报错或返回空树。"
+            },
+            {
+              title: "ADB 安装弹出欢太账号密码框",
+              level: "warn",
+              fix: "退出系统账号或在安全设置中关闭「安装应用验证」，避免无人值守装包卡死。"
+            },
+            {
+              title: "投屏超过 10 分钟后自动降帧",
+              level: "info",
+              fix: "关闭「智能高刷/场景省电」，保持充电状态并打开开发者选项中的「不锁定屏幕」。"
+            }
+          ]
+        },
+        vivo: {
+          id: "vivo",
+          name: "vivo / iQOO OriginOS",
+          brands: ["vivo", "iqoo"],
+          platform: "android",
+          castParam: "maxSize=1080 · 4Mbps · 开启 USB 模拟点击",
+          riskParam: "USB 模拟点击拦截 / 安全输入法黑屏",
+          rules: [
+            {
+              id: "origin-install",
+              label: "OriginOS 安装二次确认",
+              level: "danger",
+              texts: [/^继续安装$/, /^允许安装$/, /^确定$/, /^允许$/],
+              ids: [/vivo.*confirm/i, /button1/i],
+              pkg: /packageinstaller|iqoo|vivo/i
+            },
+            {
+              id: "origin-perm",
+              label: "OriginOS 权限弹窗",
+              level: "warn",
+              texts: [/^仅在使用中允许$/, /^始终允许$/, /^允许$/],
+              ids: [/permission_allow/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "开启「USB 模拟点击」开关",
+              level: "danger",
+              fix: "开发者选项 -> 打开「USB 调试」及下方的「USB 模拟点击」，否则点击坐标事件会被内核拦截。"
+            },
+            {
+              title: "关闭「安全键盘」防止密码页黑屏",
+              level: "warn",
+              fix: "设置 -> 系统管理 -> 输入法 -> 关闭「安全输入」，确保登录/支付页投屏正常显示。"
+            }
+          ]
+        },
+        harmonyos: {
+          id: "harmonyos",
+          name: "HarmonyOS NEXT",
+          brands: ["harmony", "harmonyos"],
+          platform: "harmonyos",
+          castParam: "hdc 通道 · UiTest 节点抓取 · 标准帧率",
+          riskParam: "hdc 授权弹窗 / 权限与剪贴板授权提示",
+          rules: [
+            {
+              id: "hm-perm",
+              label: "鸿蒙系统权限授权",
+              level: "warn",
+              texts: [/^允许$/, /^仅使用期间允许$/, /^本次允许$/, /^信任$/, /^继续$/],
+              ids: [/permission_dialog_allow/i, /allow_button/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "确认 hdc 调试授权并勾选始终允许",
+              level: "danger",
+              fix: "接入 USB 后在真机弹窗勾选「始终允许此计算机调试」，终端运行 hdc list targets 确认序列号在线。"
+            },
+            {
+              title: "HAP 调试包需使用有效调试签名",
+              level: "warn",
+              fix: "确保设备 UDID 已加入调试证书白名单，安装失败时先校验签名与 API Version 匹配。"
+            }
+          ]
+        },
+        ios: {
+          id: "ios",
+          name: "iOS 17–26",
+          brands: ["apple", "iphone", "ipad"],
+          platform: "ios",
+          castParam: "WDA MJPEG · 保持 USB 锁定信任 · 开发者模式开启",
+          riskParam: "系统权限弹窗 / 信任此电脑 / 本地网络授权",
+          rules: [
+            {
+              id: "ios-perm",
+              label: "iOS 系统权限弹窗",
+              level: "warn",
+              texts: [/^允许$/, /^使用 App 时允许$/, /^允许粘贴$/, /^好$/, /^信任$/, /^Allow$/i, /^Allow While Using App$/i, /^Trust$/i, /^OK$/i],
+              ids: [/Allow/i, /Trust/i]
+            }
+          ],
+          pitfalls: [
+            {
+              title: "iOS 16+ 必须开启「开发者模式」",
+              level: "danger",
+              fix: "设置 -> 隐私与安全性 -> 开发者模式 -> 开启并重启真机，连接电脑后点击「信任此电脑」。"
+            },
+            {
+              title: "iOS 17+ 需要开启 Tunneld 通道",
+              level: "warn",
+              fix: "确保 AeroTest 的 iOS 运行时或本地守护通道已拉起，并检查 WDA 签名证书未过期。"
+            },
+            {
+              title: "系统弹窗遮挡时优先点击「允许 / 好」",
+              level: "info",
+              fix: "首次启动常弹出通知、本地网络与剪贴板授权，可通过本插件实时扫描并一键放行。"
+            }
+          ]
+        }
+      };
+
+      const DEMO_SNAPSHOTS = {
+        xiaomi: {
+          snapshotId: "demo-rom-xiaomi",
+          serial: "demo-mi14",
+          platform: "android",
+          screenWidth: 1200,
+          screenHeight: 2670,
+          activePackage: "com.miui.securitycenter",
+          activeActivity: ".permcenter.install.AdbInstallActivity",
+          root: {
+            refId: "#E0",
+            className: "android.widget.FrameLayout",
+            clickable: false,
+            editable: false,
+            enabled: true,
+            visible: true,
+            bounds: { x: 0, y: 0, width: 1200, height: 2670 },
+            children: [
+              {
+                refId: "#E4",
+                className: "android.widget.Button",
+                packageName: "com.miui.securitycenter",
+                resourceId: "com.miui.securitycenter:id/btn_allow",
+                text: "继续安装",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 620, y: 2210, width: 480, height: 124 }
+              },
+              {
+                refId: "#E7",
+                className: "android.widget.Button",
+                packageName: "com.android.permissioncontroller",
+                resourceId: "com.android.permissioncontroller:id/permission_allow_foreground_only_button",
+                text: "仅在使用中允许",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 100, y: 1740, width: 1000, height: 120 }
+              }
+            ]
+          }
+        },
+        ios: {
+          snapshotId: "demo-rom-ios",
+          serial: "demo-iphone16",
+          platform: "ios",
+          screenWidth: 1179,
+          screenHeight: 2556,
+          activePackage: "com.apple.springboard",
+          activeActivity: "SpringBoardAlert",
+          root: {
+            refId: "#E0",
+            className: "XCUIElementTypeApplication",
+            clickable: false,
+            editable: false,
+            enabled: true,
+            visible: true,
+            bounds: { x: 0, y: 0, width: 1179, height: 2556 },
+            children: [
+              {
+                refId: "#E2",
+                className: "XCUIElementTypeButton",
+                accessibilityId: "Allow While Using App",
+                text: "使用 App 时允许",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 150, y: 1320, width: 879, height: 120 }
+              }
+            ]
+          }
+        }
+      };
+
+      let currentProfileId = "xiaomi";
+      let autoMatched = false;
+      let currentSnapshot = DEMO_SNAPSHOTS.xiaomi;
+      let currentHits = [];
+      let fixedTotal = 0;
+
+      function detectProfileId(device) {
+        if (!device) return "xiaomi";
+        const platform = String(device.platform || "").toLowerCase();
+        if (platform === "ios") return "ios";
+        if (platform === "harmonyos") return "harmonyos";
+        const brand = String(device.brand || "").toLowerCase();
+        const model = String(device.model || "").toLowerCase();
+        const combined = brand + " " + model;
+        const keys = Object.keys(ROM_PROFILES);
+        for (let i = 0; i < keys.length; i++) {
+          const p = ROM_PROFILES[keys[i]];
+          if (p.brands.some(function (b) { return combined.indexOf(b) !== -1; })) {
+            return p.id;
+          }
+        }
+        return "xiaomi";
+      }
+
+      function flattenNodes(root) {
+        const out = [];
+        function walk(node) {
+          if (!node) return;
+          out.push(node);
+          if (Array.isArray(node.children)) {
+            for (let i = 0; i < node.children.length; i++) walk(node.children[i]);
+          }
+        }
+        walk(root);
+        return out;
+      }
+
+      function analyzeSnapshot(snapshot, profile) {
+        if (!snapshot || !snapshot.root) return [];
+        const nodes = flattenNodes(snapshot.root);
+        const activePkg = String(snapshot.activePackage || "");
+        const hits = [];
+
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          if (!node.visible || !node.enabled || !node.clickable) continue;
+          const label = String(node.text || node.contentDesc || node.accessibilityId || "").trim();
+          const resId = String(node.resourceId || node.accessibilityId || "");
+          const pkg = String(node.packageName || activePkg);
+
+          for (let r = 0; r < profile.rules.length; r++) {
+            const rule = profile.rules[r];
+            const textMatch = label && rule.texts.some(function (re) { return re.test(label); });
+            const idMatch = resId && rule.ids.some(function (re) { return re.test(resId); });
+            const pkgOk = !rule.pkg || rule.pkg.test(pkg) || textMatch;
+            if ((textMatch || idMatch) && pkgOk) {
+              hits.push({
+                refId: node.refId,
+                label: label || resId || node.className,
+                ruleLabel: rule.label,
+                level: rule.level,
+                resourceId: resId,
+                packageName: pkg,
+                bounds: node.bounds,
+                fixed: false
+              });
+              break;
+            }
+          }
+        }
+        return hits;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function setStatus(text) {
+        document.getElementById("statusText").textContent = text;
+      }
+
+      function renderProfile() {
+        const profile = ROM_PROFILES[currentProfileId] || ROM_PROFILES.xiaomi;
+        document.getElementById("profileSelect").value = profile.id;
+        document.getElementById("profileName").textContent = profile.name;
+        document.getElementById("castParam").textContent = profile.castParam;
+        document.getElementById("riskParam").textContent = profile.riskParam;
+
+        const matchBadge = document.getElementById("matchBadge");
+        if (isConnected && activeDevice) {
+          matchBadge.className = "badge ok";
+          matchBadge.textContent = autoMatched ? "已自动匹配真机" : "已手动切换档案";
+          document.getElementById("osBadge").textContent =
+            activeDevice.platform.toUpperCase() + " " + (activeDevice.osVersion || "");
+        } else {
+          matchBadge.className = "badge info";
+          matchBadge.textContent = "离线演示";
+          document.getElementById("osBadge").textContent = profile.platform.toUpperCase();
+        }
+
+        const pitfallList = document.getElementById("pitfallList");
+        document.getElementById("pitfallCount").textContent = profile.pitfalls.length + " 项";
+        pitfallList.innerHTML = profile.pitfalls
+          .map(function (item) {
+            const levelText = item.level === "danger" ? "必做" : item.level === "warn" ? "高频" : "建议";
+            return (
+              '<article class="pitfall-item">' +
+                '<div class="pitfall-head">' +
+                  '<span class="pitfall-name">' + escapeHtml(item.title) + '</span>' +
+                  '<span class="badge ' + item.level + '">' + levelText + '</span>' +
+                '</div>' +
+                '<div class="pitfall-fix">' + escapeHtml(item.fix) + '</div>' +
+              '</article>'
+            );
+          })
+          .join("");
+      }
+
+      function renderHits() {
+        const listEl = document.getElementById("hitList");
+        const activeHits = currentHits.filter(function (h) { return !h.fixed; });
+        document.getElementById("hitStat").textContent =
+          "命中 " + activeHits.length + " / 已修复 " + fixedTotal;
+        document.getElementById("pkgHint").textContent =
+          (currentSnapshot && currentSnapshot.activePackage) || "-";
+        document.getElementById("fixAllBtn").disabled = activeHits.length === 0;
+
+        if (activeHits.length === 0) {
+          listEl.innerHTML =
+            '<div class="empty-state">当前屏幕未检测到该 ROM 的阻塞型弹窗，可正常执行自动化与远控。</div>';
+          return;
+        }
+
+        listEl.innerHTML = "";
+        activeHits.forEach(function (hit) {
+          const card = document.createElement("article");
+          card.className = "card";
+          const b = hit.bounds || { x: 0, y: 0, width: 0, height: 0 };
+          card.innerHTML =
+            '<div class="card-top">' +
+              '<div class="card-left">' +
+                '<span class="badge ' + hit.level + '">' + escapeHtml(hit.ruleLabel) + '</span>' +
+                '<span class="badge mono">' + escapeHtml(hit.refId) + '</span>' +
+              '</div>' +
+              '<button type="button" class="sm primary">一键放行</button>' +
+            '</div>' +
+            '<div class="card-title">' + escapeHtml(hit.label) + '</div>' +
+            '<div class="card-meta mono">' +
+              '<span>bounds: ' + b.x + ',' + b.y + ' ' + b.width + 'x' + b.height + '</span>' +
+              (hit.resourceId ? '<span>id: ' + escapeHtml(hit.resourceId) + '</span>' : '') +
+            '</div>';
+
+          card.addEventListener("mouseenter", function () {
+            if (hit.bounds) {
+              postToHost({
+                channel: CHANNEL,
+                type: "aerotest:plugin:highlight-bounds",
+                payload: { bounds: hit.bounds }
+              });
+            }
+          });
+          card.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+
+          const btn = card.querySelector("button");
+          btn.addEventListener("click", function () {
+            fixSingle(hit, btn);
+          });
+          listEl.appendChild(card);
+        });
+      }
+
+      async function fixSingle(hit, btnEl) {
+        if (btnEl) {
+          btnEl.disabled = true;
+          btnEl.textContent = "处理中...";
+        }
+        if (!isConnected) {
+          hit.fixed = true;
+          fixedTotal += 1;
+          setStatus("离线预览模式：已模拟放行 " + hit.refId + "（「" + hit.label + "」）");
+          renderHits();
+          return true;
+        }
+        try {
+          const res = await callHostRpc("device.act", {
+            type: "tap",
+            refId: hit.refId,
+            snapshotId: currentSnapshot && currentSnapshot.snapshotId
+          });
+          if (res && res.ok) {
+            hit.fixed = true;
+            fixedTotal += 1;
+            setStatus("已放行 " + hit.refId + "（「" + hit.label + "」）");
+            renderHits();
+            return true;
+          }
+          setStatus(res && res.staleSnapshot ? "界面已变更，请重新扫描阻塞" : "放行失败：" + (res && res.message ? res.message : "宿主拒绝"));
+        } catch (err) {
+          setStatus("放行异常：" + (err && err.message ? err.message : "未知错误"));
+        }
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = "一键放行";
+        }
+        return false;
+      }
+
+      async function scanScreen() {
+        const profile = ROM_PROFILES[currentProfileId] || ROM_PROFILES.xiaomi;
+        setStatus("正在抓取真机 UI 树并匹配 " + profile.name + " 兼容规则...");
+        try {
+          const snapshot = await callHostRpc("uiTree.capture", { includeInvisible: false });
+          if (snapshot && snapshot.root) {
+            currentSnapshot = snapshot;
+            currentHits = analyzeSnapshot(snapshot, profile);
+            setStatus(
+              currentHits.length > 0
+                ? "扫描完成：命中 " + currentHits.length + " 处 ROM 阻塞弹窗"
+                : "扫描完成：当前界面未发现阻塞弹窗"
+            );
+            renderHits();
+            return;
+          }
+        } catch (_err) {}
+
+        currentSnapshot = currentProfileId === "ios" ? DEMO_SNAPSHOTS.ios : DEMO_SNAPSHOTS.xiaomi;
+        currentHits = analyzeSnapshot(currentSnapshot, profile);
+        setStatus("离线预览模式：已加载 " + profile.name + " 演示快照（命中 " + currentHits.length + " 项）");
+        renderHits();
+      }
+
+      async function fixAll() {
+        const targets = currentHits.filter(function (h) { return !h.fixed; });
+        if (targets.length === 0) return;
+        if (!isConnected) {
+          targets.forEach(function (t) {
+            t.fixed = true;
+            fixedTotal += 1;
+          });
+          setStatus("离线预览模式：已一键放行 " + targets.length + " 处阻塞弹窗");
+          renderHits();
+          return;
+        }
+        const ok = await fixSingle(targets[0], null);
+        if (ok) {
+          setTimeout(scanScreen, 450);
+        }
+      }
+
+      function buildMarkdownReport() {
+        const profile = ROM_PROFILES[currentProfileId] || ROM_PROFILES.xiaomi;
+        const lines = [
+          "## AeroTest ROM 兼容诊断报告",
+          "",
+          "- **匹配 ROM 档案**：" + profile.name,
+          "- **目标设备**：" + (activeDevice ? (activeDevice.brand + " " + activeDevice.model + " (" + activeDevice.platform + " " + activeDevice.osVersion + ")") : "离线演示设备"),
+          "- **推荐投屏参数**：`" + profile.castParam + "`",
+          "- **高频拦截通道**：" + profile.riskParam,
+          "- **本轮已放行阻塞**：" + fixedTotal + " 项",
+          "",
+          "### 专项避坑清单"
+        ];
+        profile.pitfalls.forEach(function (p, idx) {
+          lines.push((idx + 1) + ". **" + p.title + "** — " + p.fix);
+        });
+        return lines.join("\n");
+      }
+
+      const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG = '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+      let copyTimer = null;
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      function applyDevice(device) {
+        activeDevice = device || null;
+        if (activeDevice) {
+          document.getElementById("deviceLabel").textContent =
+            (activeDevice.alias || (activeDevice.brand + " " + activeDevice.model) || activeDevice.serial) +
+            " (" + activeDevice.platform + ")";
+          currentProfileId = detectProfileId(activeDevice);
+          autoMatched = true;
+          renderProfile();
+          scanScreen();
+        } else {
+          document.getElementById("deviceLabel").textContent = isConnected
+            ? "已连接宿主 · 等待选中在线真机"
+            : "等待宿主连接 · 内置离线快照预览";
+          autoMatched = false;
+          renderProfile();
+        }
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+          applyDevice(msg.payload && msg.payload.activeDevice);
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          applyDevice(msg.payload && msg.payload.device);
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error((msg.error && msg.error.message) || "rpc-failed"));
+        }
+      });
+
+      document.getElementById("profileSelect").addEventListener("change", function (e) {
+        currentProfileId = e.target.value;
+        autoMatched = false;
+        renderProfile();
+        scanScreen();
+      });
+
+      document.getElementById("scanBtn").addEventListener("click", scanScreen);
+      document.getElementById("fixAllBtn").addEventListener("click", fixAll);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+      document.getElementById("copyBtn").addEventListener("click", function () {
+        copyTextSafe(buildMarkdownReport()).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制诊断报告";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "rom-compat-doctor", sdkVersion: "1.0" }
+      });
+
+      renderProfile();
+      currentHits = analyzeSnapshot(currentSnapshot, ROM_PROFILES[currentProfileId]);
+      renderHits();
+    })();
+  </script>
+</body>
+</html>

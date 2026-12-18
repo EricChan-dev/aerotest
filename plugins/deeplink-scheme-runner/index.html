@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — DeepLink & Route Compatibility Runner</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    button, input, select {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 9px;
+    }
+
+    button {
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.sm {
+      height: 24px;
+      padding: 0 7px;
+      font-size: 10px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .form-box {
+      margin-top: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr;
+      gap: 6px;
+    }
+
+    .form-row-bottom {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .form-row-bottom input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .status-bar {
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .route-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+    }
+
+    .route-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .route-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.pass {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .badge.fail {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .badge.pending {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .uri-box {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .cmd-preview {
+      margin-top: 5px;
+      font-size: 10px;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
+    .diff-grid {
+      margin-top: 7px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .snap-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 5px 7px;
+      font-size: 10px;
+      color: var(--text-secondary);
+      min-width: 0;
+      word-break: break-all;
+    }
+
+    .snap-box strong {
+      display: block;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .actions-row {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 16px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          <polyline points="15 3 21 3 21 9" />
+          <line x1="10" y1="14" x2="21" y2="3" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>三端 DeepLink / 路由兼容验证器</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线演示</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="platformSelect" aria-label="目标平台命令格式">
+        <option value="android">Android (adb am start)</option>
+        <option value="ios">iOS (Universal Link / Scheme)</option>
+        <option value="harmonyos">HarmonyOS NEXT (hdc aa start)</option>
+      </select>
+      <button type="button" id="homeBtn" title="发送 HOME 键复位桌面">
+        <svg viewBox="0 0 24 24">
+          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        </svg>
+        <span>回桌面</span>
+      </button>
+      <button type="button" id="backBtn" title="发送 BACK 键返回上一页">
+        <svg viewBox="0 0 24 24">
+          <path d="m12 19-7-7 7-7" />
+          <path d="M19 12H5" />
+        </svg>
+        <span>返回</span>
+      </button>
+    </div>
+
+    <button type="button" class="primary" id="exportBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">导出验证表</span>
+    </button>
+  </section>
+
+  <section class="form-box" aria-label="新增路由用例">
+    <div class="form-row">
+      <input type="text" id="routeNameInput" placeholder="场景名（如：商品详情页）" />
+      <input type="text" id="routeUriInput" class="mono" placeholder="myapp://product/detail?id=10086" />
+    </div>
+    <div class="form-row-bottom">
+      <input type="text" id="expectedPkgInput" class="mono" placeholder="预期落地面包名（可选，如 com.example.shop）" />
+      <button type="button" class="primary" id="addRouteBtn">添加路由</button>
+    </div>
+  </section>
+
+  <div class="status-bar">
+    <span id="statusText">路由列表自动通过 storage:plugin 持久化保存</span>
+    <span id="storageStat" class="mono" style="color: var(--text-muted)">0 条路由</span>
+  </div>
+
+  <main id="routeList" class="list" aria-label="路由兼容验证列表"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      const STORAGE_KEY = "aerotest_deeplink_routes_v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+      let activeDevice = null;
+      let currentPlatform = "android";
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const DEFAULT_ROUTES = [
+        {
+          id: "rt_demo_1",
+          name: "商品详情页（Scheme 唤起）",
+          uri: "shopapp://item/detail?sku=202601&from=push",
+          expectedPkg: "com.example.shop",
+          status: "pass",
+          beforeSnap: { pkg: "com.android.launcher", activity: ".Launcher", preview: "桌面" },
+          afterSnap: { pkg: "com.example.shop", activity: ".item.ItemDetailActivity", preview: "立即购买 · 规格选择" }
+        },
+        {
+          id: "rt_demo_2",
+          name: "活动落地页（Universal Link）",
+          uri: "https://m.example.com/campaign/spring?tab=vip",
+          expectedPkg: "com.example.shop",
+          status: "pending",
+          beforeSnap: null,
+          afterSnap: null
+        }
+      ];
+
+      let routes = DEFAULT_ROUTES.slice();
+
+      function setStatus(text) {
+        document.getElementById("statusText").textContent = text;
+      }
+
+      async function loadRoutes() {
+        try {
+          const saved = await callHostRpc("storage.get", { key: STORAGE_KEY });
+          if (Array.isArray(saved) && saved.length > 0) {
+            routes = saved;
+            render();
+            return;
+          }
+        } catch (_err) {
+          try {
+            const raw = window.localStorage.getItem(STORAGE_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                routes = parsed;
+              }
+            }
+          } catch (_e2) {}
+        }
+        render();
+      }
+
+      async function saveRoutes() {
+        try {
+          await callHostRpc("storage.set", { key: STORAGE_KEY, value: routes });
+        } catch (_err) {
+          try {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(routes));
+          } catch (_e2) {}
+        }
+      }
+
+      function buildLaunchCommand(uri, platform) {
+        const safeUri = String(uri || "").replace(/'/g, "'\\''");
+        if (platform === "ios") {
+          return "xcrun devicectl device process launch --device <UDID> --payload-url '" + safeUri + "' <bundle-id>";
+        }
+        if (platform === "harmonyos") {
+          return "hdc shell aa start -A ohos.want.action.viewData -U '" + safeUri + "'";
+        }
+        return "adb shell am start -W -a android.intent.action.VIEW -d '" + safeUri + "'";
+      }
+
+      function extractPreviewTexts(root) {
+        const texts = [];
+        function walk(node) {
+          if (!node || texts.length >= 4) return;
+          const t = String(node.text || node.contentDesc || "").trim();
+          if (t && t.length <= 24 && texts.indexOf(t) === -1) {
+            texts.push(t);
+          }
+          if (Array.isArray(node.children)) {
+            for (let i = 0; i < node.children.length; i++) walk(node.children[i]);
+          }
+        }
+        walk(root);
+        return texts.join(" · ") || "-";
+      }
+
+      async function captureSnap(route, slot) {
+        setStatus("正在抓取「" + route.name + "」" + (slot === "beforeSnap" ? "跳转前" : "跳转后") + "页面快照...");
+        try {
+          const snap = await callHostRpc("uiTree.capture", { includeInvisible: false });
+          if (snap && snap.root) {
+            route[slot] = {
+              pkg: snap.activePackage || "unknown",
+              activity: snap.activeActivity || "-",
+              preview: extractPreviewTexts(snap.root)
+            };
+            if (slot === "afterSnap" && route.expectedPkg) {
+              route.status = route[slot].pkg === route.expectedPkg ? "pass" : "fail";
+            }
+            await saveRoutes();
+            setStatus("已记录" + (slot === "beforeSnap" ? "跳转前" : "跳转后") + "快照：" + route[slot].pkg);
+            render();
+            return;
+          }
+        } catch (_err) {}
+
+        route[slot] = slot === "beforeSnap"
+          ? { pkg: "com.system.launcher", activity: ".Home", preview: "离线演示：桌面入口" }
+          : {
+              pkg: route.expectedPkg || "com.example.target",
+              activity: ".RouteTargetPage",
+              preview: "离线演示：目标路由已落地"
+            };
+        if (slot === "afterSnap") {
+          route.status = !route.expectedPkg || route[slot].pkg === route.expectedPkg ? "pass" : "fail";
+        }
+        await saveRoutes();
+        setStatus("离线预览模式：已模拟记录" + (slot === "beforeSnap" ? "跳转前" : "跳转后") + "快照");
+        render();
+      }
+
+      async function sendNavKey(key) {
+        if (!isConnected) {
+          setStatus("离线预览模式：已模拟发送系统按键 " + key);
+          return;
+        }
+        try {
+          const res = await callHostRpc("device.act", { type: "keyEvent", key: key });
+          setStatus(res && res.ok ? "已发送按键：" + key : "按键发送失败：" + ((res && res.message) || "宿主拒绝"));
+        } catch (err) {
+          setStatus("按键异常：" + ((err && err.message) || "未知错误"));
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG = '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      function statusBadgeLabel(st) {
+        if (st === "pass") return "兼容通过";
+        if (st === "fail") return "跳转失败";
+        return "待验证";
+      }
+
+      function render() {
+        document.getElementById("platformSelect").value = currentPlatform;
+        document.getElementById("storageStat").textContent = routes.length + " 条路由";
+
+        const listEl = document.getElementById("routeList");
+        if (routes.length === 0) {
+          listEl.innerHTML = '<div class="empty-state">尚未添加路由，请在上方输入场景名与 DeepLink URI。</div>';
+          return;
+        }
+
+        listEl.innerHTML = "";
+        routes.forEach(function (route) {
+          const card = document.createElement("article");
+          card.className = "route-card";
+          const cmd = buildLaunchCommand(route.uri, currentPlatform);
+          const beforeText = route.beforeSnap
+            ? route.beforeSnap.pkg + " (" + route.beforeSnap.preview + ")"
+            : "未抓取";
+          const afterText = route.afterSnap
+            ? route.afterSnap.pkg + " (" + route.afterSnap.preview + ")"
+            : "未抓取";
+
+          card.innerHTML =
+            '<div class="route-head">' +
+              '<div class="route-title">' +
+                '<span>' + escapeHtml(route.name) + '</span>' +
+                '<span class="badge ' + route.status + '">' + statusBadgeLabel(route.status) + '</span>' +
+              '</div>' +
+              '<button type="button" class="sm" data-act="delete">移除</button>' +
+            '</div>' +
+            '<div class="uri-box mono">' + escapeHtml(route.uri) + '</div>' +
+            '<div class="cmd-preview mono">唤起命令：' + escapeHtml(cmd) + '</div>' +
+            '<div class="diff-grid">' +
+              '<div class="snap-box mono"><strong>跳转前包名 / 摘要</strong>' + escapeHtml(beforeText) + '</div>' +
+              '<div class="snap-box mono"><strong>跳转后包名 / 摘要</strong>' + escapeHtml(afterText) + '</div>' +
+            '</div>' +
+            '<div class="actions-row">' +
+              '<button type="button" class="sm" data-act="copy-cmd">复制唤起命令</button>' +
+              '<button type="button" class="sm" data-act="snap-before">抓跳转前</button>' +
+              '<button type="button" class="sm" data-act="snap-after">抓跳转后</button>' +
+              '<button type="button" class="sm" data-act="mark-pass">标为通过</button>' +
+              '<button type="button" class="sm" data-act="mark-fail">标为失败</button>' +
+            '</div>';
+
+          card.querySelector('[data-act="copy-cmd"]').addEventListener("click", function (e) {
+            const btn = e.currentTarget;
+            copyTextSafe(cmd).then(function (ok) {
+              if (!ok) return;
+              btn.textContent = "已复制命令";
+              setTimeout(function () { btn.textContent = "复制唤起命令"; }, 1800);
+            });
+          });
+          card.querySelector('[data-act="snap-before"]').addEventListener("click", function () {
+            captureSnap(route, "beforeSnap");
+          });
+          card.querySelector('[data-act="snap-after"]').addEventListener("click", function () {
+            captureSnap(route, "afterSnap");
+          });
+          card.querySelector('[data-act="mark-pass"]').addEventListener("click", function () {
+            route.status = "pass";
+            saveRoutes();
+            render();
+          });
+          card.querySelector('[data-act="mark-fail"]').addEventListener("click", function () {
+            route.status = "fail";
+            saveRoutes();
+            render();
+          });
+          card.querySelector('[data-act="delete"]').addEventListener("click", function () {
+            routes = routes.filter(function (r) { return r.id !== route.id; });
+            saveRoutes();
+            render();
+          });
+
+          listEl.appendChild(card);
+        });
+      }
+
+      function buildMarkdownTable() {
+        const lines = [
+          "## AeroTest 三端 DeepLink / 路由兼容验证表",
+          "",
+          "- **目标平台**：`" + currentPlatform + "`",
+          "- **测试设备**：" + (activeDevice ? activeDevice.brand + " " + activeDevice.model + " (" + activeDevice.osVersion + ")" : "离线演示设备"),
+          "",
+          "| 场景 | 路由 URI | 跳转前包名 | 跳转后包名 | 验证结果 |",
+          "| :--- | :--- | :--- | :--- | :--- |"
+        ];
+        routes.forEach(function (r) {
+          lines.push(
+            "| " + String(r.name).replace(/\|/g, "\\|") +
+            " | `" + String(r.uri).replace(/\|/g, "\\|") + "`" +
+            " | `" + (r.beforeSnap ? r.beforeSnap.pkg : "-") + "`" +
+            " | `" + (r.afterSnap ? r.afterSnap.pkg : "-") + "`" +
+            " | " + statusBadgeLabel(r.status) + " |"
+          );
+        });
+        return lines.join("\n");
+      }
+
+      let copyTimer = null;
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+          activeDevice = (msg.payload && msg.payload.activeDevice) || null;
+          if (activeDevice) {
+            currentPlatform = activeDevice.platform || "android";
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+          } else {
+            document.getElementById("deviceLabel").textContent = "已连接宿主 · 等待选中在线真机";
+          }
+          loadRoutes();
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          activeDevice = (msg.payload && msg.payload.device) || null;
+          if (activeDevice) {
+            currentPlatform = activeDevice.platform || "android";
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+          } else {
+            document.getElementById("deviceLabel").textContent = "当前未选中在线真机";
+          }
+          render();
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error((msg.error && msg.error.message) || "rpc-failed"));
+        }
+      });
+
+      document.getElementById("addRouteBtn").addEventListener("click", function () {
+        const nameEl = document.getElementById("routeNameInput");
+        const uriEl = document.getElementById("routeUriInput");
+        const pkgEl = document.getElementById("expectedPkgInput");
+        const uri = uriEl.value.trim();
+        if (!uri) {
+          setStatus("请先输入有效的 DeepLink / Universal Link URI");
+          return;
+        }
+        const name = nameEl.value.trim() || "未命名路由";
+        routes.unshift({
+          id: "rt_" + Date.now(),
+          name: name,
+          uri: uri,
+          expectedPkg: pkgEl.value.trim(),
+          status: "pending",
+          beforeSnap: null,
+          afterSnap: null
+        });
+        nameEl.value = "";
+        uriEl.value = "";
+        pkgEl.value = "";
+        saveRoutes();
+        setStatus("已添加并持久化保存路由：「" + name + "」");
+        render();
+      });
+
+      document.getElementById("platformSelect").addEventListener("change", function (e) {
+        currentPlatform = e.target.value;
+        render();
+      });
+      document.getElementById("homeBtn").addEventListener("click", function () { sendNavKey("HOME"); });
+      document.getElementById("backBtn").addEventListener("click", function () { sendNavKey("BACK"); });
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+      document.getElementById("exportBtn").addEventListener("click", function () {
+        copyTextSafe(buildMarkdownTable()).then(function (ok) {
+          if (!ok) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "导出验证表";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "deeplink-scheme-runner", sdkVersion: "1.0" }
+      });
+
+      loadRoutes();
+    })();
+  </script>
+</body>
+</html>

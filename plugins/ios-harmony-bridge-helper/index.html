@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Cross-Platform Locator & Bridge Helper</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button, select {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 0 9px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    button:hover:not(:disabled), select:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.sm {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+
+    .summary-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      min-width: 0;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .section-title {
+      margin-top: 12px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 10px;
+      transition: border-color 0.12s ease;
+    }
+
+    .card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.stable {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .badge.medium {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.fragile {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .locator-line {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .advice-text {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .cmd-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+
+    .cmd-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .cmd-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .cmd-code {
+      margin-top: 5px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .cmd-note {
+      margin-top: 4px;
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .status-bar {
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 16px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>iOS / 鸿蒙三端兼容与定位适配助手</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线快照预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="platformSelect" aria-label="目标平台视角">
+        <option value="ios">iOS 17–26</option>
+        <option value="harmonyos">HarmonyOS NEXT</option>
+        <option value="android">Android</option>
+      </select>
+      <button type="button" class="primary" id="scanBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>扫描定位稳定性</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyReportBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制定位报告</span>
+    </button>
+  </section>
+
+  <section class="summary-strip">
+    <div class="metric-card">
+      <div class="metric-label">稳健定位 (ID)</div>
+      <div id="stableCount" class="metric-val mono" style="color: var(--status-ok)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">文案依赖 (Text)</div>
+      <div id="mediumCount" class="metric-val mono" style="color: var(--status-warn)">0</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">脆弱 XPath</div>
+      <div id="fragileCount" class="metric-val mono" style="color: var(--status-danger)">0</div>
+    </div>
+  </section>
+
+  <div class="status-bar">
+    <span id="statusText">就绪：点击「扫描定位稳定性」评估三端定位器健壮性</span>
+    <span id="platformTag" class="mono" style="color: var(--text-muted)">IOS</span>
+  </div>
+
+  <div class="section-title">
+    <span>可交互元素定位稳定性诊断</span>
+    <span id="totalInteractive" class="mono" style="font-weight: 400; color: var(--text-muted)">0 个控件</span>
+  </div>
+  <main id="locatorList" class="list" aria-label="元素定位稳定性列表"></main>
+
+  <div class="section-title">
+    <span id="bridgeCmdTitle">iOS 17–26 与 HarmonyOS NEXT 专项排障命令</span>
+    <span class="mono" style="font-weight: 400; color: var(--text-muted)">一键复制</span>
+  </div>
+  <section id="bridgeCommands" class="list" aria-label="三端排障命令"></section>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+      let activeDevice = null;
+      let currentPlatform = "ios";
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const PLATFORM_COMMANDS = {
+        ios: [
+          {
+            title: "检查 iOS 真机配对、信任状态与开发者模式",
+            cmd: "xcrun devicectl list devices",
+            note: "确认真机状态为 available 且已在真机「设置 -> 隐私与安全性 -> 开发者模式」中开启。"
+          },
+          {
+            title: "验证 WDA 签名身份与本机可用开发证书",
+            cmd: "security find-identity -v -p codesigning",
+            note: "若 WDA 安装或拉起失败，先确认开发证书未过期且已配置免费/企业 Team ID。"
+          },
+          {
+            title: "检查本机 WDA 端口转发与连通性（默认 8100）",
+            cmd: "curl -s http://127.0.0.1:8100/status | head -c 240",
+            note: "返回 JSON 且 state 为 success 表示 WDA 通道就绪，可直接抓取 XCUIElement 树。"
+          }
+        ],
+        harmonyos: [
+          {
+            title: "检查 HarmonyOS NEXT 真机 hdc 授权在线状态",
+            cmd: "hdc list targets -v",
+            note: "若显示 Unauthorized，请在真机弹窗勾选「始终允许此计算机调试」后重插线缆。"
+          },
+          {
+            title: "查看当前前台 Ability 与包名（校验路由/弹窗）",
+            cmd: "hdc shell aa dump -l",
+            note: "用于核对当前前台页面包名与 Ability 名称，辅助编写跨端页面定位规则。"
+          },
+          {
+            title: "校验测试包调试签名与系统 API 版本",
+            cmd: "hdc shell param get const.ohos.apiversion && hdc shell bm dump -a | head -n 20",
+            note: "安装 HAP 失败时先核对设备 API Version 与签名证书 UDID 白名单。"
+          }
+        ],
+        android: [
+          {
+            title: "检查 ADB 在线设备与授权状态",
+            cmd: "adb devices -l",
+            note: "确保设备为 device 状态，避免多设备串口冲突。"
+          },
+          {
+            title: "查看当前前台 Activity 窗口",
+            cmd: "adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'",
+            note: "用于快速确认当前界面所属包名与页面类名。"
+          }
+        ]
+      };
+
+      const DEMO_SNAPSHOTS = {
+        ios: {
+          snapshotId: "demo-ios-loc-01",
+          serial: "demo-iphone16",
+          platform: "ios",
+          screenWidth: 1179,
+          screenHeight: 2556,
+          activePackage: "com.example.wallet",
+          root: {
+            refId: "#E0",
+            className: "XCUIElementTypeApplication",
+            clickable: false,
+            editable: false,
+            enabled: true,
+            visible: true,
+            bounds: { x: 0, y: 0, width: 1179, height: 2556 },
+            children: [
+              {
+                refId: "#E3",
+                className: "XCUIElementTypeButton",
+                accessibilityId: "wallet_transfer_submit_btn",
+                text: "确认转账",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 80, y: 1860, width: 1019, height: 120 },
+                locatorCandidates: [
+                  { strategy: "accessibilityId", value: "wallet_transfer_submit_btn", matchCount: 1 }
+                ]
+              },
+              {
+                refId: "#E6",
+                className: "XCUIElementTypeButton",
+                text: "切换收款账户",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 80, y: 920, width: 420, height: 88 },
+                locatorCandidates: [
+                  { strategy: "text", value: "切换收款账户", matchCount: 1 }
+                ]
+              },
+              {
+                refId: "#E11",
+                className: "XCUIElementTypeOther",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 960, y: 160, width: 120, height: 96 },
+                locatorCandidates: [
+                  { strategy: "xpath", value: "//XCUIElementTypeOther[3]/XCUIElementTypeOther[2]", matchCount: 1 }
+                ]
+              }
+            ]
+          }
+        },
+        harmonyos: {
+          snapshotId: "demo-hm-loc-01",
+          serial: "demo-mate70",
+          platform: "harmonyos",
+          screenWidth: 1260,
+          screenHeight: 2720,
+          activePackage: "com.example.wallet.hm",
+          root: {
+            refId: "#E0",
+            className: "root",
+            clickable: false,
+            editable: false,
+            enabled: true,
+            visible: true,
+            bounds: { x: 0, y: 0, width: 1260, height: 2720 },
+            children: [
+              {
+                refId: "#E2",
+                className: "Button",
+                accessibilityId: "btn_pay_confirm",
+                resourceId: "btn_pay_confirm",
+                text: "立即支付",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 96, y: 2120, width: 1068, height: 132 }
+              },
+              {
+                refId: "#E8",
+                className: "Row",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 1040, y: 170, width: 112, height: 112 }
+              }
+            ]
+          }
+        },
+        android: {
+          snapshotId: "demo-and-loc-01",
+          serial: "demo-pixel9",
+          platform: "android",
+          screenWidth: 1080,
+          screenHeight: 2424,
+          activePackage: "com.example.wallet",
+          root: {
+            refId: "#E0",
+            className: "android.widget.FrameLayout",
+            clickable: false,
+            editable: false,
+            enabled: true,
+            visible: true,
+            bounds: { x: 0, y: 0, width: 1080, height: 2424 },
+            children: [
+              {
+                refId: "#E4",
+                className: "android.widget.Button",
+                resourceId: "com.example.wallet:id/btn_submit",
+                text: "确认提交",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 72, y: 1960, width: 936, height: 126 }
+              },
+              {
+                refId: "#E9",
+                className: "android.view.ViewGroup",
+                clickable: true,
+                editable: false,
+                enabled: true,
+                visible: true,
+                bounds: { x: 920, y: 136, width: 108, height: 108 }
+              }
+            ]
+          }
+        }
+      };
+
+      let currentSnapshot = DEMO_SNAPSHOTS.ios;
+      let auditItems = [];
+
+      function flattenNodes(root) {
+        const out = [];
+        function walk(node) {
+          if (!node) return;
+          out.push(node);
+          if (Array.isArray(node.children)) {
+            for (let i = 0; i < node.children.length; i++) walk(node.children[i]);
+          }
+        }
+        walk(root);
+        return out;
+      }
+
+      function platformFixAdvice(platform) {
+        if (platform === "ios") {
+          return "建议研发在 SwiftUI/UIKit 中为该控件补充稳定 accessibilityIdentifier（三端可统一命名）";
+        }
+        if (platform === "harmonyos") {
+          return "建议研发在 ArkUI 组件中补充 .id('...') 属性，以便 UiTest 精准定位";
+        }
+        return "建议研发补充 android:id 或 contentDescription，避免使用层级索引 XPath";
+      }
+
+      function auditLocators(snapshot, platform) {
+        if (!snapshot || !snapshot.root) return [];
+        const nodes = flattenNodes(snapshot.root);
+        const results = [];
+
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          if (!n.visible || (!n.clickable && !n.editable)) continue;
+
+          const candidates = Array.isArray(n.locatorCandidates) ? n.locatorCandidates : [];
+          const a11yId = n.accessibilityId || "";
+          const resId = n.resourceId || "";
+          const textVal = String(n.text || n.contentDesc || "").trim();
+
+          let tier = "fragile";
+          let tierLabel = "脆弱 XPath";
+          let recommended = "";
+          let advice = platformFixAdvice(platform);
+
+          const uniqueA11y = candidates.find(function (c) { return c.strategy === "accessibilityId" && c.matchCount === 1; });
+          const uniqueRes = candidates.find(function (c) { return c.strategy === "resourceId" && c.matchCount === 1; });
+
+          if (uniqueA11y || a11yId) {
+            tier = "stable";
+            tierLabel = "跨端稳健";
+            recommended = 'accessibilityId="' + (uniqueA11y ? uniqueA11y.value : a11yId) + '"';
+            advice = "推荐优先使用该跨端唯一标识，在多语种与页面改版下最稳定。";
+          } else if (uniqueRes || resId) {
+            tier = "stable";
+            tierLabel = "ID 稳健";
+            recommended = 'resourceId="' + (uniqueRes ? uniqueRes.value : resId) + '"';
+            advice = "单端稳健；若需与 iOS / HarmonyOS 共享同一套用例，建议同步映射 accessibilityId。";
+          } else if (textVal) {
+            tier = "medium";
+            tierLabel = "文案依赖";
+            recommended = 'text="' + textVal + '"';
+            advice = "依赖可见文案：多语言切换或动态数字变化时可能失效，建议补充唯一 ID。";
+          } else {
+            const xpathCand = candidates.find(function (c) { return c.strategy === "xpath"; });
+            recommended = xpathCand
+              ? 'xpath="' + xpathCand.value + '"'
+              : 'xpath="//' + n.className + '[bounds=' + n.bounds.x + ',' + n.bounds.y + ']"';
+          }
+
+          results.push({
+            refId: n.refId,
+            className: n.className,
+            text: textVal,
+            tier: tier,
+            tierLabel: tierLabel,
+            recommended: recommended,
+            advice: advice,
+            bounds: n.bounds
+          });
+        }
+
+        const order = { fragile: 0, medium: 1, stable: 2 };
+        results.sort(function (a, b) { return order[a.tier] - order[b.tier]; });
+        return results;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG = '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      function renderCommands() {
+        const cmds = PLATFORM_COMMANDS[currentPlatform] || PLATFORM_COMMANDS.ios;
+        const labelMap = { ios: "iOS 17–26 专项排障命令", harmonyos: "HarmonyOS NEXT 专项排障命令", android: "Android ADB 快速诊断命令" };
+        document.getElementById("bridgeCmdTitle").textContent = labelMap[currentPlatform] || "三端排障命令";
+        document.getElementById("platformTag").textContent = currentPlatform.toUpperCase();
+        document.getElementById("platformSelect").value = currentPlatform;
+
+        const container = document.getElementById("bridgeCommands");
+        container.innerHTML = "";
+        cmds.forEach(function (item) {
+          const box = document.createElement("article");
+          box.className = "cmd-box";
+          box.innerHTML =
+            '<div class="cmd-head">' +
+              '<span class="cmd-title">' + escapeHtml(item.title) + '</span>' +
+              '<button type="button" class="sm">复制命令</button>' +
+            '</div>' +
+            '<div class="cmd-code mono">' + escapeHtml(item.cmd) + '</div>' +
+            '<div class="cmd-note">' + escapeHtml(item.note) + '</div>';
+
+          const btn = box.querySelector("button");
+          btn.addEventListener("click", function () {
+            copyTextSafe(item.cmd).then(function (ok) {
+              if (!ok) return;
+              btn.textContent = "已复制";
+              setTimeout(function () { btn.textContent = "复制命令"; }, 1800);
+            });
+          });
+          container.appendChild(box);
+        });
+      }
+
+      function renderLocators() {
+        let stable = 0;
+        let medium = 0;
+        let fragile = 0;
+        auditItems.forEach(function (it) {
+          if (it.tier === "stable") stable += 1;
+          else if (it.tier === "medium") medium += 1;
+          else fragile += 1;
+        });
+
+        document.getElementById("stableCount").textContent = String(stable);
+        document.getElementById("mediumCount").textContent = String(medium);
+        document.getElementById("fragileCount").textContent = String(fragile);
+        document.getElementById("totalInteractive").textContent = auditItems.length + " 个可交互控件";
+
+        const listEl = document.getElementById("locatorList");
+        if (auditItems.length === 0) {
+          listEl.innerHTML = '<div class="empty-state">当前页面未检测到可交互节点。</div>';
+          return;
+        }
+
+        listEl.innerHTML = "";
+        auditItems.forEach(function (item) {
+          const card = document.createElement("article");
+          card.className = "card";
+          card.innerHTML =
+            '<div class="card-top">' +
+              '<div class="card-left">' +
+                '<span class="badge ' + item.tier + '">' + escapeHtml(item.tierLabel) + '</span>' +
+                '<span class="badge mono">' + escapeHtml(item.refId) + '</span>' +
+                '<span class="mono" style="font-size: 10px; color: var(--text-muted)">' + escapeHtml(item.className) + '</span>' +
+              '</div>' +
+              '<button type="button" class="sm">复制定位器</button>' +
+            '</div>' +
+            '<div class="locator-line mono">' + escapeHtml(item.recommended) + '</div>' +
+            '<div class="advice-text">' + escapeHtml(item.advice) + '</div>';
+
+          card.addEventListener("mouseenter", function () {
+            if (item.bounds) {
+              postToHost({
+                channel: CHANNEL,
+                type: "aerotest:plugin:highlight-bounds",
+                payload: { bounds: item.bounds }
+              });
+            }
+          });
+          card.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+
+          const btn = card.querySelector("button");
+          btn.addEventListener("click", function () {
+            copyTextSafe(item.recommended).then(function (ok) {
+              if (!ok) return;
+              btn.textContent = "已复制";
+              setTimeout(function () { btn.textContent = "复制定位器"; }, 1800);
+            });
+          });
+          listEl.appendChild(card);
+        });
+      }
+
+      async function scanLocators() {
+        document.getElementById("statusText").textContent = "正在抓取当前真机 UI 树并评估定位器...";
+        try {
+          const snapshot = await callHostRpc("uiTree.capture", { includeInvisible: false });
+          if (snapshot && snapshot.root) {
+            currentSnapshot = snapshot;
+            if (snapshot.platform) currentPlatform = snapshot.platform;
+            auditItems = auditLocators(snapshot, currentPlatform);
+            document.getElementById("statusText").textContent =
+              "扫描完成：共审计 " + auditItems.length + " 个可交互控件（脆弱项优先置顶）";
+            renderCommands();
+            renderLocators();
+            return;
+          }
+        } catch (_err) {}
+
+        currentSnapshot = DEMO_SNAPSHOTS[currentPlatform] || DEMO_SNAPSHOTS.ios;
+        auditItems = auditLocators(currentSnapshot, currentPlatform);
+        document.getElementById("statusText").textContent =
+          "离线预览模式：已加载 " + currentPlatform.toUpperCase() + " 示例 UI 树";
+        renderCommands();
+        renderLocators();
+      }
+
+      function buildMarkdownReport() {
+        const lines = [
+          "## AeroTest 三端元素定位稳定性报告",
+          "",
+          "- **平台**：`" + currentPlatform + "`",
+          "- **前台包名**：`" + ((currentSnapshot && currentSnapshot.activePackage) || "-") + "`",
+          "- **控件总数**：" + auditItems.length,
+          "",
+          "| 节点 | 稳定度 | 推荐定位策略 | 适配建议 |",
+          "| :--- | :--- | :--- | :--- |"
+        ];
+        auditItems.forEach(function (it) {
+          lines.push(
+            "| `" + it.refId + "` | " + it.tierLabel + " | `" +
+            String(it.recommended).replace(/\|/g, "\\|") + "` | " +
+            String(it.advice).replace(/\|/g, "\\|") + " |"
+          );
+        });
+        return lines.join("\n");
+      }
+
+      let copyTimer = null;
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+          activeDevice = (msg.payload && msg.payload.activeDevice) || null;
+          if (activeDevice) {
+            currentPlatform = activeDevice.platform || "android";
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+            scanLocators();
+          } else {
+            document.getElementById("deviceLabel").textContent = "已连接宿主 · 等待选中在线真机";
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          activeDevice = (msg.payload && msg.payload.device) || null;
+          if (activeDevice) {
+            currentPlatform = activeDevice.platform || "android";
+            document.getElementById("deviceLabel").textContent =
+              (activeDevice.alias || activeDevice.model || activeDevice.serial) +
+              " (" + activeDevice.platform + ")";
+            scanLocators();
+          } else {
+            document.getElementById("deviceLabel").textContent = "当前未选中在线真机";
+          }
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error((msg.error && msg.error.message) || "rpc-failed"));
+        }
+      });
+
+      document.getElementById("platformSelect").addEventListener("change", function (e) {
+        currentPlatform = e.target.value;
+        scanLocators();
+      });
+      document.getElementById("scanBtn").addEventListener("click", scanLocators);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+      document.getElementById("copyReportBtn").addEventListener("click", function () {
+        copyTextSafe(buildMarkdownReport()).then(function (ok) {
+          if (!ok) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制定位报告";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "ios-harmony-bridge-helper", sdkVersion: "1.0" }
+      });
+
+      auditItems = auditLocators(currentSnapshot, currentPlatform);
+      renderCommands();
+      renderLocators();
+    })();
+  </script>
+</body>
+</html>

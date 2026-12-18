@@ -16,15 +16,15 @@ import { withBase } from 'vitepress'
     <div class="at-container at-container-hero at-hero">
       <div class="at-hero-badge">
         <span class="at-hero-dot"></span>
-        <span>AEROTEST v1.2.1 · ANDROID · iOS · HARMONYOS NEXT</span>
+        <span>AEROTEST v1.3.0 · ANDROID · iOS · HARMONYOS NEXT · 100% OFFLINE &amp; ZERO TELEMETRY</span>
       </div>
       <h1 class="at-hero-title">Real-Device Verification for the AI Era</h1>
       <p class="at-hero-tagline">
-        AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the verification loop on real Android, iOS, and HarmonyOS NEXT devices with a single zero-dependency binary.
+        AI has dramatically accelerated coding, yet mobile testing and verification still rely heavily on manual effort. AeroTest closes the loop on real Android, iOS, and HarmonyOS NEXT devices with a single zero-dependency binary — <strong>connect Cursor, Claude Code &amp; Antigravity in 60s</strong>, with <strong>100% offline air-gapped operation, zero telemetry, and packet-capture verifiability</strong>.
       </p>
       <div class="at-hero-actions">
-        <a class="at-btn at-btn-primary" :href="withBase('/guide/getting-started')">30-Second Quick Start</a>
-        <a class="at-btn at-btn-secondary" :href="withBase('/guide/why-aerotest')">Read Core Philosophy</a>
+        <a class="at-btn at-btn-primary" href="#mobile-mcp-60s">60s Mobile MCP Setup</a>
+        <a class="at-btn at-btn-secondary" :href="withBase('/guide/getting-started')">30-Second Quick Start</a>
         <a class="at-btn at-btn-ghost" href="https://github.com/yingshuaichen/aerotest/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
       </div>
       <div class="at-media-frame at-hero-media">
@@ -32,8 +32,69 @@ import { withBase } from 'vitepress'
       </div>
     </div>
   </section>
-  <!-- 2. Philosophy / Why AeroTest -->
-  <section class="at-band at-band-muted">
+  <!-- 2. 60-Second Mobile MCP Integration -->
+  <section id="mobile-mcp-60s" class="at-band at-band-muted">
+    <div class="at-container">
+      <div class="at-section-header">
+        <span class="at-eyebrow">Mobile MCP · 60-Second Integration</span>
+        <h2 class="at-section-title">Connect Real Phones to Your AI Coding Agent in 60s</h2>
+        <p class="at-section-subtitle">
+          Keep <code>aerotest up</code> running to give <strong>Cursor, Claude Code, Antigravity, and Trae</strong> direct control over physical Android, iOS, and HarmonyOS NEXT phones plugged into your workstation.
+        </p>
+      </div>
+      <div class="at-quickstart-grid">
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">Streamable HTTP (Cursor / Antigravity / Universal)</div>
+          <pre class="at-cmd-code"><code>{
+  "mcpServers": {
+    "aerotest": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp"
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">Local stdio Mode (Claude Code / Generic stdio)</div>
+          <pre class="at-cmd-code"><code>{
+  "mcpServers": {
+    "aerotest": {
+      "command": "aerotest",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">1-Command Auto Setup (With Safe Backup)</div>
+          <pre class="at-cmd-code"><code>aerotest mcp install --client cursor
+aerotest mcp install --client claude-code
+aerotest mcp install --client antigravity</code></pre>
+        </div>
+      </div>
+      <div class="at-ux-grid" style="margin-top: 24px;">
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 01 · INSTALL &amp; LAUNCH</span>
+          <h3>Push Fresh Builds Straight to Phone</h3>
+          <p>Your agent invokes <code>install_app</code> + <code>launch_app</code> to deploy newly compiled <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> packages directly onto real hardware.</p>
+        </article>
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 02 · UI TREE / SCREENSHOT</span>
+          <h3>Read Real UI Trees First</h3>
+          <p>Calls <code>dump_ui_hierarchy</code> for compact button numbers (<code>#E1</code>, <code>#E2</code>) and <code>snapshotId</code> stale-page protection; uses <code>capture_screenshot</code> only when visual checks are needed.</p>
+        </article>
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 03 · TEST &amp; FIX</span>
+          <h3>Reproduce, Triage &amp; Re-Verify</h3>
+          <p>Drives flows via <code>tap</code> / <code>input_text</code> / <code>batch_actions</code>, pulls <code>read_device_logs</code> and <code>capture_bug_triage_pack</code> on failure, patches code, and re-tests immediately.</p>
+        </article>
+      </div>
+      <div class="at-section-footer">
+        <a class="at-inline-link" :href="withBase('/guide/mcp-server')">Explore all 34 built-in MCP tools &amp; 3-tier safety gating →</a>
+      </div>
+    </div>
+  </section>
+  <!-- 3. Philosophy / Why AeroTest -->
+  <section class="at-band at-band-surface">
     <div class="at-container">
       <div class="at-section-header">
         <span class="at-eyebrow">Philosophy · Why AeroTest</span>
@@ -249,7 +310,7 @@ aerotest up</code></pre>
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">Zero-Install npx (aerotest@1.2.1)</div>
+          <div class="at-cmd-label">Zero-Install npx (aerotest@1.3.0)</div>
           <pre class="at-cmd-code"><code>npx aerotest up
 <span class="at-cmd-comment"># Mainland China mirror:</span>
 npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
@@ -258,8 +319,8 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
       <div class="at-downloads-grid">
         <div class="at-dl-card">
           <div class="at-dl-head">
-            <h3>Desktop App Installers (v1.2.1)</h3>
-            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+            <h3>Desktop App Installers (v1.3.0)</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
           </div>
           <div class="at-dl-table-wrap">
             <table class="at-dl-table">
@@ -267,18 +328,18 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
                 <tr><th>Platform</th><th>Downloads</th></tr>
               </thead>
               <tbody>
-                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-arm64.zip">.zip</a></td></tr>
-                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-x64.zip">.zip</a></td></tr>
-                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-win-x64.zip">.zip</a></td></tr>
-                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-linux-amd64.deb">.deb</a></td></tr>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-arm64.zip">.zip</a></td></tr>
+                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-x64.zip">.zip</a></td></tr>
+                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-win-x64.zip">.zip</a></td></tr>
+                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-linux-amd64.deb">.deb</a></td></tr>
               </tbody>
             </table>
           </div>
         </div>
         <div class="at-dl-card">
           <div class="at-dl-head">
-            <h3>6-Platform Single-File Binaries (v1.2.1)</h3>
-            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+            <h3>6-Platform Single-File Binaries (v1.3.0)</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
           </div>
           <div class="at-dl-table-wrap">
             <table class="at-dl-table">
@@ -286,16 +347,20 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
                 <tr><th>Platform</th><th>Binary Archive</th></tr>
               </thead>
               <tbody>
-                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-darwin-arm64.tar.gz">aerotest-v1.2.1-darwin-arm64.tar.gz</a></td></tr>
-                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-darwin-amd64.tar.gz">aerotest-v1.2.1-darwin-amd64.tar.gz</a></td></tr>
-                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-linux-amd64.tar.gz">aerotest-v1.2.1-linux-amd64.tar.gz</a></td></tr>
-                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-linux-arm64.tar.gz">aerotest-v1.2.1-linux-arm64.tar.gz</a></td></tr>
-                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-windows-amd64.zip">aerotest-v1.2.1-windows-amd64.zip</a></td></tr>
-                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-windows-arm64.zip">aerotest-v1.2.1-windows-arm64.zip</a></td></tr>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-darwin-arm64.tar.gz">aerotest-v1.3.0-darwin-arm64.tar.gz</a></td></tr>
+                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-darwin-amd64.tar.gz">aerotest-v1.3.0-darwin-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-linux-amd64.tar.gz">aerotest-v1.3.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-linux-arm64.tar.gz">aerotest-v1.3.0-linux-arm64.tar.gz</a></td></tr>
+                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-windows-amd64.zip">aerotest-v1.3.0-windows-amd64.zip</a></td></tr>
+                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-windows-arm64.zip">aerotest-v1.3.0-windows-arm64.zip</a></td></tr>
               </tbody>
             </table>
           </div>
         </div>
+      </div>
+      <div class="at-editions-note" style="margin-top: 28px;">
+        <strong>Privacy &amp; Security Commitment (100% Offline · Zero Telemetry · Packet-Capture Verifiable):</strong>
+        AeroTest runs with an embedded SQLite database so all real-device streaming, UI-tree inspection, recording/playback, and reports stay 100% local or inside your private intranet — <strong>fully usable air-gapped with zero internet access</strong> (pair with local <code>Ollama</code> / <code>vLLM</code> for offline AI). <strong>Zero outbound telemetry, zero silent reporting, and no cloud login required</strong> — verify directly with Wireshark, Charles, or your corporate firewall: unless you configure an external LLM API or run <code>aerotest upgrade</code>, AeroTest makes zero outbound internet requests.
       </div>
       <div class="at-section-footer">
         <a class="at-inline-link" :href="withBase('/guide/getting-started')">Full installation, Docker &amp; AI IDE setup guide →</a>
@@ -322,10 +387,10 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
             Free forever for individual mobile engineers and QA specialists, with a built-in <strong>1-click 14-day Team trial</strong>.
           </p>
           <ul class="at-edition-list">
-            <li>Localhost single-user mode · up to <strong>2</strong> USB devices</li>
-            <li>Full AI Omni-Workbench (free fallback + BYOK) &amp; local CLI / MCP</li>
-            <li>Single YAML case authoring, Diagnostics Lab &amp; protected-screen interactive overlay</li>
-            <li>Localhost frameless embed preview &amp; <code>aerotest doctor</code></li>
+            <li>Localhost (<code>127.0.0.1</code>) only · up to <strong>5</strong> local USB devices</li>
+            <li>Full recording, page &amp; multi-modal element library, single/multi-device concurrent playback &amp; test suite execution</li>
+            <li>Full AI Omni-Workbench (free fallback + BYOK), local CLI / MCP &amp; Diagnostics Lab</li>
+            <li>Protected-screen interactive overlay &amp; <code>aerotest doctor</code> (LAN sharing, Cron patrols, alerts, share links &amp; intranet embed require <code>Team</code>+)</li>
           </ul>
         </article>
         <article class="at-edition-card">
@@ -337,10 +402,10 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
             Shared real-device studio and automated release gating for agile mobile teams.
           </p>
           <ul class="at-edition-list">
-            <li>LAN team collaboration · up to <strong>15</strong> devices per host</li>
-            <li>Full 4-stage Test Engineering Studio, 3-state gates &amp; Cron patrols</li>
-            <li>Shared team models, team Dual-Habitat Skill library &amp; ChatOps alerts</li>
-            <li>Intranet full-site &amp; chromeless embed · battery thermal patrol auto-pause</li>
+            <li>LAN team collaboration · up to <strong>2 nodes</strong> (e.g., host + 1 Mac worker for iOS) · up to <strong>15</strong> online devices total</li>
+            <li>Unlocks Cron scheduled patrols, alerts/advanced notifications, 3-state release gates &amp; shared team models/Skill library</li>
+            <li>Team share links for media &amp; reports · intranet full-site &amp; chromeless dual-mode embed</li>
+            <li>Battery thermal patrol auto-pause with built-in 1-click 14-day free trial</li>
           </ul>
         </article>
         <article class="at-edition-card">
@@ -352,10 +417,10 @@ npx --registry=https://registry.npmmirror.com aerotest up</code></pre>
             Air-gapped, high-availability device clusters with compliance controls for large organizations.
           </p>
           <ul class="at-edition-list">
-            <li>Unlimited multi-host racks · PostgreSQL + Redis HA · Kubernetes</li>
-            <li>Private LLM gateway (<code>vLLM</code> / <code>Ollama</code>), 5-tier RBAC &amp; audit logs</li>
+            <li>Unlimited distributed <code>aerotest-agent</code> node clusters · PostgreSQL + Redis HA · Kubernetes</li>
+            <li>Private LLM gateway (<code>vLLM</code> / <code>Ollama</code>), 5-tier RBAC / SSO &amp; audit logs</li>
             <li>Multi-workspace isolation, matrix sharding &amp; pure-Go W3C WebDriver gateway</li>
-            <li>White-label branding removal, smart-PDU power cutoff, SSO &amp; blind watermarks</li>
+            <li>White-label seamless embed, smart-PDU physical power cutoff &amp; blind watermarks</li>
           </ul>
         </article>
       </div>

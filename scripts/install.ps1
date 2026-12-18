@@ -16,7 +16,7 @@ $Version = if ($env:AEROTEST_VERSION) { $env:AEROTEST_VERSION } else { "latest" 
 $InstallDir = if ($env:AEROTEST_INSTALL_DIR) { $env:AEROTEST_INSTALL_DIR } else { Join-Path $HOME ".aerotest\bin" }
 $PrimaryBase = if ($env:AEROTEST_GITHUB_BASE) { $env:AEROTEST_GITHUB_BASE.TrimEnd("/") } else { "https://github.com" }
 $CnMirrorBase = if ($env:AEROTEST_CN_MIRROR) { $env:AEROTEST_CN_MIRROR.TrimEnd("/") } else { "https://gh-proxy.com/https://github.com" }
-$FallbackVersion = "v1.2.1"
+$FallbackVersion = "1.3.0"
 $AllowMirrorChecksum = ($env:AEROTEST_ALLOW_MIRROR_CHECKSUM -eq "1")
 $PinnedSha256 = if ($env:AEROTEST_EXPECTED_SHA256) { $env:AEROTEST_EXPECTED_SHA256.Trim().ToLowerInvariant() } else { "" }
 

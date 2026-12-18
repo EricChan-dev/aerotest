@@ -1,0 +1,21 @@
+{
+  "id": "foldable-dpi-guard",
+  "name": "Foldable & DPI Layout Guard",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Audits live UI tree bounds against screen dimensions to detect viewport overflow clipping, notch/status-bar intrusion, gesture nav-bar overlap, and large-font text squeezing.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "屏幕布局走查",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

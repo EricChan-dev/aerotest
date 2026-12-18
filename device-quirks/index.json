@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "1.0",
+  "updatedAt": "2026-12-18",
+  "schema": "schema.json",
+  "packs": [
+    {
+      "id": "android-xiaomi-hyperos",
+      "name": "小米 / Redmi / POCO (MIUI & HyperOS)",
+      "platform": "android",
+      "version": "1.0.0",
+      "file": "android-xiaomi-hyperos.json",
+      "brands": ["xiaomi", "redmi", "poco"],
+      "description": "MIUI 与 HyperOS 安装二次确认弹窗、USB 调试安全设置提示、权限弹窗及推荐投屏参数。"
+    },
+    {
+      "id": "android-huawei-honor",
+      "name": "华为 EMUI / 荣耀 MagicOS",
+      "platform": "android",
+      "version": "1.0.0",
+      "file": "android-huawei-honor.json",
+      "brands": ["huawei", "honor"],
+      "description": "EMUI 与 MagicOS 应用安装安全校验弹窗、安全输入法防截屏黑屏提示及权限弹窗规则。"
+    },
+    {
+      "id": "android-oppo-vivo",
+      "name": "OPPO ColorOS / vivo OriginOS",
+      "platform": "android",
+      "version": "1.0.0",
+      "file": "android-oppo-vivo.json",
+      "brands": ["oppo", "oneplus", "realme", "vivo", "iqoo"],
+      "description": "ColorOS 与 OriginOS 安装密码/风险确认弹窗、禁止权限监控白名单与推荐投屏参数。"
+    },
+    {
+      "id": "harmonyos-next",
+      "name": "HarmonyOS NEXT",
+      "platform": "harmonyos",
+      "version": "1.0.0",
+      "file": "harmonyos-next.json",
+      "brands": ["huawei", "harmonyos"],
+      "description": "HarmonyOS NEXT hdc 调试授权、信任设备弹窗、系统权限弹窗及投屏推荐参数。"
+    },
+    {
+      "id": "ios-17-26",
+      "name": "Apple iOS 17–26",
+      "platform": "ios",
+      "version": "1.0.0",
+      "file": "ios-17-26.json",
+      "brands": ["apple"],
+      "description": "iOS 17–26 信任此电脑弹窗、系统权限弹窗、WDA 与 CoreDevice 隧道注意事项及推荐投屏参数。"
+    }
+  ]
+}

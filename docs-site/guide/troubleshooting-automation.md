@@ -64,7 +64,7 @@ When a case or device is reported as **Untested**, check the following causes:
 ## 5. AI Workbench LLM Keys & Free Fallback Model Switching
 
 ### Built-In Free Fallback Model
-AeroTest v1.2.1 ships with a built-in free fallback model quota so you can experience natural-language device control and 1-click AI auto-diagnosis immediately after `aerotest up` with zero API key setup.
+AeroTest v1.3.0 ships with a built-in free fallback model quota so you can experience natural-language device control and 1-click AI auto-diagnosis immediately after `aerotest up` with zero API key setup.
 
 ### Common Model Configuration Issues
 

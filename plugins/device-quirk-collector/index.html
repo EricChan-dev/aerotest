@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Device Quirk & Rule Draft Collector</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    select, button {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    select {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 8px;
+      outline: none;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover {
+      opacity: 0.9;
+    }
+
+    .section-title {
+      margin-top: 12px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .kv-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+
+    .kv-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .kv-val {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .btn-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .btn-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 7px 9px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+
+    .btn-item:hover {
+      border-color: var(--border-strong);
+    }
+
+    .btn-item input[type="checkbox"] {
+      margin-top: 2px;
+      accent-color: var(--brand-primary);
+    }
+
+    .btn-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .btn-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .btn-sub {
+      font-size: 10px;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
+    pre.code-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-primary);
+      overflow-x: auto;
+      max-height: 260px;
+      overflow-y: auto;
+      white-space: pre;
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+          <path d="M12 18h.01" />
+          <path d="M9 7h6" />
+          <path d="M9 11h4" />
+        </svg>
+      </span>
+      <div>
+        <h1>机型兼容信息与规则草稿采集器</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线样机预览</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <select id="quirkCategory" aria-label="规则分类">
+        <option value="popup-dismiss">系统弹窗处理 (popup-dismiss)</option>
+        <option value="install-confirm">安装校验确认 (install-confirm)</option>
+        <option value="input-workaround">输入法兼容 (input-workaround)</option>
+        <option value="display-cutout">屏幕异形适配 (display-cutout)</option>
+      </select>
+      <button type="button" class="primary" id="collectBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>采集机型与屏幕</span>
+      </button>
+    </div>
+
+    <button type="button" id="copyJsonBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制规则 JSON</span>
+    </button>
+  </section>
+
+  <div class="section-title">
+    <span>真机指纹信息</span>
+    <span id="resolutionBadge" class="mono" style="color: var(--text-muted)">-</span>
+  </div>
+  <section class="kv-grid">
+    <div class="kv-item">
+      <div class="kv-label">Platform / OS</div>
+      <div id="kvPlatform" class="kv-val mono">-</div>
+    </div>
+    <div class="kv-item">
+      <div class="kv-label">Brand / Model</div>
+      <div id="kvBrandModel" class="kv-val mono">-</div>
+    </div>
+    <div class="kv-item">
+      <div class="kv-label">Active Package</div>
+      <div id="kvPackage" class="kv-val mono">-</div>
+    </div>
+    <div class="kv-item">
+      <div class="kv-label">Active Activity</div>
+      <div id="kvActivity" class="kv-val mono">-</div>
+    </div>
+  </section>
+
+  <div class="section-title">
+    <span>勾选要写入规则的可点击控件特征</span>
+    <span id="selectedCount" class="mono" style="color: var(--text-muted)">0 已选</span>
+  </div>
+  <section id="buttonList" class="btn-list" aria-label="屏幕可点击控件列表"></section>
+
+  <div class="section-title">
+    <span>device-quirks 标准规则模板预览</span>
+    <span class="mono" style="color: var(--text-muted)">JSON</span>
+  </div>
+  <pre id="jsonPreview" class="code-box mono"></pre>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 2500);
+
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const DEMO_DEVICE = {
+        serial: "demo-xiaomi-14",
+        platform: "android",
+        brand: "Xiaomi",
+        model: "23127PN0CC",
+        osVersion: "14",
+        width: 1200,
+        height: 2670,
+        state: "IDLE",
+        readonly: false
+      };
+
+      const DEMO_SNAPSHOT = {
+        snapshotId: "demo-quirk-01",
+        serial: "demo-xiaomi-14",
+        platform: "android",
+        capturedAt: Date.now(),
+        screenWidth: 1200,
+        screenHeight: 2670,
+        activePackage: "com.miui.securitycenter",
+        activeActivity: "com.miui.permcenter.install.AdbInstallActivity",
+        root: {
+          refId: "#E0",
+          className: "android.widget.FrameLayout",
+          clickable: false,
+          enabled: true,
+          visible: true,
+          bounds: { x: 0, y: 0, width: 1200, height: 2670 },
+          children: [
+            {
+              refId: "#E4",
+              className: "android.widget.Button",
+              packageName: "com.miui.securitycenter",
+              resourceId: "android:id/button2",
+              text: "继续安装",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 620, y: 2310, width: 490, height: 126 }
+            },
+            {
+              refId: "#E5",
+              className: "android.widget.Button",
+              packageName: "com.miui.securitycenter",
+              resourceId: "android:id/button1",
+              text: "取消",
+              clickable: true,
+              enabled: true,
+              visible: true,
+              bounds: { x: 90, y: 2310, width: 490, height: 126 }
+            }
+          ]
+        }
+      };
+
+      let currentDevice = DEMO_DEVICE;
+      let currentSnapshot = DEMO_SNAPSHOT;
+      let clickableButtons = [];
+      let selectedRefs = new Set();
+      let latestJson = "{}";
+
+      function flattenClickable(node, acc) {
+        if (!node || typeof node !== "object") return acc;
+        if (node.clickable && node.visible !== false && node.enabled !== false) {
+          acc.push({
+            refId: node.refId || ("#E" + acc.length),
+            text: String(node.text || "").trim(),
+            contentDesc: String(node.contentDesc || "").trim(),
+            resourceId: String(node.resourceId || "").trim(),
+            accessibilityId: String(node.accessibilityId || "").trim(),
+            className: String(node.className || "").trim(),
+            packageName: String(node.packageName || "").trim(),
+            bounds: node.bounds || { x: 0, y: 0, width: 0, height: 0 }
+          });
+        }
+        if (Array.isArray(node.children)) {
+          for (const child of node.children) {
+            flattenClickable(child, acc);
+          }
+        }
+        return acc;
+      }
+
+      function slugify(str) {
+        return String(str || "unknown")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "unknown";
+      }
+
+      function buildQuirkRule() {
+        const category = document.getElementById("quirkCategory").value;
+        const platform = currentDevice?.platform || currentSnapshot?.platform || "android";
+        const brand = currentDevice?.brand || "unknown";
+        const model = currentDevice?.model || "unknown";
+        const osVersion = currentDevice?.osVersion || "";
+        const width = currentDevice?.width || currentSnapshot?.screenWidth || 0;
+        const height = currentDevice?.height || currentSnapshot?.screenHeight || 0;
+        const activePackage = currentSnapshot?.activePackage || "";
+        const activeActivity = currentSnapshot?.activeActivity || "";
+
+        const chosen = clickableButtons.filter(function (b) {
+          return selectedRefs.has(b.refId);
+        });
+
+        const selectors = chosen.map(function (b) {
+          const item = {};
+          if (b.resourceId) item.resourceId = b.resourceId;
+          if (b.accessibilityId) item.accessibilityId = b.accessibilityId;
+          if (b.text) item.text = b.text;
+          if (!b.text && b.contentDesc) item.contentDesc = b.contentDesc;
+          if (b.className) item.className = b.className;
+          item.sampleBounds = b.bounds;
+          return item;
+        });
+
+        return {
+          $schemaVersion: "1.0",
+          id: slugify(platform) + "-" + slugify(brand) + "-" + slugify(category),
+          category: category,
+          match: {
+            platform: platform,
+            brand: brand,
+            modelPattern: model,
+            osVersionMin: osVersion || undefined
+          },
+          screen: {
+            width: width,
+            height: height
+          },
+          context: {
+            activePackage: activePackage || undefined,
+            activeActivity: activeActivity || undefined
+          },
+          selectors: selectors,
+          notes: "Collected via AeroTest device-quirk-collector plugin. Please verify before opening a PR.",
+          collectedAt: new Date().toISOString()
+        };
+      }
+
+      function renderPreviewOnly() {
+        document.getElementById("selectedCount").textContent = selectedRefs.size + " 已选";
+        latestJson = JSON.stringify(buildQuirkRule(), null, 2);
+        document.getElementById("jsonPreview").textContent = latestJson;
+      }
+
+      function renderAll() {
+        const platform = currentDevice?.platform || currentSnapshot?.platform || "-";
+        const osVer = currentDevice?.osVersion ? (" " + currentDevice.osVersion) : "";
+        const brand = currentDevice?.brand || "-";
+        const model = currentDevice?.model || "-";
+        const w = currentDevice?.width || currentSnapshot?.screenWidth || 0;
+        const h = currentDevice?.height || currentSnapshot?.screenHeight || 0;
+
+        document.getElementById("kvPlatform").textContent = platform + osVer;
+        document.getElementById("kvBrandModel").textContent = brand + " / " + model;
+        document.getElementById("kvPackage").textContent = currentSnapshot?.activePackage || "-";
+        document.getElementById("kvActivity").textContent = currentSnapshot?.activeActivity || "-";
+        document.getElementById("resolutionBadge").textContent = w && h ? (w + " x " + h) : "-";
+
+        const listEl = document.getElementById("buttonList");
+        listEl.innerHTML = "";
+
+        clickableButtons.forEach(function (btn) {
+          const row = document.createElement("label");
+          row.className = "btn-item";
+          row.addEventListener("mouseenter", function () {
+            if (btn.bounds && btn.bounds.width > 0) {
+              postToHost({
+                channel: CHANNEL,
+                type: "aerotest:plugin:highlight-bounds",
+                payload: { bounds: btn.bounds }
+              });
+            }
+          });
+          row.addEventListener("mouseleave", function () {
+            postToHost({
+              channel: CHANNEL,
+              type: "aerotest:plugin:highlight-bounds",
+              payload: { bounds: null }
+            });
+          });
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selectedRefs.has(btn.refId);
+          cb.addEventListener("change", function () {
+            if (cb.checked) {
+              selectedRefs.add(btn.refId);
+            } else {
+              selectedRefs.delete(btn.refId);
+            }
+            renderPreviewOnly();
+          });
+
+          const info = document.createElement("div");
+          info.className = "btn-info";
+
+          const title = document.createElement("div");
+          title.className = "btn-title mono";
+          title.textContent = btn.refId + " · " + (btn.text || btn.contentDesc || "(无文本控件)");
+
+          const sub = document.createElement("div");
+          sub.className = "btn-sub mono";
+          sub.textContent =
+            (btn.resourceId || btn.accessibilityId || btn.className || "node") +
+            " · " + btn.bounds.width + "x" + btn.bounds.height + "px";
+
+          info.appendChild(title);
+          info.appendChild(sub);
+          row.appendChild(cb);
+          row.appendChild(info);
+          listEl.appendChild(row);
+        });
+
+        renderPreviewOnly();
+      }
+
+      function syncButtonsFromSnapshot() {
+        clickableButtons = flattenClickable(currentSnapshot?.root, []);
+        selectedRefs = new Set(
+          clickableButtons.slice(0, 2).map(function (b) { return b.refId; })
+        );
+      }
+
+      async function collectLive() {
+        const results = await Promise.allSettled([
+          callHostRpc("device.getActive", {}),
+          callHostRpc("uiTree.capture", { includeInvisible: false })
+        ]);
+        if (results[0].status === "fulfilled" && results[0].value) {
+          currentDevice = results[0].value;
+        }
+        if (results[1].status === "fulfilled" && results[1].value && results[1].value.root) {
+          currentSnapshot = results[1].value;
+        }
+        syncButtonsFromSnapshot();
+        renderAll();
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+          if (msg.payload?.activeDevice) {
+            currentDevice = msg.payload.activeDevice;
+            document.getElementById("deviceLabel").textContent =
+              (currentDevice.alias || currentDevice.model || currentDevice.serial) +
+              " (" + currentDevice.platform + ")";
+            collectLive();
+          }
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload?.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          const dev = msg.payload?.device;
+          if (dev) {
+            currentDevice = dev;
+            document.getElementById("deviceLabel").textContent =
+              (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")";
+            renderAll();
+          } else {
+            document.getElementById("deviceLabel").textContent = "当前未选中在线真机";
+          }
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error?.message || "rpc-failed"));
+          }
+        }
+      });
+
+      let copyTimer = null;
+      const CHECK_SVG =
+        '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG =
+        '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      document.getElementById("collectBtn").addEventListener("click", collectLive);
+      document.getElementById("quirkCategory").addEventListener("change", renderPreviewOnly);
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+
+      document.getElementById("copyJsonBtn").addEventListener("click", function () {
+        copyTextSafe(latestJson).then(function (copied) {
+          if (!copied) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制规则 JSON";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "device-quirk-collector", sdkVersion: "1.0" }
+      });
+
+      syncButtonsFromSnapshot();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

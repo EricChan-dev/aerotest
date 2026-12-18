@@ -6,7 +6,7 @@ Quick answers to the most common questions on installation formats, offline edit
 
 ## 1. Single-File Binary vs. Desktop Installer: Which Should I Choose?
 
-AeroTest v1.2.1 ships both a **unified single-file binary (`aerotest`)** and **native desktop installers** powered by the exact same core engine:
+AeroTest v1.3.0 ships both a **unified single-file binary (`aerotest`)** and **native desktop installers** powered by the exact same core engine:
 
 | Format | Best For | Key Advantages |
 | :--- | :--- | :--- |
@@ -42,7 +42,7 @@ xattr -dr com.apple.quarantine "$(which aerotest)"
 
 `Personal`, `Team`, and `Enterprise` are all built into the **exact same `aerotest` binary** — no reinstall or database migration is ever needed:
 
-1. **Try Team Free for 14 Days**: Activate the built-in **14-day Team Free Trial** in one click from the UI to unlock LAN team sharing (up to 15 devices/host), full 4-Stage Studio, Cron patrols, and ChatOps alerts.
+1. **Try Team Free for 14 Days**: Activate the built-in **14-day Team Free Trial** in one click from the UI to unlock LAN team collaboration (up to **2 nodes**, up to **15** online devices total), Cron patrols, alerts/advanced notifications, media & report share links, and intranet dual-mode embedding.
 2. **Offline In-Place Activation**: Paste or import your offline-signed **Ed25519 `AERO1` license key** under **Settings → License** to unlock `Team` or `Enterprise` features immediately.
 3. **100% Air-Gapped Friendly**: License verification is purely cryptographic and local — zero outbound internet calls are required.
 
@@ -76,15 +76,15 @@ AeroTest includes atomic in-place self-updates verified against `SHA256SUMS.txt`
 
 ---
 
-## 6. Why Is `Personal` Mode Limited to 2 Concurrent Devices?
+## 6. What Are the Capabilities and Quotas of `Personal` Edition?
 
-`Personal` is permanently free for solo local development and includes the complete AI Omni-Workbench, 60fps remote control, Diagnostics Lab, CLI, and MCP server — scoped to localhost with up to **2 concurrent USB devices**. For LAN collaboration or up to **15 devices per host**, start the **14-day Team Free Trial** in the UI or upgrade to `Team` / `Enterprise`.
+`Personal` is permanently free for local development on `127.0.0.1` with up to **5** local USB devices, and **fully unlocks** the AI Omni-Workbench, 60fps remote control, recording, page & multi-modal element library, single/multi-device concurrent playback, test suite execution, Diagnostics Lab, CLI, and MCP server. For LAN team collaboration, up to **2 nodes** (e.g., host + 1 Mac worker for iOS devices) and **15** online devices total, plus Cron patrols, alerts/advanced notifications, media & report share links, and intranet dual-mode embedding, start the built-in **1-click 14-day Team Free Trial** or upgrade to `Team` / `Enterprise`.
 
 ---
 
 ## 7. Where Is My Data Stored? Do I Need an External Database? Will Upgrading Erase My Tests?
 
-- **Built-in Zero-Config SQLite Database**: Both `Personal` and single-node `Team` editions ship with a **built-in single-file SQLite database** — no MySQL, PostgreSQL, or Redis required. All test cases, suites, run histories, visual baselines, remote-control screenshots & screen recordings, and settings are persisted locally under **`~/.aerotest/`** (or inside the mounted `/data` volume for Docker deployments).
+- **Built-in Zero-Config SQLite Database**: Both `Personal` and `Team` control nodes ship with a **built-in single-file SQLite database** — no MySQL, PostgreSQL, or Redis required. All test cases, suites, run histories, visual baselines, remote-control screenshots & screen recordings, and settings are persisted locally under **`~/.aerotest/`** (or inside the mounted `/data` volume for Docker deployments).
 - **Safe In-Place Upgrades**: Running `aerotest upgrade` or replacing the binary **never deletes `~/.aerotest/`** — all projects, test cases, media captures, plugins, and settings are automatically preserved.
 - **1-Click Project Export**: You can also export an entire project archive at any time from 4-Stage Studio (`GET /api/v1/automation/projects/{id}/export`) for backup or Git version control.
 
@@ -93,5 +93,5 @@ AeroTest includes atomic in-place self-updates verified against `SHA256SUMS.txt`
 ## 8. Can I Use AeroTest Without Configuring Any LLM API Key?
 
 Yes — in two zero-config ways:
-1. **Built-in Free Fallback Quota**: AeroTest v1.2.1 includes a free fallback model quota right out of the box for natural-language driving and 1-click AI auto-diagnosis.
+1. **Built-in Free Fallback Quota**: AeroTest v1.3.0 includes a free fallback model quota right out of the box for natural-language driving and 1-click AI auto-diagnosis.
 2. **Use Your Existing AI Coding IDE**: Run `aerotest skill install --target cursor` (or `claude-code`, `codex`, `trae`, `antigravity`) or connect via MCP to drive physical devices directly through your IDE's existing model subscription.

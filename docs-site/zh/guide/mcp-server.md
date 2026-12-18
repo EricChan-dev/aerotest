@@ -1,10 +1,67 @@
 # CLI、MCP 与双栖 Skill 接入指南
 
-AeroTest v1.2.1 通过三套统一接口，将外部 AI 编程工具（**Cursor、Claude Code、OpenAI Codex、Trae、Antigravity**）与 CI 流水线无缝接入 Android、iOS 及 HarmonyOS NEXT 真机池：
+AeroTest v1.3.0 通过三套统一接口，将外部 AI 编程工具（**Cursor、Claude Code、OpenAI Codex、Trae、Antigravity**）与 CI 流水线无缝接入 Android、iOS 及 HarmonyOS NEXT 真机池：
 
-1. **统一 `aerotest --json` CLI**：面向自动化脚本与具备 Shell 能力的 Agent。
-2. **三档安全门禁 MCP Server**：内置 **34 个** 真机与 WebView CDP 工具，并支持反向挂载外部 MCP 服务。
+1. **三档安全门禁 Mobile MCP Server**：内置 **34 个** 真机与 WebView CDP 工具，支持 Streamable HTTP 直连与 `aerotest mcp` stdio 模式，并支持反向挂载外部 MCP 服务。
+2. **统一 `aerotest --json` CLI**：面向自动化脚本与具备 Shell 能力的 Agent。
 3. **内外部双栖 `SKILL.md` 技能库**：同一份 Markdown 技能规范在外部 AI 编程工具与内部 AI 总控台无损互通。
+
+---
+
+## 60 秒快速上手（Cursor / Claude Code / Antigravity）
+
+保持本机 `aerotest up` 运行并插上真机，**60 秒**完成 Mobile MCP 接入：
+
+### 第 1 步：写入 MCP 配置（一行命令或直接复制 JSON）
+
+**一键自动配置（推荐，自动备份原配置）**：
+
+```bash
+aerotest mcp install --client cursor
+aerotest mcp install --client claude-code
+aerotest mcp install --client antigravity
+```
+
+**或直接复制 JSON 配置到你的 AI 客户端**：
+
+- **Streamable HTTP 模式（推荐，零代理，适用于 Cursor / Antigravity / 通用 HTTP MCP 客户端）**：
+
+```json
+{
+  "mcpServers": {
+    "aerotest": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp"
+    }
+  }
+}
+```
+
+- **本地 `stdio` 模式（适用于 Claude Code / 通用 stdio MCP 客户端）**：
+
+```json
+{
+  "mcpServers": {
+    "aerotest": {
+      "command": "aerotest",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### 第 2 步：安装双栖技能（可选，但强烈推荐）
+
+```bash
+aerotest skill install --target cursor        # 或 claude-code / antigravity / codex / trae
+```
+
+### 第 3 步：直接用自然语言跑通 3 步真机闭环
+
+在 AI 编程助手中直接下达指令，例如 *「把刚编好的 APK 装到真机上，跑一遍登录和下单页并检查有没有报错」*，Agent 会自动按最佳实践执行：
+
+1. **装包启动**：调用 `install_app` + `launch_app` 安装并打开 `.apk` / `.ipa` / `.hap`；
+2. **读真实控件树 / 截图**：优先调用 `dump_ui_hierarchy` 获取极简按钮编号（`#E1`、`#E2`）与 `snapshotId` 防弹窗误触护栏（仅在视觉校验时按需调用 `capture_screenshot`）；
+3. **点测修 Bug 与取证**：通过 `tap` / `input_text` / `batch_actions` 复现业务路径，遇到异常调用 `read_device_logs` 与 `capture_bug_triage_pack` 拉回日志与抓包取证包，修复代码后立即重测。
 
 ![内外部双栖技能库](/screenshots/06-skills-library.png)
 

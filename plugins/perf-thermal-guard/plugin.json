@@ -1,0 +1,20 @@
+{
+  "id": "perf-thermal-guard",
+  "name": "Device Health & Long-Run Compatibility Guard",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Displays live device platform, OS version, resolution, and health state with a pre-flight checklist for long-running and concurrent compatibility runs, and generates standardized baseline Markdown.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "长跑兼容预警",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

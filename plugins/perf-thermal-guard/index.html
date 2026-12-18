@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroTest Plugin — Device Health & Long-Run Compatibility Guard</title>
+  <style>
+    :root {
+      --bg-canvas: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F4F5;
+      --border-subtle: #E4E4E7;
+      --border-strong: #D4D4D8;
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --action-ink: #18181B;
+      --action-ink-text: #FFFFFF;
+      --brand-primary: #2563EB;
+      --status-ok: #16A34A;
+      --status-warn: #D97706;
+      --status-danger: #DC2626;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --bg-canvas: #0C0C0D;
+      --bg-surface: #111113;
+      --bg-elevated: #18181B;
+      --border-subtle: #222226;
+      --border-strong: #323238;
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #8E8E98;
+      --action-ink: #F4F4F5;
+      --action-ink-text: #09090B;
+      --brand-primary: #3B82F6;
+      --status-ok: #22C55E;
+      --status-warn: #F59E0B;
+      --status-danger: #EF4444;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: 12px;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .icon-box {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .toolbar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button, input {
+      height: 28px;
+      border-radius: 6px;
+      font-size: 11px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      padding: 0 9px;
+    }
+
+    button {
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    button.primary {
+      background: var(--action-ink);
+      color: var(--action-ink-text);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    .device-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .info-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 7px 9px;
+      min-width: 0;
+    }
+
+    .info-label {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .info-val {
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .readiness-bar {
+      margin-top: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+
+    .readiness-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .progress-track {
+      margin-top: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--status-ok);
+      transition: width 0.18s ease, background-color 0.18s ease;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+    }
+
+    .badge.ok {
+      color: var(--status-ok);
+      border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+    }
+
+    .badge.warn {
+      color: var(--status-warn);
+      border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    }
+
+    .badge.danger {
+      color: var(--status-danger);
+      border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+    }
+
+    .note-row {
+      margin-top: 10px;
+      display: flex;
+      gap: 6px;
+    }
+
+    .note-row input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .section-title {
+      margin-top: 12px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .checklist {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .check-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+
+    .check-item:hover {
+      border-color: var(--border-strong);
+    }
+
+    .check-item input[type="checkbox"] {
+      width: 14px;
+      height: 14px;
+      margin-top: 2px;
+      accent-color: var(--action-ink);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .check-body {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .check-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .check-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .check-desc {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <span class="icon-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" />
+        </svg>
+      </span>
+      <div style="min-width: 0;">
+        <h1>真机状态与长跑兼容性预警台</h1>
+        <div id="deviceLabel" class="subtitle mono">等待宿主连接 · 内置离线演示</div>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" title="切换明暗主题预览">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <span>主题</span>
+    </button>
+  </header>
+
+  <section class="toolbar">
+    <div class="controls">
+      <button type="button" id="refreshBtn">
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>刷新设备状态</span>
+      </button>
+      <button type="button" id="checkAllBtn">全部勾选</button>
+    </div>
+
+    <button type="button" class="primary" id="copyBtn">
+      <span id="copyIconWrap">
+        <svg viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </svg>
+      </span>
+      <span id="copyBtnText">复制环境基线 Markdown</span>
+    </button>
+  </section>
+
+  <section class="device-grid" aria-label="当前真机环境参数">
+    <div class="info-card">
+      <div class="info-label">设备型号 / 序列号</div>
+      <div id="devModel" class="info-val mono">-</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">平台与系统版本</div>
+      <div id="devOs" class="info-val mono">-</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">屏幕分辨率 / 形态</div>
+      <div id="devScreen" class="info-val mono">-</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">连接状态与控制权限</div>
+      <div id="devState" class="info-val mono">-</div>
+    </div>
+  </section>
+
+  <section class="readiness-bar">
+    <div class="readiness-head">
+      <span style="font-size: 11px; font-weight: 600;">长跑 / 并发兼容就绪度</span>
+      <span id="readinessBadge" class="badge warn">待检查</span>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+  </section>
+
+  <section class="note-row">
+    <input type="text" id="runNoteInput" placeholder="可选备注：如 24h 压测 / 8 台并发 / Release v2.4.0" />
+  </section>
+
+  <div class="section-title">
+    <span>长跑与并发兼容性自检清单</span>
+    <span id="checkProgress" class="mono" style="font-weight: 400; color: var(--text-muted)">0 / 8</span>
+  </div>
+  <main id="checklist" class="checklist" aria-label="长跑自检清单"></main>
+
+  <script>
+    (function () {
+      const CHANNEL = "aerotest-plugin-v1";
+      let reqSeq = 0;
+      const pending = new Map();
+      let hostOrigin = null;
+      let isConnected = false;
+
+      function postToHost(payload) {
+        if (window.parent === window) return;
+        const targetOrigin = hostOrigin && hostOrigin !== "null" ? hostOrigin : "*";
+        window.parent.postMessage(payload, targetOrigin);
+      }
+
+      function callHostRpc(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (window.parent === window) {
+            reject(new Error("standalone-preview"));
+            return;
+          }
+          const requestId = "req_" + (++reqSeq);
+          const timer = setTimeout(function () {
+            pending.delete(requestId);
+            reject(new Error("rpc-timeout"));
+          }, 3000);
+          pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
+          postToHost({
+            channel: CHANNEL,
+            type: "aerotest:plugin:rpc-request",
+            requestId: requestId,
+            method: method,
+            params: params || {}
+          });
+        });
+      }
+
+      const DEMO_DEVICE = {
+        serial: "demo-mi14-001",
+        alias: "Xiaomi 14 (离线演示)",
+        platform: "android",
+        brand: "Xiaomi",
+        model: "23127PN0CC",
+        osVersion: "14",
+        width: 1200,
+        height: 2670,
+        state: "IDLE",
+        readonly: false
+      };
+
+      let currentDevice = DEMO_DEVICE;
+
+      const CHECK_ITEMS = [
+        {
+          id: "charge-limit",
+          category: "供电与温控",
+          title: "已开启充电上限保护（80%）或散热支架",
+          desc: "防止 7x24 小时满电高压充电导致电池鼓包或机身降频掉帧。",
+          checked: true
+        },
+        {
+          id: "stay-awake",
+          category: "供电与温控",
+          title: "已开启「充电时不锁定屏幕」与常亮防休眠",
+          desc: "避免长跑中途熄屏锁屏导致 UI 树为空或画面黑屏。",
+          checked: true
+        },
+        {
+          id: "dpi-scale",
+          category: "显示与字号",
+          title: "已核对系统分辨率、DPI 与字体大小档位",
+          desc: "记录当前为标准档还是大字号/折叠展开态，避免回归结果不可复现。",
+          checked: false
+        },
+        {
+          id: "secure-ime",
+          category: "输入与交互",
+          title: "已关闭厂商「安全输入法 / 密码防截屏键盘」",
+          desc: "防止登录、支付或验证码页面触发投屏黑屏及输入拦截。",
+          checked: false
+        },
+        {
+          id: "bg-keepalive",
+          category: "进程保活",
+          title: "被测 App 与辅助通道电池策略设为「无限制」",
+          desc: "避免国产 ROM 墓碑机制在后台静默冻结进程或中断长连接。",
+          checked: false
+        },
+        {
+          id: "popup-suppress",
+          category: "系统干扰",
+          title: "已关闭系统更新提醒、低电量悬浮窗与消息横幅",
+          desc: "减少长跑期间非预期系统弹窗遮挡断言区域。",
+          checked: false
+        },
+        {
+          id: "usb-hub",
+          category: "并发连接",
+          title: "多机并发已使用独立供电 USB Hub 或稳定 Wi-Fi 通道",
+          desc: "防止主板 USB 供电不足引发批量掉线（DEGRADED / OFFLINE）。",
+          checked: false
+        },
+        {
+          id: "storage-free",
+          category: "存储空间",
+          title: "真机剩余存储空间大于 5GB",
+          desc: "避免录制视频、日志与缓存写满导致 App 崩溃或安装失败。",
+          checked: false
+        }
+      ];
+
+      function classifyRatio(w, h) {
+        if (!w || !h) return "未知";
+        const r = Math.min(w, h) / Math.max(w, h);
+        if (r >= 0.72) return "折叠展开/平板";
+        if (r <= 0.44) return "修长外屏";
+        return "直板屏";
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderDevice() {
+        const d = currentDevice;
+        if (!d) {
+          document.getElementById("devModel").textContent = "未选中设备";
+          document.getElementById("devOs").textContent = "-";
+          document.getElementById("devScreen").textContent = "-";
+          document.getElementById("devState").textContent = "OFFLINE";
+          return;
+        }
+        document.getElementById("devModel").textContent =
+          (d.brand ? d.brand + " " : "") + (d.model || d.serial);
+        document.getElementById("devOs").textContent =
+          String(d.platform || "-").toUpperCase() + " " + (d.osVersion || "-");
+        document.getElementById("devScreen").textContent =
+          (d.width && d.height ? d.width + "x" + d.height : "-") + " · " + classifyRatio(d.width, d.height);
+        document.getElementById("devState").textContent =
+          (d.state || "UNKNOWN") + (d.readonly ? " · 只读" : " · 可控");
+      }
+
+      function renderChecklist() {
+        const total = CHECK_ITEMS.length;
+        const done = CHECK_ITEMS.filter(function (i) { return i.checked; }).length;
+        const pct = Math.round((done / total) * 100);
+
+        document.getElementById("checkProgress").textContent = done + " / " + total;
+        const fill = document.getElementById("progressFill");
+        fill.style.width = pct + "%";
+
+        const badge = document.getElementById("readinessBadge");
+        const unhealthyState = currentDevice && (currentDevice.state === "OFFLINE" || currentDevice.state === "DEGRADED");
+
+        if (unhealthyState) {
+          badge.className = "badge danger";
+          badge.textContent = "设备异常 (" + currentDevice.state + ")";
+          fill.style.background = "var(--status-danger)";
+        } else if (pct === 100) {
+          badge.className = "badge ok";
+          badge.textContent = "长跑就绪 (100%)";
+          fill.style.background = "var(--status-ok)";
+        } else if (pct >= 50) {
+          badge.className = "badge warn";
+          badge.textContent = "部分就绪 (" + pct + "%)";
+          fill.style.background = "var(--status-warn)";
+        } else {
+          badge.className = "badge danger";
+          badge.textContent = "高风险 (" + pct + "%)";
+          fill.style.background = "var(--status-danger)";
+        }
+
+        const listEl = document.getElementById("checklist");
+        listEl.innerHTML = "";
+        CHECK_ITEMS.forEach(function (item) {
+          const label = document.createElement("label");
+          label.className = "check-item";
+          label.innerHTML =
+            '<input type="checkbox" ' + (item.checked ? "checked" : "") + ' />' +
+            '<div class="check-body">' +
+              '<div class="check-head">' +
+                '<span class="check-title">' + escapeHtml(item.title) + '</span>' +
+                '<span class="badge">' + escapeHtml(item.category) + '</span>' +
+              '</div>' +
+              '<div class="check-desc">' + escapeHtml(item.desc) + '</div>' +
+            '</div>';
+
+          label.querySelector("input").addEventListener("change", function (e) {
+            item.checked = e.target.checked;
+            renderChecklist();
+          });
+          listEl.appendChild(label);
+        });
+      }
+
+      async function refreshDevice() {
+        try {
+          const dev = await callHostRpc("device.getActive", {});
+          if (dev) {
+            currentDevice = dev;
+            document.getElementById("deviceLabel").textContent =
+              (dev.alias || dev.model || dev.serial) + " (" + dev.platform + ")";
+          }
+        } catch (_err) {}
+        renderDevice();
+        renderChecklist();
+      }
+
+      function buildBaselineMarkdown() {
+        const d = currentDevice || DEMO_DEVICE;
+        const note = document.getElementById("runNoteInput").value.trim();
+        const done = CHECK_ITEMS.filter(function (i) { return i.checked; }).length;
+        const lines = [
+          "## AeroTest 真机环境基线与长跑兼容检查表",
+          "",
+          "| 维度 | 基线值 |",
+          "| :--- | :--- |",
+          "| 设备型号 | " + (d.brand || "") + " " + (d.model || d.serial) + " (`" + d.serial + "`) |",
+          "| 平台与系统 | `" + d.platform + "` " + (d.osVersion || "-") + " |",
+          "| 分辨率与形态 | `" + d.width + "x" + d.height + "` (" + classifyRatio(d.width, d.height) + ") |",
+          "| 设备状态 | `" + d.state + "` (" + (d.readonly ? "只读" : "可控") + ") |",
+          "| 长跑就绪度 | " + done + " / " + CHECK_ITEMS.length + " (" + Math.round((done / CHECK_ITEMS.length) * 100) + "%) |"
+        ];
+        if (note) {
+          lines.push("| 批次备注 | " + note.replace(/\|/g, "\\|") + " |");
+        }
+        lines.push("", "### 长跑自检项明细");
+        CHECK_ITEMS.forEach(function (item) {
+          lines.push("- [" + (item.checked ? "x" : " ") + "] **" + item.title + "**（" + item.category + "）");
+        });
+        return lines.join("\n");
+      }
+
+      const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+      const COPY_SVG = '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+      let copyTimer = null;
+
+      async function copyTextSafe(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {}
+        }
+        try {
+          const res = await callHostRpc("clipboard.writeText", { text: text });
+          if (res && res.copied === true) return true;
+        } catch (_err) {}
+        if (typeof document.execCommand === "function" && document.body) {
+          let ta = null;
+          try {
+            ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "true");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = Boolean(document.execCommand("copy"));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (_err) {
+            if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+          }
+        }
+        return false;
+      }
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        if (hostOrigin && event.origin !== hostOrigin) return;
+        const msg = event.data;
+        if (!msg || msg.channel !== CHANNEL) return;
+
+        if (msg.type === "aerotest:plugin:init") {
+          isConnected = true;
+          if (!hostOrigin && typeof event.origin === "string" && event.origin && event.origin !== "null") {
+            hostOrigin = event.origin;
+          }
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+          currentDevice = (msg.payload && msg.payload.activeDevice) || null;
+          document.getElementById("deviceLabel").textContent = currentDevice
+            ? (currentDevice.alias || currentDevice.model || currentDevice.serial) + " (" + currentDevice.platform + ")"
+            : "已连接宿主 · 等待选中在线真机";
+          renderDevice();
+          renderChecklist();
+        } else if (msg.type === "aerotest:plugin:theme-changed") {
+          document.documentElement.classList.toggle("dark", msg.payload && msg.payload.theme === "dark");
+        } else if (msg.type === "aerotest:plugin:device-changed") {
+          currentDevice = (msg.payload && msg.payload.device) || null;
+          document.getElementById("deviceLabel").textContent = currentDevice
+            ? (currentDevice.alias || currentDevice.model || currentDevice.serial) + " (" + currentDevice.platform + ")"
+            : "当前未选中在线真机";
+          renderDevice();
+          renderChecklist();
+        } else if (msg.type === "aerotest:plugin:rpc-response") {
+          const entry = pending.get(msg.requestId);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pending.delete(msg.requestId);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error((msg.error && msg.error.message) || "rpc-failed"));
+        }
+      });
+
+      document.getElementById("refreshBtn").addEventListener("click", refreshDevice);
+      document.getElementById("checkAllBtn").addEventListener("click", function () {
+        const allChecked = CHECK_ITEMS.every(function (i) { return i.checked; });
+        CHECK_ITEMS.forEach(function (i) { i.checked = !allChecked; });
+        document.getElementById("checkAllBtn").textContent = allChecked ? "全部勾选" : "取消全选";
+        renderChecklist();
+      });
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        document.documentElement.classList.toggle("dark");
+      });
+      document.getElementById("copyBtn").addEventListener("click", function () {
+        copyTextSafe(buildBaselineMarkdown()).then(function (ok) {
+          if (!ok) return;
+          document.getElementById("copyIconWrap").innerHTML = CHECK_SVG;
+          document.getElementById("copyBtnText").textContent = "已复制";
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(function () {
+            document.getElementById("copyIconWrap").innerHTML = COPY_SVG;
+            document.getElementById("copyBtnText").textContent = "复制环境基线 Markdown";
+          }, 2000);
+        });
+      });
+
+      postToHost({
+        channel: CHANNEL,
+        type: "aerotest:plugin:ready",
+        payload: { pluginId: "perf-thermal-guard", sdkVersion: "1.0" }
+      });
+
+      renderDevice();
+      renderChecklist();
+    })();
+  </script>
+</body>
+</html>

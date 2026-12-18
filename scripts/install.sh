@@ -13,7 +13,7 @@ set -eu
 
 REPO="${AEROTEST_REPO:-yingshuaichen/aerotest}"
 VERSION="${AEROTEST_VERSION:-latest}"
-FALLBACK_VERSION="v1.2.1"
+FALLBACK_VERSION="1.3.0"
 INSTALL_DIR="${AEROTEST_INSTALL_DIR:-$HOME/.aerotest/bin}"
 PRIMARY_BASE="${AEROTEST_GITHUB_BASE:-https://github.com}"
 CN_MIRROR_BASE="${AEROTEST_CN_MIRROR:-https://gh-proxy.com/https://github.com}"

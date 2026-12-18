@@ -1,0 +1,50 @@
+{
+  "id": "android-huawei-honor",
+  "name": "华为 EMUI / 荣耀 MagicOS",
+  "version": "1.0.0",
+  "platform": "android",
+  "brands": ["huawei", "honor"],
+  "osVersionPrefix": ["10", "11", "12", "13", "14", "15"],
+  "popupMatchers": [
+    {
+      "id": "huawei-install-verify",
+      "titlePattern": "(外部来源应用|风险提示|安全检测|继续安装|已了解风险)",
+      "buttonTexts": ["继续安装", "了解风险并继续", "允许", "始终允许", "Continue"],
+      "action": "tap_button",
+      "packageNames": [
+        "com.android.packageinstaller",
+        "com.huawei.appmarket",
+        "com.hihonor.appmarket"
+      ],
+      "notes": "EMUI/MagicOS 默认启用外部来源应用检查，未签名或调试包安装时会弹出安全校验窗。"
+    },
+    {
+      "id": "huawei-secure-ime-blackscreen",
+      "titlePattern": "(安全输入|华为安全键盘|荣耀安全键盘)",
+      "buttonTexts": [],
+      "action": "warn_manual",
+      "packageNames": ["com.huawei.secime", "com.hihonor.secime"],
+      "notes": "触发安全输入法时系统会屏蔽录屏与截屏（画面显示黑屏），可在『设置 -> 系统和更新 -> 语言和输入法』中关闭『安全输入』以便自动化输入密码。"
+    },
+    {
+      "id": "huawei-runtime-permission",
+      "titlePattern": "(是否允许|权限请求|Allow.*to access)",
+      "buttonTexts": ["仅使用期间允许", "始终允许", "允许", "While using the app", "Allow"],
+      "action": "tap_button",
+      "packageNames": ["com.android.permissioncontroller", "com.huawei.systemmanager", "com.hihonor.systemmanager"]
+    }
+  ],
+  "recommendedStream": {
+    "maxSize": 1080,
+    "maxFps": 60,
+    "bitRateKbps": 6000,
+    "codec": "h264",
+    "audio": false,
+    "notes": "EMUI / MagicOS 硬件编码器在 H.264 1080p 60fps 下稳定性最佳。"
+  },
+  "notes": [
+    "请在开发者选项中开启『仅充电模式下允许 ADB 调试』，避免 USB 切换充电模式后设备掉线。",
+    "建议在『开发者选项』中关闭『监控 ADB 安装应用』，并在『系统和更新 -> 语言和输入法』中关闭『安全输入』以防止密码框远控黑屏。",
+    "EMUI 12+ / MagicOS 8+ 如开启纯净模式增强防护，可能导致调试 APK 被拦截，请在系统设置中将测试机切出增强防护。"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "device-quirk-collector",
+  "name": "Device Quirk & Rule Draft Collector",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Collects active device metadata, screen resolution, foreground package, and clickable button signatures to assemble a standard device-quirks JSON rule draft.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "机型规则采集",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

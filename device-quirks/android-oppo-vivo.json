@@ -1,0 +1,114 @@
+{
+  "id": "android-oppo-vivo",
+  "name": "OPPO ColorOS / vivo OriginOS",
+  "version": "1.0.0",
+  "platform": "android",
+  "brands": ["oppo", "oneplus", "realme", "vivo", "iqoo"],
+  "osVersionPrefix": ["11", "12", "13", "14", "15", "16"],
+  "popupMatchers": [
+    {
+      "id": "oppo-vivo-install-password",
+      "titlePattern": "(输入.*账号密码|验证密码|身份验证|安装密码)",
+      "buttonTexts": [],
+      "action": "warn_manual",
+      "packageNames": ["com.android.packageinstaller", "com.oplus.appdetail", "com.bbk.appstore"],
+      "notes": "OPPO/vivo 在未关闭安装校验时可能要求输入欢太/vivo 账号密码，需在测试机上预先关闭安装密码校验。"
+    },
+    {
+      "id": "oppo-vivo-install-confirm",
+      "titlePattern": "(继续安装|允许此次安装|风险应用|确认安装)",
+      "buttonTexts": ["继续安装", "立即安装", "允许", "允许本次安装", "Install anyway"],
+      "action": "tap_button",
+      "packageNames": ["com.android.packageinstaller", "com.oplus.appdetail", "com.vivo.appstore"]
+    },
+    {
+      "id": "oppo-vivo-runtime-permission",
+      "titlePattern": "(允许.*使用|允许.*访问|权限提醒)",
+      "buttonTexts": ["仅在使用中允许", "始终允许", "允许", "While using the app", "Allow"],
+      "action": "tap_button",
+      "packageNames": ["com.android.permissioncontroller", "com.coloros.securitypermission", "com.vivo.permissionmanager"]
+    }
+  ],
+  "recommendedStream": {
+    "maxSize": 1080,
+    "maxFps": 60,
+    "bitRateKbps": 5500,
+    "codec": "h264",
+    "audio": false,
+    "notes": "ColorOS / OriginOS 推荐 1080p 60fps H.264，兼顾长时间压测温控。"
+  },
+  "notes": [
+    "OPPO / OnePlus / realme（ColorOS）：务必在开发者选项最底部开启『禁止权限监控』，否则 adb 注入点击和安装命令会被拦截。",
+    "vivo / iQOO（OriginOS / FuntouchOS）：请同时开启『USB 模拟点击』与『USB 安装』，并在『安全与隐私』中关闭『安全键盘』避免密码框黑屏。",
+    "建议在电池优化设置中将 AeroTest 辅助进程加入白名单，防止长时任务期间被后台清理。"
+  ],
+  "rules": [
+    {
+      "id": "android-oppo-coloros",
+      "name": "OPPO / OnePlus / realme (ColorOS)",
+      "platform": "android",
+      "brands": ["oppo", "oneplus", "realme"],
+      "popupMatchers": [
+        {
+          "id": "coloros-install-confirm",
+          "titlePattern": "(继续安装|未知来源|安全扫描|风险提示)",
+          "buttonTexts": ["继续安装", "忽略风险并安装", "允许", "Install anyway"],
+          "action": "tap_button",
+          "packageNames": ["com.android.packageinstaller", "com.oplus.appdetail"]
+        },
+        {
+          "id": "coloros-permission-dialog",
+          "titlePattern": "(允许.*访问|权限申请)",
+          "buttonTexts": ["仅在使用中允许", "始终允许", "允许", "Allow"],
+          "action": "tap_button",
+          "packageNames": ["com.android.permissioncontroller", "com.coloros.securitypermission"]
+        }
+      ],
+      "recommendedStream": {
+        "maxSize": 1080,
+        "maxFps": 60,
+        "bitRateKbps": 6000,
+        "codec": "h264",
+        "audio": false
+      },
+      "notes": [
+        "ColorOS 必须在『开发者选项』开启『禁止权限监控（Disable permission monitoring）』，否则远程触控输入和自动授权会失败。",
+        "如安装测试包弹出欢太账号密码校验，请在『设置 -> 安全 -> 应用安装 -> 外部来源应用』中关闭安装验证。"
+      ]
+    },
+    {
+      "id": "android-vivo-originos",
+      "name": "vivo / iQOO (OriginOS & FuntouchOS)",
+      "platform": "android",
+      "brands": ["vivo", "iqoo"],
+      "popupMatchers": [
+        {
+          "id": "originos-install-password",
+          "titlePattern": "(vivo\\s*账号密码|输入密码以继续安装)",
+          "buttonTexts": [],
+          "action": "warn_manual",
+          "packageNames": ["com.android.packageinstaller", "com.bbk.appstore"],
+          "notes": "请在测试机退出 vivo 账号或在应用安装安全设置中关闭密码验证。"
+        },
+        {
+          "id": "originos-install-confirm",
+          "titlePattern": "(继续安装|立即安装|高风险提示)",
+          "buttonTexts": ["继续安装", "立即安装", "允许", "Install"],
+          "action": "tap_button",
+          "packageNames": ["com.android.packageinstaller", "com.vivo.appstore"]
+        }
+      ],
+      "recommendedStream": {
+        "maxSize": 1080,
+        "maxFps": 60,
+        "bitRateKbps": 5000,
+        "codec": "h264",
+        "audio": false
+      },
+      "notes": [
+        "vivo / iQOO 需在『开发者选项』同时开启『USB 调试』与『USB 模拟点击』。",
+        "若输入密码时远控黑屏，请关闭系统『安全键盘』选项。"
+      ]
+    }
+  ]
+}

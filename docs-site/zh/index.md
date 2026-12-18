@@ -16,15 +16,15 @@ import { withBase } from 'vitepress'
     <div class="at-container at-container-hero at-hero">
       <div class="at-hero-badge">
         <span class="at-hero-dot"></span>
-        <span>AEROTEST v1.2.1 · ANDROID · iOS · HARMONYOS NEXT</span>
+        <span>AEROTEST v1.3.0 · ANDROID · iOS · HARMONYOS NEXT · 100% 纯离线零遥测</span>
       </div>
       <h1 class="at-hero-title">AI 时代的移动真机验证基础设施</h1>
       <p class="at-hero-tagline">
-        AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用零依赖单二进制覆盖 Android、iOS 与 HarmonyOS NEXT 真机，以确定性控件树完善面向真实设备的自动化验证机制。
+        AI 时代极大加速了编码，但移动端的测试与验证仍需大量人工参与。AeroTest 用零依赖单二进制覆盖 Android、iOS 与 HarmonyOS NEXT 真机，<strong>60 秒接入 Cursor / Claude Code / Antigravity</strong>，且 <strong>100% 纯离线断网可用、零外联遥测、可抓包自证</strong>。
       </p>
       <div class="at-hero-actions">
-        <a class="at-btn at-btn-primary" :href="withBase('/zh/guide/getting-started')">30 秒快速开始</a>
-        <a class="at-btn at-btn-secondary" :href="withBase('/zh/guide/why-aerotest')">查看核心理念</a>
+        <a class="at-btn at-btn-primary" href="#mobile-mcp-60s">60 秒接入 Mobile MCP</a>
+        <a class="at-btn at-btn-secondary" :href="withBase('/zh/guide/getting-started')">30 秒快速开始</a>
         <a class="at-btn at-btn-ghost" href="https://github.com/yingshuaichen/aerotest/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
       </div>
       <div class="at-media-frame at-hero-media">
@@ -32,8 +32,69 @@ import { withBase } from 'vitepress'
       </div>
     </div>
   </section>
-  <!-- 2. 核心理念与 AI 时代思考 -->
-  <section class="at-band at-band-muted">
+  <!-- 2. 60 秒接入 Mobile MCP -->
+  <section id="mobile-mcp-60s" class="at-band at-band-muted">
+    <div class="at-container">
+      <div class="at-section-header">
+        <span class="at-eyebrow">Mobile MCP · 60-Second Integration</span>
+        <h2 class="at-section-title">60 秒给 AI 编程助手接上真机（Mobile MCP）</h2>
+        <p class="at-section-subtitle">
+          保持 <code>aerotest up</code> 运行，即可让 <strong>Cursor、Claude Code、Antigravity、Trae</strong> 直接操控插在本机上的 Android、iOS 与 HarmonyOS NEXT 真机，无需反复手工点测。
+        </p>
+      </div>
+      <div class="at-quickstart-grid">
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">Streamable HTTP 直连（Cursor / Antigravity / 通用）</div>
+          <pre class="at-cmd-code"><code>{
+  "mcpServers": {
+    "aerotest": {
+      "url": "http://127.0.0.1:8080/api/v1/mcp"
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">本地 stdio 模式（Claude Code / 通用 stdio）</div>
+          <pre class="at-cmd-code"><code>{
+  "mcpServers": {
+    "aerotest": {
+      "command": "aerotest",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="at-cmd-card">
+          <div class="at-cmd-label">一行命令自动写入配置（含备份）</div>
+          <pre class="at-cmd-code"><code>aerotest mcp install --client cursor
+aerotest mcp install --client claude-code
+aerotest mcp install --client antigravity</code></pre>
+        </div>
+      </div>
+      <div class="at-ux-grid" style="margin-top: 24px;">
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 01 · 装包启动</span>
+          <h3>编译完直接装进真机</h3>
+          <p>AI 调用 <code>install_app</code> + <code>launch_app</code> 将最新 <code>.apk</code> / <code>.ipa</code> / <code>.hap</code> 推送到真机并拉起，省去手工安装与切包。</p>
+        </article>
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 02 · 控件树 / 截图</span>
+          <h3>读真实控件树，拒绝盲目烧 Token</h3>
+          <p>优先调用 <code>dump_ui_hierarchy</code> 获取极简按钮编号（<code>#E1</code>、<code>#E2</code>）与 <code>snapshotId</code> 防误触护栏，仅在视觉校验时按需调用 <code>capture_screenshot</code>。</p>
+        </article>
+        <article class="at-ux-card">
+          <span class="at-ux-tag">STEP 03 · 点测修 Bug</span>
+          <h3>自动复现、取证、修复闭环</h3>
+          <p>通过 <code>tap</code> / <code>input_text</code> / <code>batch_actions</code> 点测核心路径，遇错立即拉取 <code>read_device_logs</code> 与 <code>capture_bug_triage_pack</code>，修完代码立刻重验。</p>
+        </article>
+      </div>
+      <div class="at-section-footer">
+        <a class="at-inline-link" :href="withBase('/zh/guide/mcp-server')">查看 34 个内置 MCP 工具与三档权限门禁 →</a>
+      </div>
+    </div>
+  </section>
+  <!-- 3. 核心理念与 AI 时代思考 -->
+  <section class="at-band at-band-surface">
     <div class="at-container">
       <div class="at-section-header">
         <span class="at-eyebrow">Philosophy · Why AeroTest</span>
@@ -249,7 +310,7 @@ aerotest up</code></pre>
 aerotest up</code></pre>
         </div>
         <div class="at-cmd-card">
-          <div class="at-cmd-label">npx 免安装直启（aerotest@1.2.1）</div>
+          <div class="at-cmd-label">npx 免安装直启（aerotest@1.3.0）</div>
           <pre class="at-cmd-code"><code>npx --registry=https://registry.npmmirror.com aerotest up
 <span class="at-cmd-comment"># 或使用官方 npm 源：</span>
 npx aerotest up</code></pre>
@@ -258,8 +319,8 @@ npx aerotest up</code></pre>
       <div class="at-downloads-grid">
         <div class="at-dl-card">
           <div class="at-dl-head">
-            <h3>桌面客户端安装包（v1.2.1）</h3>
-            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+            <h3>桌面客户端安装包（v1.3.0）</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
           </div>
           <div class="at-dl-table-wrap">
             <table class="at-dl-table">
@@ -267,18 +328,18 @@ npx aerotest up</code></pre>
                 <tr><th>平台架构</th><th>直链下载</th></tr>
               </thead>
               <tbody>
-                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-arm64.zip">.zip</a></td></tr>
-                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-mac-x64.zip">.zip</a></td></tr>
-                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-win-x64.zip">.zip</a></td></tr>
-                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/AeroTest-Desktop-1.2.1-linux-amd64.deb">.deb</a></td></tr>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-arm64.dmg">mac-arm64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-arm64.zip">.zip</a></td></tr>
+                <tr><td>macOS Intel (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-x64.dmg">mac-x64.dmg</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-mac-x64.zip">.zip</a></td></tr>
+                <tr><td>Windows (<code>x64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-win-x64.exe">win-x64.exe</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-win-x64.zip">.zip</a></td></tr>
+                <tr><td>Linux (<code>x86_64</code> / <code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-linux-x86_64.AppImage">linux-x86_64.AppImage</a><span class="at-dl-sep">/</span><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/AeroTest-Desktop-1.3.0-linux-amd64.deb">.deb</a></td></tr>
               </tbody>
             </table>
           </div>
         </div>
         <div class="at-dl-card">
           <div class="at-dl-head">
-            <h3>6 平台单文件二进制（v1.2.1）</h3>
-            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
+            <h3>6 平台单文件二进制（v1.3.0）</h3>
+            <a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
           </div>
           <div class="at-dl-table-wrap">
             <table class="at-dl-table">
@@ -286,16 +347,20 @@ npx aerotest up</code></pre>
                 <tr><th>平台架构</th><th>二进制压缩包</th></tr>
               </thead>
               <tbody>
-                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-darwin-arm64.tar.gz">aerotest-v1.2.1-darwin-arm64.tar.gz</a></td></tr>
-                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-darwin-amd64.tar.gz">aerotest-v1.2.1-darwin-amd64.tar.gz</a></td></tr>
-                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-linux-amd64.tar.gz">aerotest-v1.2.1-linux-amd64.tar.gz</a></td></tr>
-                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-linux-arm64.tar.gz">aerotest-v1.2.1-linux-arm64.tar.gz</a></td></tr>
-                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-windows-amd64.zip">aerotest-v1.2.1-windows-amd64.zip</a></td></tr>
-                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.2.1/aerotest-v1.2.1-windows-arm64.zip">aerotest-v1.2.1-windows-arm64.zip</a></td></tr>
+                <tr><td>macOS Apple Silicon (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-darwin-arm64.tar.gz">aerotest-v1.3.0-darwin-arm64.tar.gz</a></td></tr>
+                <tr><td>macOS Intel (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-darwin-amd64.tar.gz">aerotest-v1.3.0-darwin-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-linux-amd64.tar.gz">aerotest-v1.3.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><td>Linux (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-linux-arm64.tar.gz">aerotest-v1.3.0-linux-arm64.tar.gz</a></td></tr>
+                <tr><td>Windows x64 (<code>amd64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-windows-amd64.zip">aerotest-v1.3.0-windows-amd64.zip</a></td></tr>
+                <tr><td>Windows ARM64 (<code>arm64</code>)</td><td><a href="https://github.com/yingshuaichen/aerotest/releases/download/v1.3.0/aerotest-v1.3.0-windows-arm64.zip">aerotest-v1.3.0-windows-arm64.zip</a></td></tr>
               </tbody>
             </table>
           </div>
         </div>
+      </div>
+      <div class="at-editions-note" style="margin-top: 28px;">
+        <strong>隐私与安全承诺（100% 纯离线 · 零遥测 · 可抓包自证）：</strong>
+        AeroTest 内置单文件 SQLite 数据库，全部真机投屏、控件树解析、录制回放与测试报告均在本机或内网闭环完成，<strong>彻底断网（Air-Gapped）依然完整可用</strong>（离线 AI 支持直连内网 <code>Ollama</code> / <code>vLLM</code>）；<strong>零外联遥测、零静默上报、无需云端账号登录</strong>；欢迎使用 Wireshark / Charles 或企业出口网关抓包自证——除用户主动调用外部大模型 API 或手动执行 <code>aerotest upgrade</code> 外，运行期间零外网出站请求。
       </div>
       <div class="at-section-footer">
         <a class="at-inline-link" :href="withBase('/zh/guide/getting-started')">查看完整安装、Docker 与 AI IDE 接入指南 →</a>
@@ -322,10 +387,10 @@ npx aerotest up</code></pre>
             面向移动研发与 QA 个人日常调试永久免费，内置 <strong>一键开启 14 天团队版免费试用</strong>。
           </p>
           <ul class="at-edition-list">
-            <li>仅限本机使用 · 最多连接 <strong>2 台</strong> USB 真机</li>
-            <li>完整 AI 三联总控台（免费兜底 + BYOK）与本机 CLI / MCP</li>
-            <li>单条 YAML 用例创作、诊断实验室与密码页安全模拟点击</li>
-            <li>本机无框嵌入预览与 <code>aerotest doctor</code> 环境体检</li>
+            <li>仅限本机（<code>127.0.0.1</code>）· 最多连接 <strong>5 台</strong>本地 USB 真机</li>
+            <li>完整开放录制、页面与多模元素库、单机/多机并发回放与测试套件执行</li>
+            <li>完整 AI 三联总控台（免费兜底 + BYOK）、本机 CLI / MCP 与诊断实验室</li>
+            <li>密码页安全模拟点击与 <code>aerotest doctor</code>（局域网协同、巡检、告警、分享与内网嵌入需 <code>Team</code>+）</li>
           </ul>
         </article>
         <article class="at-edition-card">
@@ -337,10 +402,10 @@ npx aerotest up</code></pre>
             面向敏捷研发与测试团队的局域网共享真机池与自动化发版门禁。
           </p>
           <ul class="at-edition-list">
-            <li>支持局域网团队协作 · 单机最多 <strong>15 台</strong>真机</li>
-            <li>完整四阶测试工程中心、三态发版门禁与 Cron 定时巡检</li>
-            <li>团队共享模型、双栖 Skill 技能库与多通道 ChatOps 告警</li>
-            <li>内网整站与单页无框嵌入 · 电池超温自动暂停巡检</li>
+            <li>局域网多人协作 · 最多 <strong>2 个节点</strong>（如主控机 + 1 台 Mac 副节点接入 iOS 真机）· 总计最多 <strong>15 台</strong>在线真机</li>
+            <li>解锁 Cron 定时巡检、告警/高级推送、三态发版门禁与团队共享模型/Skill 库</li>
+            <li>支持媒体与报告团队分享链接、内网整站与单页无框双模嵌入</li>
+            <li>电池超温自动暂停巡检，支持内置一键 14 天免费试用</li>
           </ul>
         </article>
         <article class="at-edition-card">
@@ -352,10 +417,10 @@ npx aerotest up</code></pre>
             面向中大型企业与金融级合规场景的离线多机房真机集群方案。
           </p>
           <ul class="at-edition-list">
-            <li>跨机房无限机柜节点 · PostgreSQL + Redis HA · Kubernetes</li>
-            <li>内网私有大模型网关（<code>vLLM</code> / <code>Ollama</code>）、5 级 RBAC 与全量审计</li>
+            <li>无限分布式 <code>aerotest-agent</code> 节点集群 · PostgreSQL + Redis HA · Kubernetes</li>
+            <li>内网私有大模型网关（<code>vLLM</code> / <code>Ollama</code>）、5 级 RBAC / SSO 与全量审计</li>
             <li>多工作区隔离、跨机矩阵分片与纯 Go W3C WebDriver 兼容网关</li>
-            <li>白标去角标嵌入、智能 PDU 断电护机、SSO 与动态盲水印</li>
+            <li>白标无痕嵌入、智能 PDU 物理断电护机与动态盲水印</li>
           </ul>
         </article>
       </div>

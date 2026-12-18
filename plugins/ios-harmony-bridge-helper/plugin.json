@@ -1,0 +1,21 @@
+{
+  "id": "ios-harmony-bridge-helper",
+  "name": "Cross-Platform Locator & Bridge Helper",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Audits cross-platform element locator stability across Android, iOS, and HarmonyOS NEXT, flags fragile XPath-only controls, and provides copy-ready iOS 17-26 and HarmonyOS hdc troubleshooting commands.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "三端定位适配",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}

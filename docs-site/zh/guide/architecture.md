@@ -6,9 +6,9 @@
 
 ## 1. 单文件零依赖架构
 
-- **纯 Go 静态编译（`CGO_ENABLED=0`）**：产出统一单文件 `aerotest` 二进制（以及用于多机房企业机柜的轻量 `aerotest-agent`），不依赖 Java、Node.js、Python、MySQL 或 `libimobiledevice`。
+- **纯 Go 静态编译（`CGO_ENABLED=0`）**：产出统一单文件 `aerotest` 二进制（以及用于 `Team` 副节点与 `Enterprise` 多机房机柜的轻量 `aerotest-agent`），不依赖 Java、Node.js、Python、MySQL 或 `libimobiledevice`。
 - **内嵌前端与纯 Go SQLite**：Web 工作台静态资源与嵌入式数据库直接打入服务端二进制，下载即用。
-- **同进程零拷贝 vs 分布式节点**：`Personal` 与 `Team` 单机模式通过内存通道零拷贝直连本机设备；`Enterprise` 多机房集群支持远端 `aerotest-agent` 节点通过加密 WebSocket 主动回连。
+- **同进程零拷贝 vs 分布式节点**：`Personal` 本机模式通过内存通道零拷贝直连本机设备（最多 5 台）；`Team` 在本机直连基础上支持扩展 1 台远端 `aerotest-agent` 副节点（最多 2 个节点、总计最多 15 台在线真机）；`Enterprise` 多机房集群支持无限分布式 `aerotest-agent` 节点通过加密 WebSocket 主动回连。
 
 ---
 

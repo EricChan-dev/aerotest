@@ -1,0 +1,22 @@
+{
+  "id": "popup-guard",
+  "name": "Popup & System Dialog Guard",
+  "version": "1.0.0",
+  "author": "AeroTest Ecosystem",
+  "kind": "ui-panel",
+  "description": "Detects common system permission, install, privacy policy, and splash ad popups from the live UI tree and dismisses them with one click.",
+  "enabled": true,
+  "exposeToMcp": false,
+  "permissions": [
+    "device:read",
+    "ui-tree:read",
+    "device:act",
+    "clipboard:write"
+  ],
+  "ui": {
+    "position": "third-pane",
+    "title": "弹窗清理",
+    "entry": "index.html",
+    "defaultFlex": 1
+  }
+}
