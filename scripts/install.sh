@@ -13,6 +13,7 @@ set -eu
 
 REPO="${AEROTEST_REPO:-yingshuaichen/aerotest}"
 VERSION="${AEROTEST_VERSION:-latest}"
+FALLBACK_VERSION="v1.2.1"
 INSTALL_DIR="${AEROTEST_INSTALL_DIR:-$HOME/.aerotest/bin}"
 PRIMARY_BASE="${AEROTEST_GITHUB_BASE:-https://github.com}"
 CN_MIRROR_BASE="${AEROTEST_CN_MIRROR:-https://gh-proxy.com/https://github.com}"
@@ -145,6 +146,46 @@ download_checksums_authoritative() {
   exit 1
 }
 
+resolve_latest_tag() {
+  # 1. Zero-rate-limit HTTP redirect probe against GitHub releases/latest
+  redirect_url="$(curl -fsSLI --connect-timeout 5 --max-time 8 -o /dev/null -w '%{url_effective}' "${PRIMARY_BASE%/}/${REPO}/releases/latest" 2>/dev/null || true)"
+  case "$redirect_url" in
+    */releases/tag/*)
+      tag="${redirect_url##*/releases/tag/}"
+      tag="${tag%%\?*}"
+      tag="${tag%%#*}"
+      if [ -n "$tag" ]; then
+        printf "%s" "$tag"
+        return 0
+      fi
+      ;;
+  esac
+
+  # 2. Fallback to GitHub REST API
+  api_tag="$(curl -fsSL --connect-timeout 6 --max-time 10 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+  if [ -n "$api_tag" ]; then
+    printf "%s" "$api_tag"
+    return 0
+  fi
+
+  # 3. Fallback to accelerated mirror redirect probe
+  mirror_redirect="$(curl -fsSLI --connect-timeout 6 --max-time 10 -o /dev/null -w '%{url_effective}' "${CN_MIRROR_BASE%/}/${REPO}/releases/latest" 2>/dev/null || true)"
+  case "$mirror_redirect" in
+    */releases/tag/*)
+      tag="${mirror_redirect##*/releases/tag/}"
+      tag="${tag%%\?*}"
+      tag="${tag%%#*}"
+      if [ -n "$tag" ]; then
+        printf "%s" "$tag"
+        return 0
+      fi
+      ;;
+  esac
+
+  # 4. Final safe fallback to known latest stable release
+  printf "%s" "$FALLBACK_VERSION"
+}
+
 main() {
   need_cmd curl
   need_cmd tar
@@ -157,20 +198,15 @@ main() {
   checksums_name="SHA256SUMS.txt"
 
   if [ "$VERSION" = "latest" ]; then
-    resolved_tag="$(curl -fsSL --connect-timeout 6 --max-time 10 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-    if [ -n "$resolved_tag" ]; then
-      clean_ver="${resolved_tag#v}"
-      release_prefix="${REPO}/releases/download/v${clean_ver}"
-      archive_name="aerotest-v${clean_ver}-${os}-${arch}.tar.gz"
-    else
-      release_prefix="${REPO}/releases/latest/download"
-      archive_name="aerotest_${os}_${arch}.tar.gz"
-    fi
+    resolved_tag="$(resolve_latest_tag)"
+    clean_ver="${resolved_tag#v}"
+    VERSION="v${clean_ver}"
   else
     clean_ver="${VERSION#v}"
-    release_prefix="${REPO}/releases/download/v${clean_ver}"
-    archive_name="aerotest-v${clean_ver}-${os}-${arch}.tar.gz"
+    VERSION="v${clean_ver}"
   fi
+  release_prefix="${REPO}/releases/download/v${clean_ver}"
+  archive_name="aerotest-v${clean_ver}-${os}-${arch}.tar.gz"
 
   if [ -n "$EXPECTED_SHA256_PIN" ]; then
     expected_hash="$(to_lower "$EXPECTED_SHA256_PIN")"
